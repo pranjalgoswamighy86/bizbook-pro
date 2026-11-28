@@ -388,7 +388,7 @@ export async function POST(req: NextRequest) {
       const { id, data } = body
 
       // Get old purchase to reverse changes
-      const oldPurchase = await tx.purchase.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
+      const oldPurchase = await db.purchase.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
       if (!oldPurchase) {
         return NextResponse.json({ error: 'Purchase not found' }, { status: 404 })
       }
@@ -430,11 +430,11 @@ export async function POST(req: NextRequest) {
           // Reverse old stock
           for (const item of oldItems) {
             if (!item.name || !item.qty || item.qty <= 0) continue
-            const allItems = await db.inventoryItem.findMany({ where: { tenantId } })
+            const allItems = await tx.inventoryItem.findMany({ where: { tenantId } })
             const existingItem = allItems.find(i => i.name.toLowerCase() === item.name.toLowerCase())
             if (existingItem) {
               const newStock = Math.max(0, existingItem.currentStock - (item.qty || 0))
-              await db.inventoryItem.update({
+              await tx.inventoryItem.update({
                 where: { id: existingItem.id },
                 data: { currentStock: newStock, value: roundTo2(newStock * existingItem.purchasePrice) }
               })
@@ -445,12 +445,12 @@ export async function POST(req: NextRequest) {
           const newItems = JSON.parse(data.items || '[]')
           for (const item of newItems) {
             if (!item.name || !item.qty || item.qty <= 0) continue
-            const allItems = await db.inventoryItem.findMany({ where: { tenantId } })
+            const allItems = await tx.inventoryItem.findMany({ where: { tenantId } })
             const existingItem = allItems.find(i => i.name.toLowerCase() === item.name.toLowerCase())
             if (existingItem) {
               const newStock = existingItem.currentStock + (item.qty || 0)
               const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
-              await db.inventoryItem.update({
+              await tx.inventoryItem.update({
                 where: { id: existingItem.id },
                 data: {
                   currentStock: newStock,
@@ -461,7 +461,7 @@ export async function POST(req: NextRequest) {
               inventoryUpdates.push(`${item.name}: stock adjusted to ${newStock}`)
             } else {
               const purchasePrice = roundTo2(item.rate || 0)
-              await db.inventoryItem.create({
+              await tx.inventoryItem.create({
                 data: {
                   tenantId, name: item.name, category: item.category || null,
                   hsnCode: item.hsn || null, unit: item.unit || 'PCS',
@@ -489,9 +489,9 @@ export async function POST(req: NextRequest) {
         if (!oldIsCash && oldPurchase.paymentStatus !== 'PAID') {
           const oldDue = roundTo2(oldPurchase.totalAmount - (oldPurchase.amountPaid || 0))
           if (oldDue > 0) {
-            const creditor = await db.creditor.findFirst({ where: { name: oldPurchase.partyName, tenantId } })
+            const creditor = await tx.creditor.findFirst({ where: { name: oldPurchase.partyName, tenantId } })
             if (creditor) {
-              await db.creditor.update({
+              await tx.creditor.update({
                 where: { id: creditor.id },
                 data: { currentBalance: roundTo2(creditor.currentBalance - oldDue) }
               })
@@ -503,14 +503,14 @@ export async function POST(req: NextRequest) {
         if (!newIsCash && purchase.paymentStatus !== 'PAID') {
           const newDue = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
           if (newDue > 0) {
-            const creditor = await db.creditor.findFirst({ where: { name: purchase.partyName, tenantId } })
+            const creditor = await tx.creditor.findFirst({ where: { name: purchase.partyName, tenantId } })
             if (creditor) {
-              await db.creditor.update({
+              await tx.creditor.update({
                 where: { id: creditor.id },
                 data: { currentBalance: roundTo2(creditor.currentBalance + newDue) }
               })
             } else {
-              await db.creditor.create({
+              await tx.creditor.create({
                 data: {
                   name: purchase.partyName,
                   address: purchase.partyAddress || null,
@@ -533,13 +533,13 @@ export async function POST(req: NextRequest) {
       // amounts while P&L showed post-edit amounts — they could never reconcile.
       // Mirrors the Sale UPDATE pattern and the Purchase DELETE pattern.
       try {
-        const originalPurchaseJE = await db.journalEntry.findFirst({
+        const originalPurchaseJE = await tx.journalEntry.findFirst({
           where: { sourceType: 'PURCHASE', sourceId: purchase.id, tenantId: access.tenantId },
           include: { lines: true },
         })
         if (originalPurchaseJE) {
           // Step 1: Create a reversing entry (swap debit/credit) for today's date
-          await db.journalEntry.create({
+          await tx.journalEntry.create({
             data: {
               entryDate: new Date(),
               reference: `REVERSAL-${originalPurchaseJE.reference || purchase.id.slice(0, 8)}`,
@@ -560,7 +560,7 @@ export async function POST(req: NextRequest) {
           })
 
           // Step 2: Post a new JE with the updated purchase amounts (same logic as CREATE)
-          const accounts = await db.account.findMany({ where: { tenantId: access.tenantId } })
+          const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId } })
           const findAccount = (code: string) => accounts.find(a => a.accountCode === code)
           let creditorsAccount = findAccount('20100')
           let cashAccount = findAccount('10100')
@@ -570,20 +570,20 @@ export async function POST(req: NextRequest) {
           let igstInputAccount = findAccount('10603')
           let gstInputAccount = findAccount('50600')
 
-          if (!creditorsAccount) creditorsAccount = await db.account.create({ data: { accountCode: '20100', name: 'Accounts Payable', type: 'Liability', tenantId: access.tenantId } })
-          if (!cashAccount) cashAccount = await db.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId: access.tenantId } })
-          if (!purchaseAccount) purchaseAccount = await db.account.create({ data: { accountCode: '50200', name: 'Purchase Expenses', type: 'Expense', tenantId: access.tenantId } })
-          if (!cgstInputAccount) cgstInputAccount = await db.account.create({ data: { accountCode: '10601', name: 'CGST Input Credit', type: 'Asset', tenantId: access.tenantId } })
-          if (!sgstInputAccount) sgstInputAccount = await db.account.create({ data: { accountCode: '10602', name: 'SGST Input Credit', type: 'Asset', tenantId: access.tenantId } })
-          if (!igstInputAccount) igstInputAccount = await db.account.create({ data: { accountCode: '10603', name: 'IGST Input Credit', type: 'Asset', tenantId: access.tenantId } })
-          if (!gstInputAccount) gstInputAccount = await db.account.create({ data: { accountCode: '50600', name: 'GST Input Credit', type: 'Asset', tenantId: access.tenantId } })
+          if (!creditorsAccount) creditorsAccount = await tx.account.create({ data: { accountCode: '20100', name: 'Accounts Payable', type: 'Liability', tenantId: access.tenantId } })
+          if (!cashAccount) cashAccount = await tx.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId: access.tenantId } })
+          if (!purchaseAccount) purchaseAccount = await tx.account.create({ data: { accountCode: '50200', name: 'Purchase Expenses', type: 'Expense', tenantId: access.tenantId } })
+          if (!cgstInputAccount) cgstInputAccount = await tx.account.create({ data: { accountCode: '10601', name: 'CGST Input Credit', type: 'Asset', tenantId: access.tenantId } })
+          if (!sgstInputAccount) sgstInputAccount = await tx.account.create({ data: { accountCode: '10602', name: 'SGST Input Credit', type: 'Asset', tenantId: access.tenantId } })
+          if (!igstInputAccount) igstInputAccount = await tx.account.create({ data: { accountCode: '10603', name: 'IGST Input Credit', type: 'Asset', tenantId: access.tenantId } })
+          if (!gstInputAccount) gstInputAccount = await tx.account.create({ data: { accountCode: '50600', name: 'GST Input Credit', type: 'Asset', tenantId: access.tenantId } })
 
           const newJELines: Array<{ accountId: string; debit: number; credit: number; description: string }> = []
           const isCashPurchaseUpdated = (purchase.partyName || '').trim().toLowerCase() === 'cash'
           newJELines.push({ accountId: purchaseAccount!.id, debit: purchase.subtotal, credit: 0, description: `Purchase ${purchase.invoiceNumber} (updated)` })
 
           if (purchase.gstAmount > 0) {
-            const tenant = await db.tenant.findUnique({ where: { id: access.tenantId } })
+            const tenant = await tx.tenant.findUnique({ where: { id: access.tenantId } })
             const tenantGstin = tenant?.gstNumber || ''
             const partyGst = purchase.partyGst || ''
             if (tenantGstin && partyGst) {
@@ -609,7 +609,7 @@ export async function POST(req: NextRequest) {
             newJELines.push({ accountId: creditorsAccount!.id, debit: 0, credit: amountDueUpdated, description: `Payable to ${purchase.partyName} for ${purchase.invoiceNumber}` })
           }
 
-          await db.journalEntry.create({
+          await tx.journalEntry.create({
             data: {
               entryDate: purchase.date,
               reference: `${purchase.invoiceNumber}-R`,
