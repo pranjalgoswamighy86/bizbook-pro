@@ -388,7 +388,7 @@ export async function POST(req: NextRequest) {
       const { id, data } = body
 
       // Get old purchase to reverse changes
-      const oldPurchase = await db.purchase.findUnique({ where: { id } })
+      const oldPurchase = await tx.purchase.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
       if (!oldPurchase) {
         return NextResponse.json({ error: 'Purchase not found' }, { status: 404 })
       }
@@ -411,17 +411,15 @@ export async function POST(req: NextRequest) {
         data.amountPaid = data.totalAmount || oldPurchase.totalAmount
       }
 
-      const purchase = await db.purchase.update({ where: { id }, data })
+      const { purchase, inventoryUpdates } = await db.$transaction(async (tx) => {
+        const purchase = await tx.purchase.update({ where: { id, tenantId: access.tenantId, isDeleted: false }, data })
 
       // v6.29.9: partial-failure tracking (same pattern as create flow above).
       // Update reverses old inventory/payables/JE and reapplies new ones —
       // any of these failing silently leaves the books inconsistent.
-      const warnings: string[] = []
-      const recordWarning = (step: string, err: unknown) => {
+      const recordWarning = (step: string, err: unknown): never => {
         const msg = err instanceof Error ? err.message : String(err)
-        const warning = `${step}: ${msg}`
-        warnings.push(warning)
-        console.error(`[PURCHASE-INTEGRITY] purchase update ${purchase.invoiceNumber} (${purchase.id}) partial failure — ${warning}`)
+        throw new Error(`[PURCHASE-INTEGRITY] purchase update ${purchase.invoiceNumber} (${purchase.id}) ${step} failed: ${msg}`, { cause: err })
       }
 
       // Reverse old inventory, then apply new
@@ -629,14 +627,26 @@ export async function POST(req: NextRequest) {
           recordWarning('journal-entry', jeError)
         }
 
-      // v4.155: Auto Excel backup after purchase update
+      
+      await tx.auditLog.create({
+        data: {
+          tenantId: access.tenantId,
+          userId: access.userId,
+          userName: access.user.name,
+          action: 'UPDATE',
+          entityType: 'Purchase',
+          entityId: purchase.id,
+          entityName: purchase.invoiceNumber,
+          changes: JSON.stringify({ partyName: purchase.partyName, totalAmount: purchase.totalAmount, paymentStatus: purchase.paymentStatus }),
+        },
+      })
+      return { purchase, inventoryUpdates }
+      }, { isolationLevel: 'Serializable' })
+
+// v4.155: Auto Excel backup after purchase update
       triggerAutoBackup(tenantId, 'purchase:update')
       // v6.29.9: surface partial failures (same pattern as create flow).
-      const updateResponse: { purchase: typeof purchase; inventoryUpdates: string[]; warnings?: string[] } = { purchase, inventoryUpdates }
-      if (warnings.length > 0) {
-        updateResponse.warnings = warnings
-      }
-      return NextResponse.json(updateResponse)
+      return NextResponse.json({ purchase, inventoryUpdates })
     }
 
     if (action === 'delete') {
