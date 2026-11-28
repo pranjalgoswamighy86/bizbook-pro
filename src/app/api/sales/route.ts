@@ -143,16 +143,16 @@ export async function POST(req: NextRequest) {
           if (!item.name || !item.qty || item.qty <= 0) continue
 
           // Use tx for all queries inside transaction
-          const existingItem = await tx.inventoryItem.findFirst({
-            where: {
-              tenantId: access.tenantId,
-              OR: [
-                { name: { equals: item.name } },
-                ...(item.hsn ? [{ hsnCode: item.hsn }] : []),
-              ],
-              isDeleted: false,
-            },
+          let existingItem = await tx.inventoryItem.findFirst({
+            where: { tenantId: access.tenantId, name: { equals: item.name, mode: 'insensitive' }, isDeleted: false },
           })
+          // Use HSN only as a fallback when the item name did not match; an OR
+          // query can select a different item with a shared HSN and deduct wrong stock.
+          if (!existingItem && item.hsn) {
+            existingItem = await tx.inventoryItem.findFirst({
+              where: { tenantId: access.tenantId, hsnCode: item.hsn, isDeleted: false },
+            })
+          }
 
           if (existingItem) {
             if (existingItem.itemType === 'FINISHED_PRODUCT') {
@@ -1051,6 +1051,10 @@ export async function POST(req: NextRequest) {
         },
         { status: 422 }
       )
+    }
+    const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+    if (code === 'P2034') {
+      return NextResponse.json({ error: 'Inventory changed concurrently. Refresh stock and retry the sale.', code: 'SALE_STOCK_CONCURRENCY_CONFLICT' }, { status: 409 })
     }
     // v4.159: Return actual error message for debugging (was hiding behind "Internal server error")
     const errMsg = error?.message || 'Internal server error'
