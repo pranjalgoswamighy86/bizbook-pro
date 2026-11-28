@@ -1,0 +1,32 @@
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const source = readFileSync('src/app/api/purchases/route.ts', 'utf8')
+const updateStart = source.indexOf("if (action === 'update')")
+const updateEnd = source.indexOf("if (action === 'delete')", updateStart)
+const updateBlock = source.slice(updateStart, updateEnd)
+
+test('purchase update commits purchase, stock, payable, GL and audit side effects atomically', () => {
+  assert.ok(updateBlock.includes("db.$transaction(async (tx) =>"))
+  assert.ok(updateBlock.includes("isolationLevel: 'Serializable'"))
+  for (const model of ['purchase', 'inventoryItem', 'creditor', 'account', 'journalEntry', 'tenant', 'auditLog']) {
+    assert.ok(updateBlock.includes('tx.' + model + '.'), 'missing tx.' + model + ' operation')
+    assert.ok(!updateBlock.includes('db.' + model + '.'), 'unexpected db.' + model + ' operation inside update side effects')
+  }
+  assert.ok(updateBlock.includes("entityType: 'Purchase'"))
+})
+
+test('purchase update failures propagate and external backup runs after commit', () => {
+  assert.ok(updateBlock.includes('recordWarning = (step: string, err: unknown): never'))
+  assert.ok(updateBlock.includes('throw new Error(`[PURCHASE-INTEGRITY]'))
+  assert.ok(!updateBlock.includes('warnings.push'))
+  const transactionEnd = updateBlock.indexOf("isolationLevel: 'Serializable'")
+  const backup = updateBlock.indexOf("triggerAutoBackup(tenantId, 'purchase:update')")
+  assert.ok(transactionEnd >= 0 && backup > transactionEnd)
+})
+
+test('purchase update pre-read is tenant-scoped and excludes soft-deleted rows', () => {
+  assert.ok(updateBlock.includes('db.purchase.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })'))
+  assert.ok(updateBlock.includes('tx.purchase.update({ where: { id, tenantId: access.tenantId, isDeleted: false }, data })')
+})
