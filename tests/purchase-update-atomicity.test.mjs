@@ -29,5 +29,5 @@ test('purchase update failures propagate and external backup runs after commit',
 
 test('purchase update pre-read is tenant-scoped and excludes soft-deleted rows', () => {
   assert.ok(updateBlock.includes('db.purchase.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })'))
-  assert.ok(updateBlock.includes('tx.purchase.update({ where: { id, tenantId: access.tenantId, isDeleted: false }, data })')
+  assert.ok(updateBlock.includes('tx.purchase.update({ where: { id, tenantId: access.tenantId, isDeleted: false }, data })'))
 })
