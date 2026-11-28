@@ -760,6 +760,10 @@ export async function POST(req: NextRequest) {
         if (message.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK:')) {
           return NextResponse.json({ error: message.replace('PURCHASE_DELETE_INSUFFICIENT_STOCK: ', ''), code: 'PURCHASE_DELETE_STOCK_CONFLICT' }, { status: 409 })
         }
+        const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+        if (code === 'P2034') {
+          return NextResponse.json({ error: 'Purchase or inventory changed concurrently. Refresh and retry.', code: 'PURCHASE_DELETE_CONCURRENCY_CONFLICT' }, { status: 409 })
+        }
         throw error
       }
 
