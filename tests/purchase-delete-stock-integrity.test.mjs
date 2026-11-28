@@ -19,6 +19,8 @@ test('purchase delete refuses stock reversal below available stock instead of cl
   assert.ok(block.includes("data: { currentStock: { decrement: Number(item.qty) } }"))
   assert.ok(block.includes("PURCHASE_DELETE_INSUFFICIENT_STOCK"))
   assert.ok(block.includes("PURCHASE_DELETE_STOCK_CONFLICT"))
+  assert.ok(block.includes("code === 'P2034'"))
+  assert.ok(block.includes("PURCHASE_DELETE_CONCURRENCY_CONFLICT"))
   assert.ok(!block.includes("Math.max(0, inventoryItem.currentStock -"))
 })
 
