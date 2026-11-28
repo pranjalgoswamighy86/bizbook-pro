@@ -669,9 +669,11 @@ export async function POST(req: NextRequest) {
           for (const item of items) {
             if (!item.name || !item.qty || !Number.isFinite(Number(item.qty)) || Number(item.qty) <= 0) continue
             const inventoryItem = await tx.inventoryItem.findFirst({
-              where: { tenantId: access.tenantId, name: { equals: item.name }, isDeleted: false },
+              where: { tenantId: access.tenantId, name: { equals: item.name, mode: 'insensitive' }, isDeleted: false },
             })
-            if (!inventoryItem) continue
+            if (!inventoryItem) {
+              throw new Error(`PURCHASE_DELETE_INVENTORY_MISSING: ${item.name}`)
+            }
             const decrement = await tx.inventoryItem.updateMany({
               where: {
                 id: inventoryItem.id,
@@ -757,8 +759,8 @@ export async function POST(req: NextRequest) {
         }, { isolationLevel: 'Serializable' })
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error)
-        if (message.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK:')) {
-          return NextResponse.json({ error: message.replace('PURCHASE_DELETE_INSUFFICIENT_STOCK: ', ''), code: 'PURCHASE_DELETE_STOCK_CONFLICT' }, { status: 409 })
+        if (message.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK:') || message.includes('PURCHASE_DELETE_INVENTORY_MISSING:')) {
+          return NextResponse.json({ error: message.replace('PURCHASE_DELETE_INSUFFICIENT_STOCK: ', ''), code: message.includes('PURCHASE_DELETE_INVENTORY_MISSING:') ? 'PURCHASE_DELETE_INVENTORY_MISSING' : 'PURCHASE_DELETE_STOCK_CONFLICT' }, { status: 409 })
         }
         const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
         if (code === 'P2034') {
