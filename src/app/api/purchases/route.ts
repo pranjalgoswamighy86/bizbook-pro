@@ -411,7 +411,9 @@ export async function POST(req: NextRequest) {
         data.amountPaid = data.totalAmount || oldPurchase.totalAmount
       }
 
-      const { purchase, inventoryUpdates } = await db.$transaction(async (tx) => {
+      let updateResult: { purchase: any; inventoryUpdates: string[] }
+      try {
+        updateResult = await db.$transaction(async (tx) => {
         const purchase = await tx.purchase.update({ where: { id, tenantId: access.tenantId, isDeleted: false }, data })
 
       // v6.29.9: partial-failure tracking (same pattern as create flow above).
@@ -422,57 +424,85 @@ export async function POST(req: NextRequest) {
         throw new Error(`[PURCHASE-INTEGRITY] purchase update ${purchase.invoiceNumber} (${purchase.id}) ${step} failed: ${msg}`, { cause: err })
       }
 
-      // Reverse old inventory, then apply new
+      // Reverse old inventory only when the full quantity remains available.
+      // If some units were sold/consumed, block purchase edits rather than clamping
+      // stock to zero and silently losing inventory history.
       const inventoryUpdates: string[] = []
       if (oldPurchase) {
         try {
           const oldItems = JSON.parse(oldPurchase.items || '[]')
-          // Reverse old stock
           for (const item of oldItems) {
             if (!item.name || !item.qty || item.qty <= 0) continue
-            const allItems = await tx.inventoryItem.findMany({ where: { tenantId } })
-            const existingItem = allItems.find(i => i.name.toLowerCase() === item.name.toLowerCase())
-            if (existingItem) {
-              const newStock = Math.max(0, existingItem.currentStock - (item.qty || 0))
-              await tx.inventoryItem.update({
-                where: { id: existingItem.id },
-                data: { currentStock: newStock, value: roundTo2(newStock * existingItem.purchasePrice) }
-              })
+            const quantity = Number(item.qty)
+            if (!Number.isFinite(quantity) || quantity <= 0) {
+              throw new Error(`PURCHASE_UPDATE_INVALID_QUANTITY: ${item.name}`)
             }
+            const existingItem = await tx.inventoryItem.findFirst({
+              where: { tenantId: access.tenantId, name: { equals: item.name, mode: 'insensitive' }, isDeleted: false },
+            })
+            if (!existingItem) {
+              throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
+            }
+            const decrement = await tx.inventoryItem.updateMany({
+              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: quantity } },
+              data: { currentStock: { decrement: quantity } },
+            })
+            if (decrement.count !== 1) {
+              throw new Error(`PURCHASE_UPDATE_STOCK_CONFLICT: ${item.name}; required ${quantity}; available ${existingItem.currentStock}`)
+            }
+            const updatedOldItem = await tx.inventoryItem.findFirst({
+              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (!updatedOldItem) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
+            await tx.inventoryItem.update({
+              where: { id: updatedOldItem.id },
+              data: { value: roundTo2(updatedOldItem.currentStock * updatedOldItem.purchasePrice) },
+            })
           }
 
-          // Apply new stock
+          // Apply the replacement purchase items using atomic increments.
           const newItems = JSON.parse(data.items || '[]')
           for (const item of newItems) {
             if (!item.name || !item.qty || item.qty <= 0) continue
-            const allItems = await tx.inventoryItem.findMany({ where: { tenantId } })
-            const existingItem = allItems.find(i => i.name.toLowerCase() === item.name.toLowerCase())
+            const quantity = Number(item.qty)
+            if (!Number.isFinite(quantity) || quantity <= 0) {
+              throw new Error(`PURCHASE_UPDATE_INVALID_QUANTITY: ${item.name}`)
+            }
+            const existingItem = await tx.inventoryItem.findFirst({
+              where: { tenantId: access.tenantId, name: { equals: item.name, mode: 'insensitive' }, isDeleted: false },
+            })
             if (existingItem) {
-              const newStock = existingItem.currentStock + (item.qty || 0)
               const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
-              await tx.inventoryItem.update({
-                where: { id: existingItem.id },
-                data: {
-                  currentStock: newStock,
-                  value: roundTo2(newStock * purchasePrice),
-                  purchasePrice: purchasePrice,
-                }
+              const increment = await tx.inventoryItem.updateMany({
+                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentStock: { increment: quantity }, purchasePrice },
               })
-              inventoryUpdates.push(`${item.name}: stock adjusted to ${newStock}`)
+              if (increment.count !== 1) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
+              const updatedItem = await tx.inventoryItem.findFirst({
+                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+              })
+              if (!updatedItem) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
+              await tx.inventoryItem.update({
+                where: { id: updatedItem.id },
+                data: {
+                  value: roundTo2(updatedItem.currentStock * updatedItem.purchasePrice),
+                },
+              })
+              inventoryUpdates.push(`${item.name}: stock adjusted to ${updatedItem.currentStock}`)
             } else {
               const purchasePrice = roundTo2(item.rate || 0)
               await tx.inventoryItem.create({
                 data: {
-                  tenantId, name: item.name, category: item.category || null,
+                  tenantId: access.tenantId, name: item.name, category: item.category || null,
                   hsnCode: item.hsn || null, unit: item.unit || 'PCS',
                   itemType: 'RAW_MATERIAL',
-                  purchasePrice: purchasePrice, salePrice: 0, mrp: item.mrp || null,
-                  openingStock: 0, currentStock: item.qty || 0, minStock: 0,
+                  purchasePrice, salePrice: 0, mrp: item.mrp || null,
+                  openingStock: 0, currentStock: quantity, minStock: 0,
                   gstRate: item.taxes && item.taxes.length > 0 ? item.taxes[0].percent : 0,
-                  value: roundTo2((item.qty || 0) * purchasePrice),
-                }
+                  value: roundTo2(quantity * purchasePrice),
+                },
               })
-              inventoryUpdates.push(`${item.name}: created with ${item.qty} ${item.unit || 'PCS'}`)
+              inventoryUpdates.push(`${item.name}: created with ${quantity} ${item.unit || 'PCS'}`)
             }
           }
         } catch (invError) {
@@ -641,7 +671,19 @@ export async function POST(req: NextRequest) {
         },
       })
       return { purchase, inventoryUpdates }
-      }, { isolationLevel: 'Serializable' })
+        }, { isolationLevel: 'Serializable' })
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (message.includes('PURCHASE_UPDATE_STOCK_CONFLICT:') || message.includes('PURCHASE_UPDATE_INVENTORY_MISSING:') || message.includes('PURCHASE_UPDATE_INVALID_QUANTITY:')) {
+          return NextResponse.json({ error: message.replace(/^PURCHASE_UPDATE_[A-Z_]+: /, ''), code: 'PURCHASE_UPDATE_STOCK_CONFLICT' }, { status: 409 })
+        }
+        const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+        if (code === 'P2034') {
+          return NextResponse.json({ error: 'Purchase or inventory changed concurrently. Refresh and retry.', code: 'PURCHASE_UPDATE_CONCURRENCY_CONFLICT' }, { status: 409 })
+        }
+        throw error
+      }
+      const { purchase, inventoryUpdates } = updateResult
 
 // v4.155: Auto Excel backup after purchase update
       triggerAutoBackup(tenantId, 'purchase:update')
