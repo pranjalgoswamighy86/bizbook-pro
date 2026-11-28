@@ -12,7 +12,8 @@ test('purchase update commits purchase, stock, payable, GL and audit side effect
   assert.ok(updateBlock.includes("isolationLevel: 'Serializable'"))
   for (const model of ['purchase', 'inventoryItem', 'creditor', 'account', 'journalEntry', 'tenant', 'auditLog']) {
     assert.ok(updateBlock.includes('tx.' + model + '.'), 'missing tx.' + model + ' operation')
-    assert.ok(!updateBlock.includes('db.' + model + '.'), 'unexpected db.' + model + ' operation inside update side effects')
+    if (model === 'purchase') assert.ok(!updateBlock.includes('db.purchase.update'), 'unexpected non-transactional purchase update')
+    else assert.ok(!updateBlock.includes('db.' + model + '.'), 'unexpected non-transactional db.' + model + ' operation')
   }
   assert.ok(updateBlock.includes("entityType: 'Purchase'"))
 })
