@@ -143,16 +143,16 @@ export async function POST(req: NextRequest) {
           if (!item.name || !item.qty || item.qty <= 0) continue
 
           // Use tx for all queries inside transaction
-          const existingItem = await tx.inventoryItem.findFirst({
-            where: {
-              tenantId: access.tenantId,
-              OR: [
-                { name: { equals: item.name } },
-                ...(item.hsn ? [{ hsnCode: item.hsn }] : []),
-              ],
-              isDeleted: false,
-            },
+          let existingItem = await tx.inventoryItem.findFirst({
+            where: { tenantId: access.tenantId, name: { equals: item.name, mode: 'insensitive' }, isDeleted: false },
           })
+          // Use HSN only as a fallback when the item name did not match; an OR
+          // query can select a different item with a shared HSN and deduct wrong stock.
+          if (!existingItem && item.hsn) {
+            existingItem = await tx.inventoryItem.findFirst({
+              where: { tenantId: access.tenantId, hsnCode: item.hsn, isDeleted: false },
+            })
+          }
 
           if (existingItem) {
             if (existingItem.itemType === 'FINISHED_PRODUCT') {
@@ -163,79 +163,83 @@ export async function POST(req: NextRequest) {
 
               if (product && product.ingredients.length > 0) {
                 for (const ingredient of product.ingredients) {
-                  const rawItem = await tx.inventoryItem.findUnique({ where: { id: ingredient.inventoryItemId } })
-                  if (rawItem) {
-                    const qtyNeeded = ingredient.quantity * (item.qty || 0)
-                    // ---- v4.9: Spec Section 14 Rule 2.1 — Anti-Negative Stock ----
-                    // Spec: "If Requested Quantity > Current Available Stock, terminate
-                    // execution instantly. Do not allow stock counts to decline below zero.
-                    // Block mutation, return a 422 Unprocessable Entity state, and trigger
-                    // a warning component: 'Insufficient physical inventory balance.
-                    // Transaction aborted to prevent data corruption.'"
-                    if (rawItem.currentStock < qtyNeeded) {
-                      throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for BOM ingredient "${rawItem.name}". Requested: ${qtyNeeded}, Available: ${rawItem.currentStock}. Transaction aborted to prevent data corruption.`)
-                    }
-                    // ----------------------------------------------------------------
-                    const newRawStock = rawItem.currentStock - qtyNeeded
-                    await tx.inventoryItem.update({
-                      where: { id: rawItem.id },
-                      data: {
-                        currentStock: newRawStock,
-                        value: roundTo2(newRawStock * rawItem.purchasePrice),
-                      },
-                    })
+                  const rawItem = await tx.inventoryItem.findFirst({
+                    where: { id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false },
+                  })
+                  if (!rawItem) {
+                    throw new Error(`CRITICAL_BLOCK_422: BOM ingredient ${ingredient.inventoryItemId} is missing or outside this tenant.`)
                   }
+                  const qtyNeeded = ingredient.quantity * (item.qty || 0)
+                  if (!Number.isFinite(qtyNeeded) || qtyNeeded <= 0) {
+                    throw new Error(`CRITICAL_BLOCK_422: Invalid BOM quantity for ingredient "${rawItem.name}".`)
+                  }
+                  const decrement = await tx.inventoryItem.updateMany({
+                    where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: qtyNeeded } },
+                    data: { currentStock: { decrement: qtyNeeded } },
+                  })
+                  if (decrement.count !== 1) {
+                    throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for BOM ingredient "${rawItem.name}". Requested: ${qtyNeeded}, Available: ${rawItem.currentStock}.`)
+                  }
+                  const updatedRaw = await tx.inventoryItem.findFirst({
+                    where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false },
+                  })
+                  if (!updatedRaw) throw new Error(`CRITICAL_BLOCK_422: BOM ingredient "${rawItem.name}" was removed during sale.`)
+                  await tx.inventoryItem.update({
+                    where: { id: updatedRaw.id },
+                    data: { value: roundTo2(updatedRaw.currentStock * updatedRaw.purchasePrice) },
+                  })
                 }
               }
-              // ---- v4.9: Spec Section 14 Rule 2.1 — Anti-Negative Stock (main item) ----
-              if (existingItem.currentStock < (item.qty || 0)) {
-                throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for "${existingItem.name}". Requested: ${item.qty || 0}, Available: ${existingItem.currentStock}. Transaction aborted to prevent data corruption.`)
+              const quantity = Number(item.qty)
+              if (!Number.isFinite(quantity) || quantity <= 0) {
+                throw new Error(`CRITICAL_BLOCK_422: Invalid sale quantity for "${existingItem.name}".`)
               }
-              const newStock = existingItem.currentStock - (item.qty || 0)
+              const decrement = await tx.inventoryItem.updateMany({
+                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: quantity } },
+                data: { currentStock: { decrement: quantity } },
+              })
+              if (decrement.count !== 1) {
+                throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for "${existingItem.name}". Requested: ${quantity}, Available: ${existingItem.currentStock}.`)
+              }
+              const updatedItem = await tx.inventoryItem.findFirst({
+                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+              })
+              if (!updatedItem) throw new Error(`CRITICAL_BLOCK_422: Inventory item "${existingItem.name}" was removed during sale.`)
               await tx.inventoryItem.update({
-                where: { id: existingItem.id },
+                where: { id: updatedItem.id },
                 data: {
-                  currentStock: newStock,
-                  value: roundTo2(newStock * existingItem.purchasePrice),
+                  value: roundTo2(updatedItem.currentStock * updatedItem.purchasePrice),
                   ...(item.rate && item.rate > 0 ? { salePrice: roundTo2(item.rate) } : {}),
                 },
               })
             } else {
-              // ---- v4.9: Spec Section 14 Rule 2.1 — Anti-Negative Stock (non-BOM item) ----
-              if (existingItem.currentStock < (item.qty || 0)) {
-                throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for "${existingItem.name}". Requested: ${item.qty || 0}, Available: ${existingItem.currentStock}. Transaction aborted to prevent data corruption.`)
+              const quantity = Number(item.qty)
+              if (!Number.isFinite(quantity) || quantity <= 0) {
+                throw new Error(`CRITICAL_BLOCK_422: Invalid sale quantity for "${existingItem.name}".`)
               }
-              // -----------------------------------------------------------------
-              const newStock = existingItem.currentStock - (item.qty || 0)
+              const decrement = await tx.inventoryItem.updateMany({
+                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: quantity } },
+                data: { currentStock: { decrement: quantity } },
+              })
+              if (decrement.count !== 1) {
+                throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for "${existingItem.name}". Requested: ${quantity}, Available: ${existingItem.currentStock}.`)
+              }
+              const updatedItem = await tx.inventoryItem.findFirst({
+                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+              })
+              if (!updatedItem) throw new Error(`CRITICAL_BLOCK_422: Inventory item "${existingItem.name}" was removed during sale.`)
               await tx.inventoryItem.update({
-                where: { id: existingItem.id },
+                where: { id: updatedItem.id },
                 data: {
-                  currentStock: newStock,
-                  value: roundTo2(newStock * existingItem.purchasePrice),
+                  value: roundTo2(updatedItem.currentStock * updatedItem.purchasePrice),
                   ...(item.rate && item.rate > 0 ? { salePrice: roundTo2(item.rate) } : {}),
                 },
               })
             }
           } else {
-            // Auto-create inventory item
-            await tx.inventoryItem.create({
-              data: {
-                tenantId: access.tenantId,
-                name: item.name,
-                category: item.category || null,
-                hsnCode: item.hsn || null,
-                unit: item.unit || 'PCS',
-                itemType: 'FINISHED_PRODUCT',
-                purchasePrice: 0,
-                salePrice: roundTo2(item.rate || 0),
-                mrp: item.mrp || null,
-                openingStock: 0,
-                currentStock: 0,
-                minStock: 0,
-                gstRate: item.taxes && item.taxes.length > 0 ? item.taxes[0].percent : 0,
-                value: 0,
-              },
-            })
+            // Stock-tracked goods must exist in inventory before sale. Auto-creating
+            // a zero-stock row while allowing the sale would bypass stock validation.
+            throw new Error(`CRITICAL_BLOCK_422: Inventory item "${item.name}" is not registered in this tenant. Create it in Inventory and receive stock before selling.`)
           }
         }
 
@@ -1047,6 +1051,10 @@ export async function POST(req: NextRequest) {
         },
         { status: 422 }
       )
+    }
+    const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+    if (code === 'P2034') {
+      return NextResponse.json({ error: 'Inventory changed concurrently. Refresh stock and retry the sale.', code: 'SALE_STOCK_CONCURRENCY_CONFLICT' }, { status: 409 })
     }
     // v4.159: Return actual error message for debugging (was hiding behind "Internal server error")
     const errMsg = error?.message || 'Internal server error'
