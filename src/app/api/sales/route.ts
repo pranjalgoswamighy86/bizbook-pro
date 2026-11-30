@@ -1143,6 +1143,9 @@ export async function POST(req: NextRequest) {
     if (error?.message === 'SALE_NOT_FOUND') {
       return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
     }
+    if (error?.message === 'SALE_INVALID_RECEIVED_AMOUNT') {
+      return NextResponse.json({ error: 'Amount received must be between zero and the sale total.', code: 'SALE_INVALID_RECEIVED_AMOUNT' }, { status: 422 })
+    }
     if (error?.message?.startsWith('SALE_INVENTORY_MISSING:') || error?.message?.startsWith('SALE_BOM_INVENTORY_MISSING:')) {
       return NextResponse.json({ error: 'Sale inventory references are no longer valid. Refresh inventory and correct the sale before retrying.', code: 'SALE_INVENTORY_INTEGRITY_CONFLICT', details: error.message }, { status: 409 })
     }
