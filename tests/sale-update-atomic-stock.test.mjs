@@ -60,5 +60,5 @@ test('sale update reverses the old party balance before adding the new receivabl
 test('sale update persists a coherent payment status and received amount', () => {
   assert.ok(block.includes('const effectiveTotalAmount = roundTo2(sanitize(data.totalAmount ?? oldSale.totalAmount))'))
   assert.ok(block.includes("normalizedPaymentStatus === 'RECEIVED'"))
-  assert.ok(block.includes("error?.message === 'SALE_INVALID_RECEIVED_AMOUNT'"))
+  assert.ok(catchBlock.includes("error?.message === 'SALE_INVALID_RECEIVED_AMOUNT'"))
 })
