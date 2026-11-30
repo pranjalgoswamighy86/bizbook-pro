@@ -10,52 +10,95 @@ export async function POST(req: NextRequest) {
     const { action, tenantId } = body
 
     if (action === 'create') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
-      const staff = await db.staff.create({ data: { ...body.data, tenantId } })
+      const rawData = body.data
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+        return NextResponse.json({ error: 'A valid staff object is required' }, { status: 400 })
+      }
+      const data: Record<string, unknown> = {}
+      for (const field of ['name', 'phone', 'email', 'role', 'department', 'salary', 'joinDate', 'address', 'aadhaar', 'pan']) {
+        if (rawData[field] !== undefined) data[field] = rawData[field]
+      }
+      const name = String(data.name || '').trim()
+      if (!name) return NextResponse.json({ error: 'Staff name is required' }, { status: 400 })
+      if (data.salary !== undefined) {
+        const salary = Number(data.salary)
+        if (!Number.isFinite(salary) || salary < 0) return NextResponse.json({ error: 'Salary must be a valid non-negative number' }, { status: 400 })
+        data.salary = salary
+      }
+      if (data.joinDate) {
+        const joinDate = new Date(String(data.joinDate))
+        if (Number.isNaN(joinDate.getTime())) return NextResponse.json({ error: 'Invalid joining date' }, { status: 400 })
+        data.joinDate = joinDate
+      } else if (data.joinDate === null || data.joinDate === '') {
+        data.joinDate = null
+      }
+      data.name = name
+      const staff = await db.staff.create({ data: { ...data, tenantId: access.tenantId } as any })
       return NextResponse.json({ staff })
     }
 
     if (action === 'update') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
-      const { id, data } = body
-      // v6.30.3: SECURITY FIX — verify the staff belongs to this tenant
-      // before updating. Was: db.staff.update({ where: { id } }) with no
-      // tenant check → cross-tenant mutation hole.
-      const existing = await db.staff.findFirst({
+      const { id, data: rawData } = body
+      if (typeof id !== 'string' || !id.trim() || !rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+        return NextResponse.json({ error: 'A valid staff ID and update object are required' }, { status: 400 })
+      }
+      const data: Record<string, unknown> = {}
+      for (const field of ['name', 'phone', 'email', 'role', 'department', 'salary', 'joinDate', 'address', 'aadhaar', 'pan']) {
+        if (rawData[field] !== undefined) data[field] = rawData[field]
+      }
+      if (Object.keys(data).length === 0) {
+        return NextResponse.json({ error: 'No editable staff fields were supplied' }, { status: 400 })
+      }
+      if (data.name !== undefined) {
+        data.name = String(data.name).trim()
+        if (!data.name) return NextResponse.json({ error: 'Staff name cannot be empty' }, { status: 400 })
+      }
+      if (data.salary !== undefined) {
+        const salary = Number(data.salary)
+        if (!Number.isFinite(salary) || salary < 0) return NextResponse.json({ error: 'Salary must be a valid non-negative number' }, { status: 400 })
+        data.salary = salary
+      }
+      if (data.joinDate) {
+        const joinDate = new Date(String(data.joinDate))
+        if (Number.isNaN(joinDate.getTime())) return NextResponse.json({ error: 'Invalid joining date' }, { status: 400 })
+        data.joinDate = joinDate
+      } else if (data.joinDate === null || data.joinDate === '') {
+        data.joinDate = null
+      }
+      const updateResult = await db.staff.updateMany({
         where: { id, tenantId: access.tenantId, isDeleted: false },
-        select: { id: true },
+        data: data as any,
       })
-      if (!existing) {
+      if (updateResult.count !== 1) {
         return NextResponse.json({ error: 'Staff not found' }, { status: 404 })
       }
-      const staff = await db.staff.update({ where: { id }, data })
+      const staff = await db.staff.findFirst({
+        where: { id, tenantId: access.tenantId, isDeleted: false },
+      })
       return NextResponse.json({ staff })
     }
 
     if (action === 'delete') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
       const { id } = body
-      // v6.30.3: SECURITY FIX — same tenant-ownership check as update.
-      const existing = await db.staff.findFirst({
+      if (typeof id !== 'string' || !id.trim()) {
+        return NextResponse.json({ error: 'A valid staff ID is required' }, { status: 400 })
+      }
+      const deleted = await db.staff.updateMany({
         where: { id, tenantId: access.tenantId, isDeleted: false },
-        select: { id: true },
+        data: { isDeleted: true, deletedAt: new Date() },
       })
-      if (!existing) {
+      if (deleted.count !== 1) {
         return NextResponse.json({ error: 'Staff not found' }, { status: 404 })
       }
-      await db.staff.update({ where: { id }, data: { isDeleted: true, deletedAt: new Date() } })
       return NextResponse.json({ success: true })
     }
 
@@ -66,7 +109,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { search, department, activeOnly } = body
-      const where: Record<string, unknown> = { tenantId, isDeleted: false }
+      const where: Record<string, unknown> = { tenantId: access.tenantId, isDeleted: false }
       if (search) {
         where.OR = [
           { name: { contains: search } },
