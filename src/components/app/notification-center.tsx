@@ -75,17 +75,20 @@ export function NotificationCenterButton() {
   }, [tenantId])
 
   useEffect(() => {
-    if (!open) return
     void loadNotifications()
     const refresh = () => {
       if (document.visibilityState === 'visible') void loadNotifications()
     }
-    const timer = window.setInterval(refresh, 25000)
+    const timer = window.setInterval(refresh, 60000)
     document.addEventListener('visibilitychange', refresh)
     return () => {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', refresh)
     }
+  }, [loadNotifications])
+
+  useEffect(() => {
+    if (open) void loadNotifications()
   }, [open, loadNotifications])
 
   const mutate = async (action: 'read' | 'read-all' | 'archive', notificationIds?: string[]) => {
@@ -182,7 +185,7 @@ export function NotificationCenterButton() {
               </div>
             )}
           </div>
-          <div className="border-t px-5 py-3 text-xs text-muted-foreground">Inbox refreshes every 25 seconds while open.</div>
+          <div className="border-t px-5 py-3 text-xs text-muted-foreground">Unread count refreshes every minute while the app is visible.</div>
         </DialogContent>
       </Dialog>
     </>
