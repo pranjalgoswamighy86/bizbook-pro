@@ -48,7 +48,7 @@ export function NotificationCenterButton() {
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const loadNotifications = useCallback(async (append = false) => {
+  const loadNotifications = useCallback(async (append = false, cursorOverride: string | null = null) => {
     if (!tenantId) {
       setItems([])
       setUnreadCount(0)
@@ -58,7 +58,7 @@ export function NotificationCenterButton() {
     setError(null)
     try {
       const params = new URLSearchParams({ tenantId, limit: '30' })
-      if (append && nextCursor) params.set('cursor', nextCursor)
+      if (append && cursorOverride) params.set('cursor', cursorOverride)
       const response = await authFetch(`/api/notifications?${params.toString()}`)
       if (!response.ok) throw new Error(response.status === 403 ? 'You do not have access to this company inbox.' : 'Unable to load notifications.')
       const data = await response.json() as InboxResponse
@@ -72,7 +72,7 @@ export function NotificationCenterButton() {
     } finally {
       setLoading(false)
     }
-  }, [tenantId, nextCursor])
+  }, [tenantId])
 
   useEffect(() => {
     if (!open) return
@@ -178,7 +178,7 @@ export function NotificationCenterButton() {
             {loading && items.length === 0 && <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin" /></div>}
             {hasMore && (
               <div className="flex justify-center py-3">
-                <Button type="button" variant="outline" size="sm" onClick={() => void loadNotifications(true)} disabled={loading || !nextCursor}>Load older notifications</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => void loadNotifications(true, nextCursor)} disabled={loading || !nextCursor}>Load older notifications</Button>
               </div>
             )}
           </div>
