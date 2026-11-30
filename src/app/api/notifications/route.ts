@@ -20,7 +20,11 @@ async function getAllowedTenantIds(userId: string, primaryTenantId: string, requ
     },
     select: { tenantId: true },
   })
-  const ids = [...new Set([primaryTenantId, ...memberships.map((m) => m.tenantId)])]
+  const primaryTenant = await db.tenant.findFirst({
+    where: { id: primaryTenantId, isDeleted: false },
+    select: { id: true },
+  })
+  const ids = [...new Set([...(primaryTenant ? [primaryTenant.id] : []), ...memberships.map((m) => m.tenantId)])]
   if (requestedTenantId && !ids.includes(requestedTenantId)) return null
   return requestedTenantId ? ids.filter((id) => id === requestedTenantId) : ids
 }
