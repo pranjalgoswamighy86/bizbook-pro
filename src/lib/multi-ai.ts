@@ -157,7 +157,8 @@ class DeepSeekProvider implements AIProvider {
       });
       return res.data.choices[0].message.content;
     } catch (err: any) {
-      throw new Error(`DeepSeek failed: ${summarizeProviderError(err)}`);
+      // Preserve the structured Axios response so the shared logger can classify it safely.
+      throw err;
     }
   }
 
