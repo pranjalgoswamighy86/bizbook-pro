@@ -6,29 +6,29 @@ const center = readFileSync('src/components/app/notification-center.tsx', 'utf8'
 const sidebar = readFileSync('src/components/app/sidebar.tsx', 'utf8')
 
 test('notification center loads only the selected authenticated tenant inbox', () => {
-  assert.match(center, /useAppStore\(\(state\) => state\.tenant\?\.id\)/)
-  assert.match(center, /authFetch\(\`\/api\/notifications\?/)
-  assert.ok(center.includes('}, [tenantId])'))
+  assert.ok(center.includes('useAppStore((state) => state.tenant?.id)'))
+  assert.ok(center.includes('authFetch(`/api/notifications?'))
+  assert.ok(center.includes("tenantId, limit: '30'"))
 })
 
 test('notification center supports read, read-all, archive, and paginated history', () => {
-  assert.match(center, /'read' \| 'read-all' \| 'archive'/)
-  assert.match(center, /notificationIds/)
-  assert.match(center, /Load older notifications/)
-  assert.match(center, /cursorOverride: string \| null = null/)
-  assert.match(center, /loadNotifications\(true, nextCursor\)/)
-  assert.match(center, /\}, \[tenantId\]\)/
-  assert.match(center, /nextCursor/)
-  assert.match(center, /item\.link\?\.startsWith\('\/'\) && !item\.link\.startsWith\('\/\/'\)/)
+  assert.ok(center.includes("'read' | 'read-all' | 'archive'"))
+  assert.ok(center.includes('notificationIds'))
+  assert.ok(center.includes('Load older notifications'))
+  assert.ok(center.includes('cursorOverride: string | null = null'))
+  assert.ok(center.includes('loadNotifications(true, nextCursor)'))
+  assert.ok(center.includes('}, [tenantId])'))
+  assert.ok(center.includes('nextCursor'))
+  assert.ok(center.includes("item.link?.startsWith('/') && !item.link.startsWith('//')"))
 })
 
 test('notification center refreshes while open and avoids background polling', () => {
-  assert.match(center, /setInterval\(refresh, 60000\)/)
-  assert.match(center, /document\.visibilityState === 'visible'/)
-  assert.match(center, /clearInterval\(timer\)/)
+  assert.ok(center.includes('setInterval(refresh, 60000)'))
+  assert.ok(center.includes("document.visibilityState === 'visible'"))
+  assert.ok(center.includes('clearInterval(timer)'))
 })
 
 test('notification center is reachable from the main application sidebar', () => {
-  assert.match(sidebar, /NotificationCenterButton/)
-  assert.match(sidebar, /<NotificationCenterButton \/>/)
+  assert.ok(sidebar.includes('NotificationCenterButton'))
+  assert.ok(sidebar.includes('<NotificationCenterButton />'))
 })
