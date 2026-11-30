@@ -24,7 +24,6 @@ The Phase 1 local adapter is text-only. It does not claim vision capability. Ima
 4. Test readiness, model loading, latency, memory, concurrency, JSON mode, prompt-size limits, multilingual support and quality on synthetic/non-customer data.
 5. Preload the model on service startup or via an authenticated readiness/warmup procedure and keep it loaded for the service's uptime. A `/api/tags` readiness check alone does not prove chat inference works. Test actual `/v1/chat/completions` inference with bounded prompt and response size.
 6. Keep `AI_PROVIDER_MODE=local-only` for the production privacy requirement; never enable hosted fallback.
-6. Enable `local-first` in staging with external fallback disabled first. Enable external fallback only after an explicit privacy and cost decision.
 7. Production service creation, secrets, routing changes and deployment require a separate approval.
 
 ## Important boundaries
