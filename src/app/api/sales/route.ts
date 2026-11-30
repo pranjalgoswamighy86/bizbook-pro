@@ -526,20 +526,36 @@ export async function POST(req: NextRequest) {
       if (data.gstAmount !== undefined) data.gstAmount = roundTo2(sanitize(data.gstAmount))
       if (data.totalAmount !== undefined) data.totalAmount = roundTo2(sanitize(data.totalAmount))
 
-      const partyName = data.partyName || oldSale.partyName
-      const isCashSale = partyName.trim().toLowerCase() === 'cash'
-      if (isCashSale) {
-        data.paymentStatus = 'RECEIVED'
-        data.amountReceived = data.totalAmount || oldSale.totalAmount
-        data.amountPaid = data.amountReceived
-      } else {
-        if (data.paymentStatus === 'UNPAID') data.paymentStatus = 'PENDING'
-        if (data.paymentStatus === 'PAID') data.paymentStatus = 'RECEIVED'
-      }
-
       // ---- SECURITY PATCH v1: transaction + audit log ----
+      // Read the authoritative old sale inside a serializable transaction. The
+      // earlier tenant-scoped read above is only a fast not-found check.
       const sale = await db.$transaction(async (tx) => {
-        const sale = await tx.sale.update({ where: { id }, data })
+        const oldSale = await tx.sale.findFirst({
+          where: { id, tenantId: access.tenantId, isDeleted: false },
+        })
+        if (!oldSale) throw new Error('SALE_NOT_FOUND')
+
+        const partyName = data.partyName || oldSale.partyName
+        const isCashSale = partyName.trim().toLowerCase() === 'cash'
+        if (isCashSale) {
+          data.paymentStatus = 'RECEIVED'
+          data.amountReceived = data.totalAmount ?? oldSale.totalAmount
+          data.amountPaid = data.amountReceived
+        } else {
+          if (data.paymentStatus === 'UNPAID') data.paymentStatus = 'PENDING'
+          if (data.paymentStatus === 'PAID') data.paymentStatus = 'RECEIVED'
+        }
+
+        // updateMany enforces tenant + soft-delete scope at write time too.
+        const updateResult = await tx.sale.updateMany({
+          where: { id, tenantId: access.tenantId, isDeleted: false },
+          data,
+        })
+        if (updateResult.count !== 1) throw new Error('SALE_NOT_FOUND')
+        const sale = await tx.sale.findFirst({
+          where: { id, tenantId: access.tenantId, isDeleted: false },
+        })
+        if (!sale) throw new Error('SALE_NOT_FOUND')
 
         // v4.159: Reverse old inventory with BOM awareness (was name-only — silently corrupted raw material stock)
         const oldItems = JSON.parse(oldSale.items || '[]')
@@ -550,7 +566,8 @@ export async function POST(req: NextRequest) {
           const existingItem = await tx.inventoryItem.findFirst({
             where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
           })
-          if (existingItem) {
+          if (!existingItem) throw new Error(`SALE_INVENTORY_MISSING: Cannot reverse stock for "${item.name}" because the tenant inventory item is missing or deleted`)
+          {
             // v4.159: If this was a FINISHED_PRODUCT, also restore the raw materials that were consumed via BOM
             if (existingItem.itemType === 'FINISHED_PRODUCT') {
               const product = await tx.product.findFirst({
@@ -559,8 +576,11 @@ export async function POST(req: NextRequest) {
               })
               if (product && product.ingredients.length > 0) {
                 for (const ingredient of product.ingredients) {
-                  const rawItem = await tx.inventoryItem.findUnique({ where: { id: ingredient.inventoryItemId } })
-                  if (rawItem) {
+                  const rawItem = await tx.inventoryItem.findFirst({
+                    where: { id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false },
+                  })
+                  if (!rawItem) throw new Error(`SALE_BOM_INVENTORY_MISSING: ingredient ${ingredient.inventoryItemId} is missing or unavailable in this tenant`)
+                  {
                     const restoreQty = ingredient.quantity * (item.qty || 0)
                     const newRawStock = rawItem.currentStock + restoreQty
                     await tx.inventoryItem.update({
@@ -580,7 +600,7 @@ export async function POST(req: NextRequest) {
           }
         }
         // v4.159: Apply new inventory with BOM awareness + anti-negative guard
-        const newItems = JSON.parse(data.items || '[]')
+        const newItems = JSON.parse(sale.items || '[]')
         for (const item of newItems) {
           // v4.66: Skip SERVICE items — do not deduct stock for services
           if (item.saleItemType === 'SERVICE') continue
@@ -588,7 +608,8 @@ export async function POST(req: NextRequest) {
           const existingItem = await tx.inventoryItem.findFirst({
             where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
           })
-          if (existingItem) {
+          if (!existingItem) throw new Error(`CRITICAL_BLOCK_422: Inventory item "${item.name}" is not registered in this tenant. Create it in Inventory and receive stock before selling.`)
+          {
             // v4.159: If this is a FINISHED_PRODUCT, deduct raw materials via BOM
             if (existingItem.itemType === 'FINISHED_PRODUCT') {
               const product = await tx.product.findFirst({
@@ -597,8 +618,11 @@ export async function POST(req: NextRequest) {
               })
               if (product && product.ingredients.length > 0) {
                 for (const ingredient of product.ingredients) {
-                  const rawItem = await tx.inventoryItem.findUnique({ where: { id: ingredient.inventoryItemId } })
-                  if (rawItem) {
+                  const rawItem = await tx.inventoryItem.findFirst({
+                    where: { id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false },
+                  })
+                  if (!rawItem) throw new Error(`SALE_BOM_INVENTORY_MISSING: ingredient ${ingredient.inventoryItemId} is missing or unavailable in this tenant`)
+                  {
                     const consumeQty = ingredient.quantity * (item.qty || 0)
                     const newRawStock = rawItem.currentStock - consumeQty
                     if (newRawStock < 0) {
@@ -645,9 +669,9 @@ export async function POST(req: NextRequest) {
           }
         }
         // Add new debtor balance
-        const newIsCash = partyName.trim().toLowerCase() === 'cash'
-        if (!newIsCash && data.paymentStatus !== 'RECEIVED') {
-          const newDue = roundTo2((data.totalAmount || oldSale.totalAmount) - (data.amountReceived || 0))
+        const newIsCash = sale.partyName.trim().toLowerCase() === 'cash'
+        if (!newIsCash && sale.paymentStatus !== 'RECEIVED') {
+          const newDue = roundTo2(sale.totalAmount - (sale.amountReceived || 0))
           if (newDue > 0) {
             const existingDebtor = await tx.debtor.findFirst({
               where: { name: partyName, tenantId: access.tenantId, isDeleted: false },
@@ -825,7 +849,7 @@ export async function POST(req: NextRequest) {
         })
 
         return sale
-      })
+      }, { isolationLevel: 'Serializable' })
 
       // v4.155: Auto Excel backup after every sale update
       triggerAutoBackup(tenantId, 'sale:update')
@@ -870,8 +894,11 @@ export async function POST(req: NextRequest) {
               })
               if (product && product.ingredients.length > 0) {
                 for (const ingredient of product.ingredients) {
-                  const rawItem = await tx.inventoryItem.findUnique({ where: { id: ingredient.inventoryItemId } })
-                  if (rawItem) {
+                  const rawItem = await tx.inventoryItem.findFirst({
+                    where: { id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false },
+                  })
+                  if (!rawItem) throw new Error(`SALE_BOM_INVENTORY_MISSING: ingredient ${ingredient.inventoryItemId} is missing or unavailable in this tenant`)
+                  {
                     const restoreQty = ingredient.quantity * (item.qty || 0)
                     const newRawStock = rawItem.currentStock + restoreQty
                     await tx.inventoryItem.update({
@@ -1051,6 +1078,12 @@ export async function POST(req: NextRequest) {
         },
         { status: 422 }
       )
+    }
+    if (error?.message === 'SALE_NOT_FOUND') {
+      return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
+    }
+    if (error?.message?.startsWith('SALE_INVENTORY_MISSING:') || error?.message?.startsWith('SALE_BOM_INVENTORY_MISSING:')) {
+      return NextResponse.json({ error: 'Sale inventory references are no longer valid. Refresh inventory and correct the sale before retrying.', code: 'SALE_INVENTORY_INTEGRITY_CONFLICT', details: error.message }, { status: 409 })
     }
     const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
     if (code === 'P2034') {
