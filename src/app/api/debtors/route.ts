@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
       data.name = name
       data.openingBalance = openingBalance
       const debtor = await db.debtor.create({
-        data: { ...data, tenantId: access.tenantId, currentBalance: openingBalance },
+        data: { ...data, tenantId: access.tenantId, currentBalance: openingBalance } as any,
       })
       return NextResponse.json({ debtor })
     }
@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
       }
       const updateResult = await db.debtor.updateMany({
         where: { id, tenantId: access.tenantId, isDeleted: false },
-        data,
+        data: data as any,
       })
       if (updateResult.count !== 1) {
         return NextResponse.json({ error: 'Debtor not found' }, { status: 404 })
