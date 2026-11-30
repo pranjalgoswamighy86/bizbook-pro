@@ -191,7 +191,7 @@ export async function POST(req: NextRequest) {
 
       // v6.28.0: Wrap payment create + JE + creditor/purchase update in a transaction
       const payment = await db.$transaction(async (tx) => {
-        const created = await tx.payment.create({ data: { ...data, tenantId: access.tenantId } })
+        const created = await tx.payment.create({ data: { date: data.date, partyName: data.partyName, amount: data.amount, paymentMode: data.paymentMode, reference: data.reference, purpose: data.purpose, invoiceRef: data.invoiceRef, notes: data.notes, tenantId: access.tenantId } })
         await postPaymentJE(tx, access.tenantId, access.userId, created, created.amount, created.paymentMode, created.date, false)
         await applyPaymentToCreditorAndPurchase(tx, access.tenantId, created.partyName, created.amount, created.invoiceRef, false)
         return created
