@@ -331,7 +331,13 @@ export async function analyzeWithAI(
   }
 
   const isPdfDocument = Boolean(imageBase64?.startsWith('data:application/pdf;'))
-  if (isPdfDocument && (mode === 'local-only' || !process.env.GEMINI_API_KEY || (mode === 'local-first' && !allowExternalFallback))) {
+  if (isPdfDocument && mode === 'local-only') {
+    throw new Error('Local-only mode cannot process scanned PDFs until a document-capable private vision model is configured.')
+  }
+  if (isPdfDocument && mode === 'local-first' && !allowExternalFallback) {
+    throw new Error('Scanned PDF analysis needs a document-capable vision provider; external fallback is disabled by policy.')
+  }
+  if (isPdfDocument && !process.env.GEMINI_API_KEY) {
     throw new Error('Scanned PDF import requires GEMINI_API_KEY because the configured image-only providers cannot process multi-page PDF documents.')
   }
 
