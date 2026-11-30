@@ -73,7 +73,7 @@ Required environment variables:
 - `BREVO_API_KEY` — Brevo (Sendinblue) API key for email OTP
 - `TWOFACTOR_API_KEY` — 2factor.in API key for SMS OTP (optional)
 - `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` — Razorpay payment gateway
-- `GEMINI_API_KEY` / `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` — AI providers (at least one)
+- `LOCAL_LLM_BASE_URL` / `LOCAL_LLM_MODEL` — required private Local LLM endpoint and model (no hosted AI providers)
 
 ### Local Development
 
