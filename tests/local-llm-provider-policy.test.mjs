@@ -9,7 +9,7 @@ const envExample = readFileSync('.env.example', 'utf8')
 test('local inference is opt-in and external mode remains the backwards-compatible default', () => {
   assert.match(source, /resolveAIProviderMode\(process\.env\.AI_PROVIDER_MODE\)/)
   assert.match(policy, /value \|\| 'external'/)
-  assert.match(source, /mode === 'external' \|\| mode === 'local-first' \|\| mode === 'local-only'/)
+  assert.match(policy, /mode === 'external' \|\| mode === 'local-first' \|\| mode === 'local-only'/)
   assert.match(envExample, /AI_PROVIDER_MODE="external"/)
 })
 
