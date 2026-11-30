@@ -8,7 +8,7 @@ const sidebar = readFileSync('src/components/app/sidebar.tsx', 'utf8')
 test('notification center loads only the selected authenticated tenant inbox', () => {
   assert.match(center, /useAppStore\(\(state\) => state\.tenant\?\.id\)/)
   assert.match(center, /authFetch\(\`\/api\/notifications\?/)
-  assert.ok(center.includes('}, [tenantId])')
+  assert.ok(center.includes('}, [tenantId])'))
 })
 
 test('notification center supports read, read-all, archive, and paginated history', () => {
