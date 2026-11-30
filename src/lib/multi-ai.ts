@@ -75,7 +75,7 @@ class LocalLLMProvider implements AIProvider {
     const endpoint = this.getEndpoint()
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`
-    const timeout = Math.min(Math.max(Number(process.env.LOCAL_LLM_TIMEOUT_MS) || 60000, 5000), 120000)
+    const timeout = Math.min(Math.max(Number(process.env.LOCAL_LLM_TIMEOUT_MS) || 180000, 15000), 300000)
     try {
       const response = await axios.post(endpoint, {
         model: this.model,
