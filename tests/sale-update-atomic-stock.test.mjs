@@ -39,3 +39,26 @@ test('sale update maps serialization conflicts to HTTP 409', () => {
   assert.ok(catchBlock.includes("code === 'P2034'"))
   assert.ok(catchBlock.includes('SALE_STOCK_CONCURRENCY_CONFLICT'))
 })
+
+
+test('sale update projects only explicitly editable fields before Prisma writes', () => {
+  assert.ok(block.includes('const editableSaleFields = new Set(['))
+  assert.ok(block.includes('Object.entries(requestData).filter(([key]) => editableSaleFields.has(key))'))
+  assert.ok(block.includes("if (typeof id !== 'string'"))
+  assert.ok(!block.includes('data: requestData'))
+  for (const protectedField of ['tenantId', 'createdBy', 'isDeleted', 'deletedAt', 'einvoiceIrn', 'ewayBillNo', 'version']) {
+    assert.ok(!block.includes(`'${protectedField}',`), `protected field ${protectedField} must not be editable`)
+  }
+})
+
+test('sale update reverses the old party balance before adding the new receivable', () => {
+  assert.ok(block.includes('const oldPartyDue = roundTo2(oldSale.totalAmount - (oldSale.amountReceived || oldSale.amountPaid || 0))'))
+  assert.ok(block.includes('currentBalance: roundTo2(oldParty.currentBalance - oldPartyDue)'))
+  assert.ok(block.includes('currentBalance: roundTo2(existingParty.currentBalance + newDue)'))
+})
+
+test('sale update persists a coherent payment status and received amount', () => {
+  assert.ok(block.includes('const effectiveTotalAmount = roundTo2(sanitize(data.totalAmount ?? oldSale.totalAmount))'))
+  assert.ok(block.includes("normalizedPaymentStatus === 'RECEIVED'"))
+  assert.ok(block.includes("error?.message === 'SALE_INVALID_RECEIVED_AMOUNT'"))
+})
