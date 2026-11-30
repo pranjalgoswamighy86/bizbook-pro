@@ -181,15 +181,12 @@ export async function POST(req: NextRequest) {
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
 
-      const allowedFields = ['date', 'partyName', 'amount', 'paymentMode', 'reference', 'purpose', 'invoiceRef', 'notes']
-            const rawData = body.data
-            if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid payment data' }, { status: 400 })
-            const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
-            if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
-            if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
-            if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'Party name is required' }, { status: 400 })
-            if (data.category !== undefined && !String(data.category).trim()) return NextResponse.json({ error: 'Category is required' }, { status: 400 })
-            if (data.description !== undefined && !String(data.description).trim()) return NextResponse.json({ error: 'Description is required' }, { status: 400 })
+      const allowedFields = [date, partyName, amount, paymentMode, reference, purpose, invoiceRef, notes]
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid payment data' }, { status: 400 })
+      const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
+      if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
+      if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
+      if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
 
       // v6.28.0: Wrap payment create + JE + creditor/purchase update in a transaction
       const payment = await db.$transaction(async (tx) => {
@@ -207,15 +204,12 @@ export async function POST(req: NextRequest) {
 
       const { id, data: rawData } = body
       if (typeof id !== 'string' || !id.trim()) return NextResponse.json({ error: 'Valid record ID required' }, { status: 400 })
-      const allowedFields = ['date', 'partyName', 'amount', 'paymentMode', 'reference', 'purpose', 'invoiceRef', 'notes']
-            const rawData = body.data
-            if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid payment data' }, { status: 400 })
-            const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
-            if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
-            if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
-            if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'Party name is required' }, { status: 400 })
-            if (data.category !== undefined && !String(data.category).trim()) return NextResponse.json({ error: 'Category is required' }, { status: 400 })
-            if (data.description !== undefined && !String(data.description).trim()) return NextResponse.json({ error: 'Description is required' }, { status: 400 })
+      const allowedFields = [date, partyName, amount, paymentMode, reference, purpose, invoiceRef, notes]
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid payment data' }, { status: 400 })
+      const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
+      if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
+      if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
+      if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
 
       const existing = await db.payment.findFirst({ where: { id, tenantId: access.tenantId } })
       if (!existing) {
