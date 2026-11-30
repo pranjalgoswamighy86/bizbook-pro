@@ -10,7 +10,7 @@ Status: Phase 1 application adapter. This does not provision or deploy a model s
 
 Local mode requires both `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_MODEL`. The adapter accepts only localhost during development or a Railway private hostname ending in `.railway.internal`. It rejects public hosts, URL-embedded credentials, query strings and fragments. The optional `LOCAL_LLM_API_KEY` is sent as a bearer token and must be stored as a Railway secret, never committed.
 
-The endpoint must implement the OpenAI-compatible `POST /v1/chat/completions` contract. If the base URL already ends in `/v1`, the adapter appends only `/chat/completions`. The timeout defaults to 60 seconds and is bounded to 5–120 seconds.
+The endpoint must implement the OpenAI-compatible `POST /v1/chat/completions` contract. If the base URL already ends in `/v1`, the adapter appends only `/chat/completions`. The application timeout defaults to 300 seconds (maximum 300 seconds), because cold model loading can exceed typical web-request limits. The help-chat route uses a smaller output budget and reduced conversation history for faster response.
 
 ## Vision and PDF limitations
 
@@ -22,7 +22,7 @@ The Phase 1 local adapter is text-only. It does not claim vision capability. Ima
 2. Pin the runtime image and exact model tag/digest. Attach a dedicated persistent model-cache volume.
 3. Configure the app's staging variables with the private Railway hostname, pinned model ID, and a generated service token.
 4. Test readiness, model loading, latency, memory, concurrency, JSON mode, prompt-size limits, multilingual support and quality on synthetic/non-customer data.
-5. Keep `AI_PROVIDER_MODE=external` until the private service passes the staging evaluation.
+5. Preload the model on service startup or via an authenticated readiness/warmup procedure and keep it loaded for the service's uptime. A `/api/tags` readiness check alone does not prove chat inference works. Test actual `/v1/chat/completions` inference with bounded prompt and response size.\n6. Keep `AI_PROVIDER_MODE=local-only` for the production privacy requirement; never enable hosted fallback.
 6. Enable `local-first` in staging with external fallback disabled first. Enable external fallback only after an explicit privacy and cost decision.
 7. Production service creation, secrets, routing changes and deployment require a separate approval.
 
