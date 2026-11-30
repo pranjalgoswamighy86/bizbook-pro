@@ -34,7 +34,6 @@ test('notification API requires authentication and scopes inbox to active member
   assert.match(notificationRoute, /requireAuth\(req\)/)
   assert.match(notificationRoute, /recipientUserId: auth\.userId/)
   assert.match(notificationRoute, /tenant: \{ isDeleted: false \}/)
-  assert.match(notificationRoute, /recipientUserId: auth\.userId, tenantId: \{ in: tenantIds \}/)
   assert.match(notificationRoute, /const scopedWhere = \{ recipientUserId: auth\.userId, tenantId: \{ in: tenantIds \}, archivedAt: null \}/)
   assert.match(notificationRoute, /updateMany\(\{\s*where: \{ \.\.\.scopedWhere, id: \{ in: ids \} \}/)
 })
