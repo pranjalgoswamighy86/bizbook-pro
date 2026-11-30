@@ -36,7 +36,7 @@ type InboxResponse = {
   nextCursor: string | null
 }
 
-export function NotificationCenterButton() {
+export function NotificationCenterButton({ collapsed = false }: { collapsed?: boolean }) {
   const router = useRouter()
   const tenantId = useAppStore((state) => state.tenant?.id)
   const [open, setOpen] = useState(false)
@@ -122,15 +122,16 @@ export function NotificationCenterButton() {
         variant="ghost"
         size="sm"
         onClick={() => setOpen(true)}
-        className="w-full justify-start gap-3 px-3 py-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+        className={`w-full gap-3 py-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground ${collapsed ? 'justify-center px-2' : 'justify-start px-3'}`}
+        title={collapsed ? 'Notifications' : undefined}
         aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'}
       >
         <span className="relative inline-flex">
           <Bell className="h-4 w-4" />
           {unreadCount > 0 && <span className="absolute -right-2 -top-2 h-2 w-2 rounded-full bg-red-500" />}
         </span>
-        <span className="flex-1 text-left">Notifications</span>
-        {unreadCount > 0 && <Badge variant="destructive" className="h-5 min-w-5 justify-center px-1 text-[10px]">{unreadCount > 99 ? '99+' : unreadCount}</Badge>}
+        {!collapsed && <span className="flex-1 text-left">Notifications</span>}
+        {!collapsed && unreadCount > 0 && <Badge variant="destructive" className="h-5 min-w-5 justify-center px-1 text-[10px]">{unreadCount > 99 ? '99+' : unreadCount}</Badge>}
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>
