@@ -510,51 +510,84 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Update payables: reverse old, apply new
-      try {
-        const oldIsCash = oldPurchase.partyName.trim().toLowerCase() === 'cash'
-        const newIsCash = isCashPurchase
+      // Reconcile both the creditor sub-ledger and Party ledger atomically.
+      // Do not swallow failures here: the purchase, inventory and journal entry
+      // must not commit with stale payables.
+      const oldIsCash = oldPurchase.partyName.trim().toLowerCase() === 'cash'
+      const newIsCash = isCashPurchase
 
-        // Reverse old payable
-        if (!oldIsCash && oldPurchase.paymentStatus !== 'PAID') {
-          const oldDue = roundTo2(oldPurchase.totalAmount - (oldPurchase.amountPaid || 0))
-          if (oldDue > 0) {
-            const creditor = await tx.creditor.findFirst({ where: { name: oldPurchase.partyName, tenantId } })
-            if (creditor) {
-              await tx.creditor.update({
-                where: { id: creditor.id },
-                data: { currentBalance: roundTo2(creditor.currentBalance - oldDue) }
-              })
-            }
+      // Reverse the old purchase's payable from both ledgers.
+      if (!oldIsCash && oldPurchase.paymentStatus !== 'PAID') {
+        const oldDue = roundTo2(oldPurchase.totalAmount - (oldPurchase.amountPaid || 0))
+        if (oldDue > 0) {
+          const oldCreditor = await tx.creditor.findFirst({
+            where: { name: oldPurchase.partyName, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (oldCreditor) {
+            await tx.creditor.update({
+              where: { id: oldCreditor.id },
+              data: { currentBalance: roundTo2(oldCreditor.currentBalance - oldDue) },
+            })
+          }
+          const oldParty = await tx.party.findFirst({
+            where: { name: oldPurchase.partyName, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (oldParty) {
+            await tx.party.update({
+              where: { id: oldParty.id },
+              data: { currentBalance: roundTo2(oldParty.currentBalance - oldDue) },
+            })
           }
         }
+      }
 
-        // Apply new payable
-        if (!newIsCash && purchase.paymentStatus !== 'PAID') {
-          const newDue = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
-          if (newDue > 0) {
-            const creditor = await tx.creditor.findFirst({ where: { name: purchase.partyName, tenantId } })
-            if (creditor) {
-              await tx.creditor.update({
-                where: { id: creditor.id },
-                data: { currentBalance: roundTo2(creditor.currentBalance + newDue) }
-              })
-            } else {
-              await tx.creditor.create({
-                data: {
-                  name: purchase.partyName,
-                  address: purchase.partyAddress || null,
-                  gstNumber: purchase.partyGst || null,
-                  currentBalance: newDue,
-                  tenantId,
-                }
-              })
-            }
+      // Apply the updated payable to both ledgers.
+      if (!newIsCash && purchase.paymentStatus !== 'PAID') {
+        const newDue = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
+        if (newDue > 0) {
+          const creditor = await tx.creditor.findFirst({
+            where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (creditor) {
+            await tx.creditor.update({
+              where: { id: creditor.id },
+              data: { currentBalance: roundTo2(creditor.currentBalance + newDue) },
+            })
+          } else {
+            await tx.creditor.create({
+              data: {
+                name: purchase.partyName,
+                address: purchase.partyAddress || null,
+                gstNumber: purchase.partyGst || null,
+                currentBalance: newDue,
+                tenantId: access.tenantId,
+              },
+            })
+          }
+
+          const party = await tx.party.findFirst({
+            where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (party) {
+            await tx.party.update({
+              where: { id: party.id },
+              data: { currentBalance: roundTo2(party.currentBalance + newDue) },
+            })
+          } else {
+            await tx.party.create({
+              data: {
+                name: purchase.partyName,
+                address: purchase.partyAddress || null,
+                gstNumber: purchase.partyGst || null,
+                type: 'SUPPLIER',
+                openingBalance: 0,
+                currentBalance: newDue,
+                tenantId: access.tenantId,
+              },
+            })
           }
         }
-        } catch (payableError) {
-          recordWarning('payables', payableError)
-        }
+      }
 
       // v6.28.0: CRITICAL FIX — reverse the original auto-posted Journal Entry
       // and post a new one with the updated purchase amounts. Previously the
@@ -740,18 +773,27 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        // Reverse payable
+        // Reverse payable from both the creditor and Party ledgers.
         const isCash = purchase.partyName.trim().toLowerCase() === 'cash'
         if (!isCash && purchase.paymentStatus !== 'PAID') {
           const due = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
           if (due > 0) {
             const creditor = await tx.creditor.findFirst({
-              where: { name: purchase.partyName, tenantId: tid || purchase.tenantId }
+              where: { name: purchase.partyName, tenantId: purchase.tenantId, isDeleted: false },
             })
             if (creditor) {
               await tx.creditor.update({
                 where: { id: creditor.id },
-                data: { currentBalance: roundTo2(creditor.currentBalance - due) }
+                data: { currentBalance: roundTo2(creditor.currentBalance - due) },
+              })
+            }
+            const party = await tx.party.findFirst({
+              where: { name: purchase.partyName, tenantId: purchase.tenantId, isDeleted: false },
+            })
+            if (party) {
+              await tx.party.update({
+                where: { id: party.id },
+                data: { currentBalance: roundTo2(party.currentBalance - due) },
               })
             }
           }
