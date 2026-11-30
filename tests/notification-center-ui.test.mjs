@@ -19,6 +19,7 @@ test('notification center supports read, read-all, archive, and paginated histor
   assert.match(center, /loadNotifications\(true, nextCursor\)/)
   assert.match(center, /\}, \[tenantId\]\)/
   assert.match(center, /nextCursor/)
+  assert.match(center, /item\.link\?\.startsWith\('\/'\) && !item\.link\.startsWith\('\/\/'\)/)
 })
 
 test('notification center refreshes while open and avoids background polling', () => {
