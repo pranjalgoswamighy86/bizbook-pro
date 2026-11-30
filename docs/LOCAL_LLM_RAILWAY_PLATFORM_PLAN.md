@@ -18,7 +18,7 @@ Status: design baseline; not production implementation. This plan is grounded in
 
 ## Existing codebase integration points
 
-- Shared provider entry point: `src/lib/multi-ai.ts` (`analyzeWithAI`, currently DeepSeek primary and OpenAI/Gemini fallback).
+- Shared provider entry point: `src/lib/multi-ai.ts` (`analyzeWithAI`, currently Gemini → OpenAI → DeepSeek → Anthropic, with ZAI as an emergency fallback).
 - AI Smart Import: `src/app/api/ai-import/route.ts`.
 - Support Chat: `src/app/api/help-chat/route.ts`; uses help FAQ/guide context and persistent per-user rate limits.
 - Company Valuation: `src/app/api/ai-valuation/route.ts`; deterministic valuation calculations are separated in `src/lib/ai-valuation-calculations.ts`; AI is qualitative only.
