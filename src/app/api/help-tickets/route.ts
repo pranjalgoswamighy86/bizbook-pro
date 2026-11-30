@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
               type: 'SUPPORT_REPLY',
               title: 'Support team replied',
               body: replyBody.slice(0, 1200),
-              link: '/dashboard',
+              link: '/',
               ticketId,
               replyId,
               dedupeKey: `support-reply:${replyId}:${recipientUserId}`,
