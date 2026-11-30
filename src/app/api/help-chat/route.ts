@@ -245,6 +245,7 @@ export async function POST(req: NextRequest) {
         category,
         needsHumanSupport,
         status: needsHumanSupport ? 'OPEN' : 'AI_RESOLVED',
+        tenantId: auth.tenantId,
       },
     })
 
