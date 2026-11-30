@@ -953,8 +953,6 @@ add_table(
         ["BREVO_API_KEY", "LEAKED in git history (commit a094565)", "Rotate at Brevo dashboard → update Railway env var → redeploy", "CRITICAL"],
         ["RAZORPAY_KEY_SECRET", "Possibly exposed in early commits", "Verify with git log -p | grep razorpay; rotate regardless", "HIGH"],
         ["SESSION_SECRET", "Unknown exposure", "Rotate: generate new with openssl rand -hex 32; update Railway; redeploy (logs out all users)", "MEDIUM"],
-        ["GEMINI_API_KEY", "Not exposed but good practice", "Rotate quarterly", "LOW"],
-        ["OPENAI_API_KEY", "Not exposed but good practice", "Rotate quarterly", "LOW"],
         ["SMTP_PASS (Gmail App Password)", "Not exposed", "Rotate if Gmail account compromised", "LOW"],
         ["ADMIN_EMAIL password", "Test password '789456' was mentioned in chat (v1.x)", "CHANGE IMMEDIATELY — login to admin@bizbook.pro with old password, change in Settings", "CRITICAL"],
     ],
