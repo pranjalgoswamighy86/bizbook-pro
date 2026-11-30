@@ -62,8 +62,6 @@ module.exports = {
       ...(process.env.SMS_WEBHOOK_SECRET ? { SMS_WEBHOOK_SECRET: process.env.SMS_WEBHOOK_SECRET } : {}),
       ...(process.env.AUTO_ALERT_EMAIL_USER ? { AUTO_ALERT_EMAIL_USER: process.env.AUTO_ALERT_EMAIL_USER } : {}),
       ...(process.env.AUTO_ALERT_EMAIL_PASSWORD ? { AUTO_ALERT_EMAIL_PASSWORD: process.env.AUTO_ALERT_EMAIL_PASSWORD } : {}),
-      ...(process.env.ZAI_BASE_URL ? { ZAI_BASE_URL: process.env.ZAI_BASE_URL } : {}),
-      ...(process.env.ZAI_API_KEY ? { ZAI_API_KEY: process.env.ZAI_API_KEY } : {}),
     },
     error_file: path.join(projectDir, 'logs/pm2-error.log'),
     out_file: path.join(projectDir, 'logs/pm2-out.log'),
