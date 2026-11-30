@@ -127,7 +127,7 @@ function parseImageDataUrl(imageBase64: string): { mimeType: string; rawBase64: 
   return { mimeType: 'image/jpeg', rawBase64: imageBase64 }
 }
 
-// ---------- DeepSeek (Primary) ----------
+// ---------- DeepSeek (hosted fallback provider) ----------
 class DeepSeekProvider implements AIProvider {
   name = 'DeepSeek';
   private apiKey: string;
