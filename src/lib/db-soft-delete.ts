@@ -138,8 +138,13 @@ const basePrisma = new PrismaClient({
 // Log hard-delete operations (from v1's db.ts)
 ;(basePrisma as any).$on('query', (e: { query: string; duration: number }) => {
   const q = e.query.toLowerCase().trim()
-  // LoginAttempt is ephemeral rate-limit/security telemetry; retention cleanup is expected.
-  if ((q.startsWith('delete') || q.includes('delete from')) && !/\bloginattempt\b/i.test(q)) {
+  // Allow only known retention deletes for ephemeral security telemetry.
+  // RateLimitBucket must be pruned by an explicit expired resetAt predicate.
+  const isAllowedRateLimitBucketPrune =
+    /\bdelete\s+from\s+(?:"public"\.)?"ratelimitbucket"\s+where\s+"resetat"\s*</i.test(q)
+  const isLoginAttemptRetentionDelete = /\bloginattempt\b/i.test(q)
+  if ((q.startsWith('delete') || q.includes('delete from')) &&
+      !isLoginAttemptRetentionDelete && !isAllowedRateLimitBucketPrune) {
     console.warn(`[DB-PROTECTION] HARD DELETE detected! Should use soft-delete: ${e.query.slice(0, 300)}...`)
   }
 })

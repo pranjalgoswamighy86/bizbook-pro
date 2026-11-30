@@ -506,7 +506,35 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
       // --------------------------------------------------------
 
-      const { id, data } = body
+      const { id, data: requestData } = body
+      if (typeof id !== 'string' || !id.trim() || !requestData || typeof requestData !== 'object' || Array.isArray(requestData)) {
+        return NextResponse.json({ error: 'A valid sale ID and update object are required' }, { status: 400 })
+      }
+
+      // Only business-editable fields may be changed from the client. Ownership,
+      // audit identity, soft-delete state, versioning and government-issued IDs
+      // are server-controlled and are deliberately excluded.
+      const editableSaleFields = new Set([
+        'invoiceNumber', 'date', 'partyName', 'partyAddress', 'partyGst', 'items',
+        'subtotal', 'gstAmount', 'totalAmount', 'paymentStatus', 'paymentMode',
+        'invoiceStatus', 'upiAmount', 'amountReceived', 'amountPaid',
+        'discountPercent', 'notes', 'invoiceFile',
+      ])
+      const data: Record<string, any> = Object.fromEntries(
+        Object.entries(requestData).filter(([key]) => editableSaleFields.has(key))
+      )
+      if (Object.keys(data).length === 0) {
+        return NextResponse.json({ error: 'No editable sale fields were supplied' }, { status: 400 })
+      }
+
+      // Validate and normalize the editable date before opening the transaction.
+      if (data.date !== undefined) {
+        const parsedDate = new Date(data.date)
+        if (Number.isNaN(parsedDate.getTime())) {
+          return NextResponse.json({ error: 'Invalid date provided' }, { status: 400 })
+        }
+        data.date = parsedDate
+      }
 
       // Verify sale belongs to this tenant (was missing in original!)
       const oldSale = await db.sale.findFirst({
@@ -535,15 +563,33 @@ export async function POST(req: NextRequest) {
         })
         if (!oldSale) throw new Error('SALE_NOT_FOUND')
 
-        const partyName = data.partyName || oldSale.partyName
-        const isCashSale = partyName.trim().toLowerCase() === 'cash'
-        if (isCashSale) {
+        const partyName = String(data.partyName ?? oldSale.partyName).trim()
+        const isCashSale = partyName.toLowerCase() === 'cash'
+        const effectiveTotalAmount = roundTo2(sanitize(data.totalAmount ?? oldSale.totalAmount))
+        const requestedPaymentStatus = String(data.paymentStatus ?? oldSale.paymentStatus ?? 'PENDING').toUpperCase()
+        const normalizedPaymentStatus = requestedPaymentStatus === 'UNPAID' ? 'PENDING'
+          : requestedPaymentStatus === 'PAID' ? 'RECEIVED'
+          : requestedPaymentStatus
+        if (!['PENDING', 'PARTIAL', 'RECEIVED'].includes(normalizedPaymentStatus)) {
+          throw new Error('SALE_INVALID_PAYMENT_STATUS')
+        }
+
+        // Persist a coherent payment snapshot on every update, even when the
+        // caller changes only the customer or invoice total.
+        if (isCashSale || normalizedPaymentStatus === 'RECEIVED') {
           data.paymentStatus = 'RECEIVED'
-          data.amountReceived = data.totalAmount ?? oldSale.totalAmount
-          data.amountPaid = data.amountReceived
+          data.amountReceived = effectiveTotalAmount
+          data.amountPaid = effectiveTotalAmount
         } else {
-          if (data.paymentStatus === 'UNPAID') data.paymentStatus = 'PENDING'
-          if (data.paymentStatus === 'PAID') data.paymentStatus = 'RECEIVED'
+          const received = roundTo2(sanitize(
+            data.amountReceived ?? data.amountPaid ?? oldSale.amountReceived ?? oldSale.amountPaid
+          ))
+          if (received < 0 || received > effectiveTotalAmount) {
+            throw new Error('SALE_INVALID_RECEIVED_AMOUNT')
+          }
+          data.paymentStatus = normalizedPaymentStatus
+          data.amountReceived = received
+          data.amountPaid = received
         }
 
         // updateMany enforces tenant + soft-delete scope at write time too.
@@ -668,13 +714,31 @@ export async function POST(req: NextRequest) {
             }
           }
         }
+        // Reverse the old customer's party-ledger receivable as well as the
+        // debtor sub-ledger. Party.currentBalance is shared with purchase-side
+        // balances, so subtract only this sale's prior outstanding amount.
+        if (!oldIsCash && oldSale.paymentStatus !== 'RECEIVED') {
+          const oldPartyDue = roundTo2(oldSale.totalAmount - (oldSale.amountReceived || oldSale.amountPaid || 0))
+          if (oldPartyDue > 0) {
+            const oldParty = await tx.party.findFirst({
+              where: { name: oldSale.partyName, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (oldParty) {
+              await tx.party.update({
+                where: { id: oldParty.id },
+                data: { currentBalance: roundTo2(oldParty.currentBalance - oldPartyDue) },
+              })
+            }
+          }
+        }
+
         // Add new debtor balance
         const newIsCash = sale.partyName.trim().toLowerCase() === 'cash'
         if (!newIsCash && sale.paymentStatus !== 'RECEIVED') {
           const newDue = roundTo2(sale.totalAmount - (sale.amountReceived || 0))
           if (newDue > 0) {
             const existingDebtor = await tx.debtor.findFirst({
-              where: { name: partyName, tenantId: access.tenantId, isDeleted: false },
+              where: { name: sale.partyName, tenantId: access.tenantId, isDeleted: false },
             })
             if (existingDebtor) {
               await tx.debtor.update({
@@ -684,9 +748,9 @@ export async function POST(req: NextRequest) {
             } else {
               await tx.debtor.create({
                 data: {
-                  name: partyName,
-                  address: data.partyAddress || null,
-                  gstNumber: data.partyGst || null,
+                  name: sale.partyName,
+                  address: sale.partyAddress || null,
+                  gstNumber: sale.partyGst || null,
                   openingBalance: 0,
                   currentBalance: newDue,
                   tenantId: access.tenantId,
@@ -695,7 +759,7 @@ export async function POST(req: NextRequest) {
             }
             // Update Party currentBalance
             const existingParty = await tx.party.findFirst({
-              where: { name: partyName, tenantId: access.tenantId, isDeleted: false },
+              where: { name: sale.partyName, tenantId: access.tenantId, isDeleted: false },
             })
             if (existingParty) {
               await tx.party.update({
@@ -1081,6 +1145,12 @@ export async function POST(req: NextRequest) {
     }
     if (error?.message === 'SALE_NOT_FOUND') {
       return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
+    }
+    if (error?.message === 'SALE_INVALID_RECEIVED_AMOUNT') {
+      return NextResponse.json({ error: 'Amount received must be between zero and the sale total.', code: 'SALE_INVALID_RECEIVED_AMOUNT' }, { status: 422 })
+    }
+    if (error?.message === 'SALE_INVALID_PAYMENT_STATUS') {
+      return NextResponse.json({ error: 'Invalid sale payment status.', code: 'SALE_INVALID_PAYMENT_STATUS' }, { status: 422 })
     }
     if (error?.message?.startsWith('SALE_INVENTORY_MISSING:') || error?.message?.startsWith('SALE_BOM_INVENTORY_MISSING:')) {
       return NextResponse.json({ error: 'Sale inventory references are no longer valid. Refresh inventory and correct the sale before retrying.', code: 'SALE_INVENTORY_INTEGRITY_CONFLICT', details: error.message }, { status: 409 })
