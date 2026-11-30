@@ -170,7 +170,7 @@ export async function POST(req: NextRequest) {
 
       // v6.27.5: Wrap expense create + JE posting in a transaction
       const expense = await db.$transaction(async (tx) => {
-        const created = await tx.expense.create({ data: { ...data, tenantId: access.tenantId } })
+        const created = await tx.expense.create({ data: { date: data.date, category: data.category, description: data.description, amount: data.amount, paymentMode: data.paymentMode, reference: data.reference, notes: data.notes, tenantId: access.tenantId } })
         // Post the Journal Entry: Dr Expense / Cr Cash|Bank
         await postExpenseJE(
           tx,
