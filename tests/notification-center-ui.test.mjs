@@ -22,7 +22,7 @@ test('notification center supports read, read-all, archive, and paginated histor
 })
 
 test('notification center refreshes while open and avoids background polling', () => {
-  assert.match(center, /setInterval\(refresh, 25000\)/)
+  assert.match(center, /setInterval\(refresh, 60000\)/)
   assert.match(center, /document\.visibilityState === 'visible'/)
   assert.match(center, /clearInterval\(timer\)/)
 })
