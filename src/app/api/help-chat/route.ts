@@ -93,10 +93,10 @@ function buildHelpKnowledgeContext(message: string): string {
 
   const faqsToInclude = relevantFaqs.length > 0
     ? relevantFaqs
-    : HELP_FAQS.map(faq => ({ faq, score: 0 }))
+    : HELP_FAQS.slice(0, 3).map(faq => ({ faq, score: 0 }))
   const guidesToInclude = relevantGuides.length > 0
     ? relevantGuides
-    : HELP_GUIDES.map(guide => ({ guide, score: 0 }))
+    : HELP_GUIDES.slice(0, 1).map(guide => ({ guide, score: 0 }))
 
   return [
     'Relevant in-app FAQs:',
@@ -172,20 +172,34 @@ export async function POST(req: NextRequest) {
             (item.role === 'user' || item.role === 'ai') &&
             typeof item.content === 'string'
           )
-          .slice(-8)
+          .slice(-4)
           .map((item: any) => ({
             role: item.role,
-            content: item.content.slice(0, 2000),
+            content: item.content.slice(0, 1000),
           }))
       : []
 
     // v6.30.8: Richer system prompt — tells the AI what BizBook Pro is,
     // what features exist, and what version is deployed. Lets the AI answer
     // product/version questions instead of guessing.
-    const helpKnowledge = buildHelpKnowledgeContext(message)
+    const helpKnowledge = buildHelpKnowledgeContext(message).slice(0, 5000)
+    const productMap = [
+      'BizBook Pro is a multi-business Indian SME ERP with tenant isolation, role-based permissions and subscription usage-hour billing.',
+      'Main navigation modules: Dashboard, Sales/Sale Register, Purchases/Purchase Register, Inventory, Bank, GST, Accounting, AI Smart Import, Settings, Subscription, Backup & Restore and Help & Support. Menu visibility depends on role and enabled features.',
+      'Sales: quotations and invoices, customer/party records, receipts, tax/discount calculations, debtor tracking, stock and accounting integration.',
+      'Purchases: supplier bills, GRN, input GST, creditor records, stock and accounting integration.',
+      'Inventory: products/services, raw materials/finished goods, BOM, units, barcode, batch/expiry, HSN/SAC, stock movement and low-stock checks.',
+      'Accounting: Chart of Accounts, journal entries, General Ledger, Trial Balance, P&L, Balance Sheet, expenses, payroll-related accounting and reconciliation.',
+      'GST: GSTIN local format/checksum validation is not live registration verification. Reports include GSTR-1, GSTR-3B, GSTR-9; E-invoice and E-Way Bill support configured per-tenant GSP credentials or manual JSON workflow. Do not file returns or claim legal compliance from chat.',
+      'AI Smart Import: supported files are parsed and reviewed as drafts; spreadsheet batches/row reconciliation, validation and explicit user confirmation before commit. Scanned/image PDFs need vision capability and are not supported by the text-only Local LLM.',
+      'Privacy: local-only AI uses private Railway Ollama; external AI providers and automatic fallback are disabled. It cannot access tenant records or perform actions unless the application explicitly provides scoped context/action.',
+      'If unsure of a screen, menu, feature, setting, limits, or current tenant status, be transparent and direct the user to the in-app Help/Support or authorized support team. Never invent features or data.',
+    ].join('\n')
     const prompt = [
       'You are BizBook Pro customer support assistant for Indian small businesses.',
       `Current application version: ${APP_VERSION}.`,
+      'Product map and core behavior (static software knowledge):',
+      productMap,
       'Reply in the same language and script used by the customer. Support English, Hindi, Assamese and other Indian languages when possible. If language is unclear, use simple English.',
       'Use clear, practical, numbered steps for how-to questions. Refer to the exact menu names in the supplied help knowledge.',
       'Use only the product facts and help knowledge supplied below. If a feature, setting, account state or result is not confirmed, say you cannot verify it and ask one concise clarifying question or flag support.',
@@ -211,12 +225,12 @@ export async function POST(req: NextRequest) {
       'Answer directly and concisely. If a human must investigate, say so explicitly.',
     ].join('\n')
 
-    let provider = 'fallback'
-    let response = 'Your question has been received by the support team. A team member may need to review it. Please do not share passwords or OTPs in chat.'
+    let provider = 'Support fallback'
+    let response = 'The private Local LLM is currently unavailable. Your message has been saved for support review. Please do not share passwords or OTPs in chat.'
     let aiFailed = false
 
     try {
-      const result = await analyzeWithAI(prompt, undefined, undefined)
+      const result = await analyzeWithAI(prompt, undefined, undefined, { maxTokens: 700, temperature: 0.2 })
       provider = result.provider || 'unknown'
       response = typeof result.result === 'string' && result.result.trim()
         ? result.result.trim()
@@ -255,6 +269,7 @@ export async function POST(req: NextRequest) {
       provider,
       ticketCreated: true,
       aiFallback: aiFailed,
+      errorCode: aiFailed ? 'LOCAL_LLM_UNAVAILABLE' : undefined,
       category,
       needsHumanSupport,
       optimizedQuery,
