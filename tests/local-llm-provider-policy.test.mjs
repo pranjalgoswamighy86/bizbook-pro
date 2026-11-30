@@ -39,3 +39,12 @@ test('image inputs are never silently downgraded to text-only local inference', 
   assert.match(source, /does not advertise vision support/)
   assert.match(source, /external fallback is disabled/)
 })
+
+test('provider failures are logged as sanitized categories without dumping provider payloads', () => {
+  assert.match(source, /function summarizeProviderError/)
+  assert.match(source, /request_rejected/)
+  assert.match(source, /rate_limited/)
+  assert.match(source, /billing_or_balance/)
+  assert.match(source, /network_timeout/)
+  assert.doesNotMatch(source, /console\.error\('\[DeepSeek\]', err\.response\?\.data/)
+})
