@@ -29,52 +29,82 @@ export async function POST(req: NextRequest) {
     const { action, tenantId } = body
 
     if (action === 'create') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
-      const debtor = await db.debtor.create({ data: { ...body.data, tenantId, currentBalance: body.data.openingBalance || 0 } })
+      const rawData = body.data
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+        return NextResponse.json({ error: 'A valid debtor object is required' }, { status: 400 })
+      }
+      const data: Record<string, unknown> = {}
+      for (const field of ['name', 'phone', 'email', 'address', 'gstNumber', 'openingBalance']) {
+        if (rawData[field] !== undefined) data[field] = rawData[field]
+      }
+      const name = String(data.name || '').trim()
+      const openingBalance = Number(data.openingBalance ?? 0)
+      if (!name || !Number.isFinite(openingBalance)) {
+        return NextResponse.json({ error: 'A valid name and opening balance are required' }, { status: 400 })
+      }
+      data.name = name
+      data.openingBalance = openingBalance
+      const debtor = await db.debtor.create({
+        data: { ...data, tenantId: access.tenantId, currentBalance: openingBalance },
+      })
       return NextResponse.json({ debtor })
     }
 
     if (action === 'update') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
-      const { id, data } = body
-      // v6.30.2: SECURITY FIX — verify the debtor belongs to this tenant before
-      // updating. Without this, a caller from tenant A could pass tenant B's
-      // debtor ID and mutate it (cross-tenant data modification).
-      const existing = await db.debtor.findFirst({
+      const { id, data: rawData } = body
+      if (typeof id !== 'string' || !id.trim() || !rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+        return NextResponse.json({ error: 'A valid debtor ID and update object are required' }, { status: 400 })
+      }
+      const data: Record<string, unknown> = {}
+      for (const field of ['name', 'phone', 'email', 'address', 'gstNumber', 'openingBalance']) {
+        if (rawData[field] !== undefined) data[field] = rawData[field]
+      }
+      if (Object.keys(data).length === 0) {
+        return NextResponse.json({ error: 'No editable debtor fields were supplied' }, { status: 400 })
+      }
+      if (data.name !== undefined) {
+        data.name = String(data.name).trim()
+        if (!data.name) return NextResponse.json({ error: 'Name cannot be empty' }, { status: 400 })
+      }
+      if (data.openingBalance !== undefined) {
+        const openingBalance = Number(data.openingBalance)
+        if (!Number.isFinite(openingBalance)) return NextResponse.json({ error: 'Opening balance must be a valid number' }, { status: 400 })
+        data.openingBalance = openingBalance
+      }
+      const updateResult = await db.debtor.updateMany({
         where: { id, tenantId: access.tenantId, isDeleted: false },
-        select: { id: true },
+        data,
       })
-      if (!existing) {
+      if (updateResult.count !== 1) {
         return NextResponse.json({ error: 'Debtor not found' }, { status: 404 })
       }
-      const debtor = await db.debtor.update({ where: { id }, data })
+      const debtor = await db.debtor.findFirst({
+        where: { id, tenantId: access.tenantId, isDeleted: false },
+      })
       return NextResponse.json({ debtor })
     }
 
     if (action === 'delete') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
       const { id } = body
-      // v6.30.2: SECURITY FIX — same tenant-ownership check as update.
-      const existing = await db.debtor.findFirst({
+      if (typeof id !== 'string' || !id.trim()) {
+        return NextResponse.json({ error: 'A valid debtor ID is required' }, { status: 400 })
+      }
+      const deleted = await db.debtor.updateMany({
         where: { id, tenantId: access.tenantId, isDeleted: false },
-        select: { id: true },
+        data: { isDeleted: true, deletedAt: new Date() },
       })
-      if (!existing) {
+      if (deleted.count !== 1) {
         return NextResponse.json({ error: 'Debtor not found' }, { status: 404 })
       }
-      await db.debtor.update({ where: { id }, data: { isDeleted: true, deletedAt: new Date() } })
       return NextResponse.json({ success: true })
     }
 
