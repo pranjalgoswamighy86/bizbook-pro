@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { isLocalLLMConfigured as hasLocalLLMConfig, isPrivateLocalLLMBaseUrl, resolveAIProviderMode, type AIProviderMode } from '@/lib/ai-provider-policy'
 
 export interface AIRequestOptions {
   jsonMode?: boolean
@@ -12,16 +13,12 @@ interface AIProvider {
   analyzeVision?: (imageBase64: string, prompt: string, options?: AIRequestOptions) => Promise<string>;
 }
 
-export type AIProviderMode = 'external' | 'local-first' | 'local-only'
-
 export function getAIProviderMode(): AIProviderMode {
-  const mode = (process.env.AI_PROVIDER_MODE || 'external').trim().toLowerCase()
-  if (mode === 'external' || mode === 'local-first' || mode === 'local-only') return mode
-  throw new Error('AI_PROVIDER_MODE must be external, local-first, or local-only')
+  return resolveAIProviderMode(process.env.AI_PROVIDER_MODE)
 }
 
 export function isLocalLLMConfigured(): boolean {
-  return Boolean(process.env.LOCAL_LLM_BASE_URL && process.env.LOCAL_LLM_MODEL)
+  return hasLocalLLMConfig(process.env.LOCAL_LLM_BASE_URL, process.env.LOCAL_LLM_MODEL)
 }
 
 function summarizeProviderError(error: any): string {
@@ -65,17 +62,10 @@ class LocalLLMProvider implements AIProvider {
     if (!this.baseUrl || !this.model) {
       throw new Error('Local LLM is selected but LOCAL_LLM_BASE_URL or LOCAL_LLM_MODEL is missing')
     }
-    let parsed: URL
-    try {
-      parsed = new URL(this.baseUrl)
-    } catch {
-      throw new Error('LOCAL_LLM_BASE_URL must be a valid private service URL')
-    }
-    const host = parsed.hostname.toLowerCase()
-    const privateHost = host.endsWith('.railway.internal') || host === 'localhost' || host === '127.0.0.1' || host === '::1'
-    if (!privateHost || !['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    if (!isPrivateLocalLLMBaseUrl(this.baseUrl)) {
       throw new Error('Local LLM must use a private Railway service URL or localhost without embedded credentials')
     }
+    const parsed = new URL(this.baseUrl)
     return parsed.pathname.replace(/\/+$/, '').endsWith('/v1')
       ? `${this.baseUrl}/chat/completions`
       : `${this.baseUrl}/v1/chat/completions`
