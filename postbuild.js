@@ -189,7 +189,6 @@ console.log("[POSTBUILD] ✅ Runtime directories ready");
 // ------------------------------------------------------------
 console.log("[POSTBUILD] Copying essential node_modules...");
 const essentialModules = [
-  "z-ai-web-dev-sdk",
   "pdf-parse",
   "mammoth",
   "@prisma/client",

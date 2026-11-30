@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-// v4.192: Do NOT import ZAI statically — use getZaiClient() which loads dynamically.
-// Static import breaks the Railway build because z-ai-web-dev-sdk is not in package.json.
-import { getZaiClient, isZaiAvailable } from '@/lib/zai-client'
+import { analyzeWithAI } from '@/lib/multi-ai'
 import { db } from '@/lib/db-soft-delete'
-import { writeFile, mkdir, unlink, readdir, readFile } from 'fs/promises'
+import { writeFile, mkdir, unlink } from 'fs/promises'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { execFile } from 'child_process'
@@ -72,58 +70,20 @@ async function saveInvoiceFile(base64DataUrl: string, tenantId: string): Promise
   return `${safeTenantId}/${fileName}`
 }
 
-// Convert PDF to PNG images using pdftoppm
-async function convertPdfToImages(pdfBase64: string): Promise<string[]> {
+// Extract searchable PDF text locally; uploaded content is never sent to hosted AI.
+async function extractPdfText(pdfBase64: string): Promise<string> {
   const tempDir = join(process.cwd(), 'temp')
   await mkdir(tempDir, { recursive: true })
-
-  const tempId = randomUUID()
-  const pdfPath = join(tempDir, `${tempId}.pdf`)
-
+  const pdfPath = join(tempDir, `${randomUUID()}.pdf`)
   try {
-    const pdfBuffer = Buffer.from(pdfBase64, 'base64')
-    await writeFile(pdfPath, pdfBuffer)
-
-    const outputPrefix = join(tempDir, `${tempId}_page`)
-
-    await new Promise<void>((resolve, reject) => {
-      let timeout: NodeJS.Timeout | undefined
-      const proc = execFile('pdftoppm', ['-png', '-r', '200', '-l', '3', pdfPath, outputPrefix], (error) => {
-        if (timeout) clearTimeout(timeout)
-        if (error) {
-          reject(new Error(`PDF conversion failed: ${error.message}`))
-        } else {
-          resolve()
-        }
+    await writeFile(pdfPath, Buffer.from(pdfBase64, 'base64'), { flag: 'wx' })
+    return await new Promise<string>((resolve, reject) => {
+      execFile('pdftotext', ['-layout', '-f', '1', '-l', '3', pdfPath, '-'], { timeout: 30000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8' }, (error, stdout) => {
+        if (error) reject(new Error('Could not extract searchable text. Scanned PDFs require a private vision-capable model.'))
+        else resolve(String(stdout || '').slice(0, 30000))
       })
-      timeout = setTimeout(() => {
-        proc.kill()
-        reject(new Error('PDF conversion timed out after 30s'))
-      }, 30000)
     })
-
-    const files = await readdir(tempDir)
-    const pngFiles = files
-      .filter(f => f.startsWith(`${tempId}_page`) && f.endsWith('.png'))
-      .sort()
-      .map(f => join(tempDir, f))
-
-    if (pngFiles.length === 0) {
-      throw new Error('No pages generated from PDF')
-    }
-
-    const imageDataUrls: string[] = []
-    for (const pngPath of pngFiles.slice(0, 3)) {
-      const imgBuffer = await readFile(pngPath)
-      const base64 = imgBuffer.toString('base64')
-      imageDataUrls.push(`data:image/png;base64,${base64}`)
-      try { await unlink(pngPath) } catch {}
-    }
-
-    return imageDataUrls
-  } finally {
-    try { await unlink(pdfPath) } catch {}
-  }
+  } finally { try { await unlink(pdfPath) } catch {} }
 }
 
 export async function POST(req: NextRequest) {
@@ -168,146 +128,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invoice file is invalid or exceeds the 10 MB size limit.' }, { status: 413 })
     }
 
-    const isPdf = invoiceMatch[1] === 'application/pdf'
-    // v4.50: Use getZaiClient() for Railway fallback config
-    const zai = await getZaiClient()
-
-    let contentItems: Array<Record<string, unknown>> = []
-    let usedMethod = 'image'
-
-    if (isPdf) {
-      const base64Match = invoiceImage.match(/^data:application\/pdf;base64,(.+)$/)
-      if (!base64Match) {
-        return NextResponse.json({
-          error: 'Invalid PDF file format. Please upload a valid PDF or take a screenshot of the invoice.'
-        }, { status: 400 })
-      }
-
-      // STRATEGY 1: Try file_url content type
-      try {
-        contentItems = [{
-          type: 'file_url',
-          file_url: { url: invoiceImage }
-        }]
-        usedMethod = 'file_url'
-
-        const testResponse = await zai.chat.completions.createVision({
-          model: 'glm-4v-flash',
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: 'Is this a valid invoice? Reply with just YES or NO.' },
-                ...contentItems
-              ]
-            }
-          ],
-          thinking: { type: 'disabled' }
-        })
-
-        const testContent = testResponse.choices[0]?.message?.content || ''
-        if (!testContent || testContent.includes('error') || testContent.includes('cannot')) {
-          throw new Error('file_url not supported, falling back to image conversion')
-        }
-
-        console.log('[analyze-invoice] file_url approach accepted by VLM')
-      } catch (fileUrlError) {
-        // STRATEGY 2: Fallback - convert PDF to PNG images
-        console.log('[analyze-invoice] file_url failed, converting PDF to images:', fileUrlError instanceof Error ? fileUrlError.message : 'unknown error')
-        usedMethod = 'image_conversion'
-
-        try {
-          const pageImages = await convertPdfToImages(base64Match[1])
-          contentItems = pageImages.map(imgUrl => ({
-            type: 'image_url',
-            image_url: { url: imgUrl }
-          }))
-          console.log(`[analyze-invoice] Converted PDF to ${pageImages.length} image(s)`)
-        } catch (conversionError) {
-          console.error('[analyze-invoice] PDF conversion also failed:', conversionError instanceof Error ? conversionError.message : 'unknown error')
-          return NextResponse.json({
-            error: 'Could not process PDF file. Please try uploading a screenshot/image of the invoice instead.',
-            details: conversionError instanceof Error ? conversionError.message : 'PDF conversion failed'
-          }, { status: 400 })
-        }
-      }
-    } else {
-      contentItems.push({
-        type: 'image_url',
-        image_url: { url: invoiceImage }
-      })
+    if (invoiceMatch[1] !== 'application/pdf') {
+      return NextResponse.json({ error: 'Image invoice analysis is unavailable because the private Local LLM is text-only. No external AI provider was used. Upload a searchable PDF instead.' }, { status: 415 })
     }
-
-    console.log(`[analyze-invoice] Analyzing with method: ${usedMethod}, content items: ${contentItems.length}`)
-
-    const response = await zai.chat.completions.createVision({
-      model: 'glm-4v-flash',
-      messages: [
-        {
-          role: 'system',
-          content: `You are an expert GST invoice analyzer for Indian businesses. IMPORTANT: You MUST respond in ENGLISH ONLY. Never use Chinese or any other language. Your ONLY job is to READ and EXTRACT data exactly as printed on the invoice. NEVER calculate, estimate, or guess any numbers.
-
-CRITICAL RULES:
-1. READ numbers from the invoice image. Do NOT calculate them. If you see "59,455.00" on the invoice, output 59455.00 — do NOT add tax to it or modify it.
-2. The subtotal, totalTax, and totalAmount fields are the MOST IMPORTANT — they are the invoice's printed totals.
-3. Look for the SUMMARY/TOTAL section of the invoice. It typically shows: Taxable Amount / Sub Total, Total Tax (CGST + SGST or IGST), and Grand Total / Bill Total.
-4. Per-item GST rates: ONLY set gstPercent if you can SEE the actual percentage printed on the invoice (like "5%", "12%", "18%"). If the percentage is NOT printed, set gstPercent to 0.
-5. Per-item taxAmount: ONLY set this if you can SEE the actual tax amount for each item in a column. If not visible, set to 0.
-6. The "rate" field should be the tax-exclusive per-unit rate. If the invoice shows "Rate (Incl. of Tax)", calculate: taxExclusiveRate = taxableAmount / qty.
-
-GST RULES FOR INDIAN INVOICES:
-- GST rates vary: 0% (exempt), 5%, 12%, 18%, 28%
-- Within a state: CGST + SGST (e.g., 2.5% CGST + 2.5% SGST = 5% total)
-- Between states: IGST alone (e.g., 5% IGST = 5% total)
-- gstPercent = total GST (CGST% + SGST% or IGST%)
-
-IMPORTANT: Extract the SUMMARY totals from the bottom of the invoice. These override any per-item calculations.
-
-Return ONLY valid JSON with this EXACT structure (no markdown, no code blocks):
-{
-  "invoiceNumber": "bill/invoice number as string",
-  "date": "YYYY-MM-DD",
-  "supplierName": "supplier/vendor name",
-  "supplierAddress": "full address",
-  "supplierGST": "GSTIN",
-  "subtotal": TAXABLE_AMOUNT_FROM_INVOICE_SUMMARY,
-  "totalTax": TOTAL_TAX_FROM_INVOICE_SUMMARY,
-  "totalAmount": GRAND_TOTAL_FROM_INVOICE_SUMMARY,
-  "items": [
-    {
-      "name": "item description",
-      "category": "category or empty string",
-      "hsn": "HSN/SAC code or empty string",
-      "unit": "PCS, KGS, PKT, LTR, NOS, MTR etc",
-      "qty": quantity,
-      "rate": tax_exclusive_rate_per_unit,
-      "gstPercent": total_GST_percent_ONLY_IF_VISIBLE_otherwise_0,
-      "taxAmount": per_item_tax_ONLY_IF_VISIBLE_otherwise_0,
-      "mrp": MRP_or_0,
-      "discount": discount_or_0
-    }
-  ]
-}
-
-Use empty string for unknown strings, 0 for unknown numbers.
-Return ONLY the JSON. No markdown, no code blocks, no explanation.`
-        },
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: 'Read this invoice carefully. I need you to:\n1. Find the INVOICE SUMMARY section at the bottom — extract the exact Sub Total, Total Tax, and Grand Total numbers printed there.\n2. Do NOT calculate or change these numbers — copy them EXACTLY as printed.\n3. For each item, only set gstPercent if the actual % is printed on the invoice. If not visible, use 0.\n4. For each item, only set taxAmount if the actual tax amount is printed per item. If not visible, use 0.\n5. Return structured JSON only.'
-            },
-            ...contentItems
-          ]
-        }
-      ],
-      thinking: { type: 'disabled' }
-    })
-
-    const content = response.choices[0]?.message?.content || ''
-    console.log('[analyze-invoice] VLM response length:', content.length, 'first 300 chars:', content.substring(0, 300))
+    let pdfText = ''
+    try { pdfText = await extractPdfText(invoiceMatch[2]) }
+    catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Unable to extract searchable PDF text.' }, { status: 415 }) }
+    if (!pdfText.trim()) return NextResponse.json({ error: 'This PDF contains no searchable text. Scanned PDFs require a private vision-capable model and cannot be sent to an external provider.' }, { status: 415 })
+    const prompt = `Extract invoice information from the supplied searchable PDF text. Return only valid JSON:
+{"invoiceNumber":"","date":"YYYY-MM-DD","supplierName":"","supplierAddress":"","supplierGST":"","subtotal":0,"totalTax":0,"totalAmount":0,"items":[{"name":"","category":"","hsn":"","unit":"PCS","qty":0,"rate":0,"gstPercent":0,"taxAmount":0,"mrp":0,"discount":0}]}
+Copy printed invoice totals exactly; do not invent missing values. Use empty strings or zero for unknown fields. Extract only values present in the document. JSON only.`
+    const aiResult = await analyzeWithAI(prompt, pdfText, undefined, { jsonMode: true, maxTokens: 4000 })
+    const content = aiResult.result
+    console.log('[analyze-invoice] Local LLM response length:', content.length)
 
     // Try to parse the JSON from the response
     let analysis

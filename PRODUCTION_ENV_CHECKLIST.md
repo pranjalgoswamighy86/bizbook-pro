@@ -119,15 +119,19 @@ IRP_ENV=sandbox  # or 'production' when going live
 
 Without these, e-invoice works in MANUAL mode (user copies INV-01 JSON, submits to IRP portal, pastes back IRN).
 
-### AI Provider Keys (for fallback when ZAI is rate-limited)
+### AI Runtime
 
-```
-OPENAI_API_KEY=<SET_IN_RAILWAY_SECRET_MANAGER>
-GEMINI_API_KEY=<SET_IN_RAILWAY_SECRET_MANAGER>
-ANTHROPIC_API_KEY=sk-ant-...
+Configure only the private inference service:
+
+```text
+AI_PROVIDER_MODE=local-only
+LOCAL_LLM_BASE_URL=http://local-llm.railway.internal:11434
+LOCAL_LLM_MODEL=qwen2.5:3b
+LOCAL_LLM_TIMEOUT_MS=180000
 ```
 
-Already have ZAI configured via `.z-ai-config` — these are optional fallbacks.
+No Gemini, OpenAI, DeepSeek, Anthropic or ZAI credentials are required or read by the application.
+
 
 ### Master Bypass (for admin testing)
 

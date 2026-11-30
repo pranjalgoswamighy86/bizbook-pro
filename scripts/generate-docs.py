@@ -715,9 +715,8 @@ def generate_dev_doc():
         "GST). The user reviews and confirms before saving."
     )
     add_paragraph_styled(doc, "Implementation:", bold=True)
-    add_bullet(doc, "SDK: z-ai-web-dev-sdk (Vision API)")
-    add_bullet(doc, "Fallback: zai-client.ts with Railway environment variables")
-    add_bullet(doc, "Supported formats: PNG, JPEG, PDF")
+    add_bullet(doc, "AI extraction uses the private Local LLM through the shared application gateway.")
+    add_bullet(doc, "Searchable PDFs are converted to text locally before inference; image and scanned-PDF vision is unavailable until a private vision model is deployed.")
     add_bullet(doc, "Prompt: English-only instruction to prevent Chinese responses")
     
     # 11. Biometric Attendance

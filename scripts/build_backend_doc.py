@@ -212,7 +212,7 @@ add_para("The system is a single-page Next.js application with API routes served
 add_bullet("Frontend: Next.js 16 (App Router), React 19, TypeScript strict mode, Tailwind CSS 4, shadcn/ui components, Zustand for state management, TanStack Query for server state.")
 add_bullet("Backend: Next.js API Routes (42 endpoints), Prisma ORM 6, PostgreSQL 14+ on Railway.")
 add_bullet("Desktop: Electron 33 wraps the Railway URL directly (production mode loads https://carefree-success-production-7766.up.railway.app/ — no local Next.js server in the desktop app).")
-add_bullet("AI Layer: 4-provider fallback chain — Gemini → OpenAI → DeepSeek → Anthropic → ZAI (in-house). All AI processing is server-side.")
+add_bullet("AI Layer: private Local LLM only. No hosted provider integrations or external fallback. All AI processing is server-side.")
 add_bullet("Auth: JWT session cookies (bizbook_session) + Email/SMS OTP for registration and password reset. 5-tier role-based access control (4 tenant roles + 1 backend-only platform role).")
 add_bullet("Deployment: Docker container on Railway, PM2 cluster mode (2 instances) for zero-downtime. GitHub Actions builds the desktop installer for Windows, macOS, and Linux.")
 
@@ -295,13 +295,8 @@ add_table(
     col_widths=[3, 4, 2.5, 6]
 )
 
-add_heading("3.4 AI Layer — 4-Provider Fallback", level=2)
-add_para("The AI layer (src/lib/multi-ai.ts) tries providers in this order. If a provider fails (network, auth, rate limit), it falls back to the next:")
-add_bullet("1. Google Gemini (primary) — GEMINI_API_KEY env var")
-add_bullet("2. OpenAI — OPENAI_API_KEY env var")
-add_bullet("3. DeepSeek — DEEPSEEK_API_KEY env var")
-add_bullet("4. Anthropic — ANTHROPIC_API_KEY env var")
-add_bullet("5. ZAI (in-house fallback) — always available as last resort")
+add_heading("3.4 AI Layer — Private Local LLM", level=2)
+add_para("The AI layer uses only the private Local LLM through src/lib/multi-ai.ts. Hosted providers and fallback paths are removed. The service must be reachable over private Railway networking and configured with AI_PROVIDER_MODE=local-only, LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL.")
 add_para("Used by: AI Smart Import (photo/Excel to entry), AI Business Valuation, AI Support Chat, Invoice Analysis, Smart Search. All AI processing is server-side; no business data is retained by providers — only transient prompts.")
 add_page_break()
 
@@ -364,10 +359,6 @@ add_table(
         ["BREVO_FROM_NAME", "Sender display name", "BizBook Pro"],
         ["RESEND_API_KEY", "Resend email API (fallback)", "re_***"],
         ["RESEND_FROM", "Resend sender", "BizBook Pro <onboarding@resend.dev>"],
-        ["GEMINI_API_KEY", "Google Gemini AI (primary)", "AIza*** (35 chars)"],
-        ["OPENAI_API_KEY", "OpenAI (fallback 2)", "sk-***"],
-        ["DEEPSEEK_API_KEY", "DeepSeek (fallback 3)", "sk-***"],
-        ["ANTHROPIC_API_KEY", "Anthropic Claude (fallback 4)", "sk-ant-***"],
         ["SMTP_HOST", "SMTP fallback host", "smtp.gmail.com"],
         ["SMTP_PORT", "SMTP fallback port", "465"],
         ["SMTP_USER", "SMTP username", "pranjalgoswamighy86@gmail.com"],
@@ -962,8 +953,6 @@ add_table(
         ["BREVO_API_KEY", "LEAKED in git history (commit a094565)", "Rotate at Brevo dashboard → update Railway env var → redeploy", "CRITICAL"],
         ["RAZORPAY_KEY_SECRET", "Possibly exposed in early commits", "Verify with git log -p | grep razorpay; rotate regardless", "HIGH"],
         ["SESSION_SECRET", "Unknown exposure", "Rotate: generate new with openssl rand -hex 32; update Railway; redeploy (logs out all users)", "MEDIUM"],
-        ["GEMINI_API_KEY", "Not exposed but good practice", "Rotate quarterly", "LOW"],
-        ["OPENAI_API_KEY", "Not exposed but good practice", "Rotate quarterly", "LOW"],
         ["SMTP_PASS (Gmail App Password)", "Not exposed", "Rotate if Gmail account compromised", "LOW"],
         ["ADMIN_EMAIL password", "Test password '789456' was mentioned in chat (v1.x)", "CHANGE IMMEDIATELY — login to admin@bizbook.pro with old password, change in Settings", "CRITICAL"],
     ],
