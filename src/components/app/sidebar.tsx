@@ -572,6 +572,8 @@ export function AppSidebar() {
             </button>
           ))}
 
+          <NotificationCenterButton collapsed={!sidebarOpen} />
+
           {/* v4.50: Help button — desktop sidebar version (always show, even when collapsed)
               v4.51: Use handleHelpClick for consistent behavior */}
           <button
