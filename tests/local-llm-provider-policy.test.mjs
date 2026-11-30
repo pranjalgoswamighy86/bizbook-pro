@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const source = readFileSync('src/lib/multi-ai.ts', 'utf8')
+const policy = readFileSync('src/lib/ai-provider-policy.ts', 'utf8')
 const envExample = readFileSync('.env.example', 'utf8')
 
 test('local inference is opt-in and external mode remains the backwards-compatible default', () => {
-  assert.match(source, /process\.env\.AI_PROVIDER_MODE \|\| 'external'/)
+  assert.match(source, /resolveAIProviderMode\(process\.env\.AI_PROVIDER_MODE\)/)
+  assert.match(policy, /value \|\| 'external'/)
   assert.match(source, /mode === 'external' \|\| mode === 'local-first' \|\| mode === 'local-only'/)
   assert.match(envExample, /AI_PROVIDER_MODE="external"/)
 })
@@ -14,8 +16,9 @@ test('local inference is opt-in and external mode remains the backwards-compatib
 test('local inference requires a configured private endpoint and pinned model identifier', () => {
   assert.match(source, /LOCAL_LLM_BASE_URL/)
   assert.match(source, /LOCAL_LLM_MODEL/)
-  assert.match(source, /host\.endsWith\('\.railway\.internal'\)/)
-  assert.match(source, /localhost/)
+  assert.match(policy, /host\.endsWith\('\.railway\.internal'\)/)
+  assert.match(policy, /localhost/)
+  assert.match(policy, /!parsed\.username && !parsed\.password && !parsed\.search && !parsed\.hash/)
   assert.match(source, /without embedded credentials/)
   assert.match(source, /LOCAL_LLM_API_KEY/)
 })
