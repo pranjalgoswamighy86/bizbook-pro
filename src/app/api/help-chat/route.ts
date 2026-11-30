@@ -194,7 +194,7 @@ export async function POST(req: NextRequest) {
       'AI Smart Import: supported files are parsed and reviewed as drafts; spreadsheet batches/row reconciliation, validation and explicit user confirmation before commit. Scanned/image PDFs need vision capability and are not supported by the text-only Local LLM.',
       'Privacy: local-only AI uses private Railway Ollama; external AI providers and automatic fallback are disabled. It cannot access tenant records or perform actions unless the application explicitly provides scoped context/action.',
       'If unsure of a screen, menu, feature, setting, limits, or current tenant status, be transparent and direct the user to the in-app Help/Support or authorized support team. Never invent features or data.',
-    ].join('\\n')
+    ].join('\n')
     const prompt = [
       'You are BizBook Pro customer support assistant for Indian small businesses.',
       `Current application version: ${APP_VERSION}.`,
