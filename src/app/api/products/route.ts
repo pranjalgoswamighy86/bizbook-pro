@@ -107,8 +107,8 @@ export async function POST(req: NextRequest) {
       }
 
       // Update the Product record
-      const product = await db.product.update({
-        where: { id },
+      const productUpdate = await db.product.updateMany({
+        where: { id, tenantId: access.tenantId, isDeleted: false },
         data: {
           ...(name !== undefined && { name }),
           ...(description !== undefined && { description: description || null }),
@@ -118,6 +118,9 @@ export async function POST(req: NextRequest) {
           ...(gstRate !== undefined && { gstRate }),
         },
       })
+      if (productUpdate.count !== 1) return NextResponse.json({ error: 'Product not found' }, { status: 404 })
+      const product = await db.product.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
+      if (!product) return NextResponse.json({ error: 'Product not found' }, { status: 404 })
 
       // If ingredients provided, delete old and recreate (simplest for SQLite)
       if (ingredients !== undefined) {
@@ -148,8 +151,8 @@ export async function POST(req: NextRequest) {
       })
 
       if (existingInventory) {
-        await db.inventoryItem.update({
-          where: { id: existingInventory.id },
+        await db.inventoryItem.updateMany({
+          where: { id: existingInventory.id, tenantId: access.tenantId, isDeleted: false },
           data: {
             ...(name !== undefined && { name }),
             ...(sku !== undefined && { sku: sku || null }),
@@ -203,7 +206,7 @@ export async function POST(req: NextRequest) {
       await db.productIngredient.deleteMany({ where: { productId: id } })
 
       // Soft-delete the Product
-      await db.product.update({ where: { id }, data: { isDeleted: true, deletedAt: new Date() } })
+      await db.product.updateMany({ where: { id, tenantId: access.tenantId, isDeleted: false }, data: { isDeleted: true, deletedAt: new Date() } })
 
       // Do NOT delete the linked InventoryItem — keep it as-is
       // (it remains as FINISHED_PRODUCT type with its stock history)
@@ -287,8 +290,8 @@ export async function POST(req: NextRequest) {
       }
 
       // Get the product with its BOM ingredients
-      const product = await db.product.findUnique({
-        where: { id: productId },
+      const product = await db.product.findFirst({
+        where: { id: productId, tenantId: access.tenantId, isDeleted: false },
         include: {
           ingredients: {
             include: {
@@ -302,8 +305,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Product not found' }, { status: 404 })
       }
 
-      if (product.tenantId !== tenantId) {
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
+      // Tenant-scoped product lookup ensures this product is owned by the caller.
+
+      // Validate ingredient inventory ownership and active status.
+      if (product.ingredients.some(ingredient => ingredient.inventoryItem.tenantId !== access.tenantId || ingredient.inventoryItem.isDeleted)) {
+        return NextResponse.json({ error: 'Product BOM contains invalid inventory references' }, { status: 400 })
       }
 
       // Validate sufficient stock for each raw material
@@ -377,9 +383,11 @@ export async function POST(req: NextRequest) {
     // -------------------------------------------------------
     if (action === 'get-cost') {
       const { tenantId, productId } = body
+      const access = await requireAuthAndTenant(req, tenantId)
+      if (access instanceof NextResponse) return access
 
-      const product = await db.product.findUnique({
-        where: { id: productId },
+      const product = await db.product.findFirst({
+        where: { id: productId, tenantId: access.tenantId, isDeleted: false },
         include: {
           ingredients: {
             include: {
@@ -395,9 +403,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Product not found' }, { status: 404 })
       }
 
-      if (product.tenantId !== tenantId) {
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
-      }
+      // Tenant-scoped query prevents cross-tenant product cost disclosure.
 
       let totalCost = 0
       const ingredientCosts = product.ingredients.map((ing) => {
