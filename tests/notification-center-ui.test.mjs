@@ -1,0 +1,30 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const center = readFileSync('src/components/app/notification-center.tsx', 'utf8')
+const sidebar = readFileSync('src/components/app/sidebar.tsx', 'utf8')
+
+test('notification center loads only the selected authenticated tenant inbox', () => {
+  assert.match(center, /useAppStore\(\(state\) => state\.tenant\?\.id\)/)
+  assert.match(center, /authFetch\(\`\/api\/notifications\?/)
+  assert.match(center, /tenantId, limit: '30'/)
+})
+
+test('notification center supports read, read-all, archive, and paginated history', () => {
+  assert.match(center, /'read' \| 'read-all' \| 'archive'/)
+  assert.match(center, /notificationIds/)
+  assert.match(center, /Load older notifications/)
+  assert.match(center, /nextCursor/)
+})
+
+test('notification center refreshes while open and avoids background polling', () => {
+  assert.match(center, /setInterval\(refresh, 25000\)/)
+  assert.match(center, /document\.visibilityState === 'visible'/)
+  assert.match(center, /clearInterval\(timer\)/)
+})
+
+test('notification center is reachable from the main application sidebar', () => {
+  assert.match(sidebar, /NotificationCenterButton/)
+  assert.match(sidebar, /<NotificationCenterButton \/>/)
+})
