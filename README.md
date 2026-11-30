@@ -20,6 +20,10 @@ Deployed on Railway with PostgreSQL. Multi-business, role-based, subscription-bi
 | **Desktop** | Electron wrapper (Windows/macOS/Linux) with fingerprint binding |
 | **Offline** | IndexedDB cache, Service Worker, queued writes with sync |
 
+## AI Provider Configuration
+
+The AI gateway supports the existing external-provider mode plus an opt-in private local LLM adapter. Local inference is not enabled by default and requires a separately provisioned private inference service. See [Local LLM Provider Configuration](docs/LOCAL_LLM_PROVIDER_SETUP.md) for routing modes, private-network requirements, vision limitations and staging rollout.
+
 ## Modules
 
 | Module | Key Features |
