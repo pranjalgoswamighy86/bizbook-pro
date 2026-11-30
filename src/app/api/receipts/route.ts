@@ -195,7 +195,7 @@ export async function POST(req: NextRequest) {
 
       // v6.28.0: Wrap receipt create + JE + debtor/sale update in a transaction
       const receipt = await db.$transaction(async (tx) => {
-        const created = await tx.receipt.create({ data: { ...data, tenantId: access.tenantId } })
+        const created = await tx.receipt.create({ data: { date: data.date, partyName: data.partyName, amount: data.amount, paymentMode: data.paymentMode, reference: data.reference, purpose: data.purpose, invoiceRef: data.invoiceRef, notes: data.notes, tenantId: access.tenantId } })
         // Post JE: Dr Cash/Bank / Cr Accounts Receivable
         await postReceiptJE(tx, access.tenantId, access.userId, created, created.amount, created.paymentMode, created.date, false)
         // Reduce Debtor.currentBalance + update Sale if invoiceRef matches
