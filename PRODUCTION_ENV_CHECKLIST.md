@@ -132,12 +132,6 @@ LOCAL_LLM_TIMEOUT_MS=180000
 
 No Gemini, OpenAI, DeepSeek, Anthropic or ZAI credentials are required or read by the application.
 
-OPENAI_API_KEY=<SET_IN_RAILWAY_SECRET_MANAGER>
-GEMINI_API_KEY=<SET_IN_RAILWAY_SECRET_MANAGER>
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-Already have ZAI configured via `.z-ai-config` — these are optional fallbacks.
 
 ### Master Bypass (for admin testing)
 
