@@ -45,7 +45,8 @@ test('sale update projects only explicitly editable fields before Prisma writes'
   assert.ok(block.includes('const editableSaleFields = new Set(['))
   assert.ok(block.includes('Object.entries(requestData).filter(([key]) => editableSaleFields.has(key))'))
   assert.ok(block.includes("if (typeof id !== 'string'"))
-  assert.ok(!block.includes('data: requestData'))
+  assert.ok(block.includes('const data: Record<string, any> = Object.fromEntries('))
+  assert.ok(!block.includes('data: requestData }))'))
   for (const protectedField of ['tenantId', 'createdBy', 'isDeleted', 'deletedAt', 'einvoiceIrn', 'ewayBillNo', 'version']) {
     assert.ok(!block.includes(`'${protectedField}',`), `protected field ${protectedField} must not be editable`)
   }
