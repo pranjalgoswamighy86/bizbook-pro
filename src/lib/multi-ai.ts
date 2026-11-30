@@ -24,6 +24,30 @@ export function isLocalLLMConfigured(): boolean {
   return Boolean(process.env.LOCAL_LLM_BASE_URL && process.env.LOCAL_LLM_MODEL)
 }
 
+function summarizeProviderError(error: any): string {
+  const status = Number(error?.response?.status) || 0
+  const providerCode = String(
+    error?.response?.data?.error?.status ||
+    error?.response?.data?.error?.type ||
+    error?.response?.data?.error?.code ||
+    ''
+  ).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 80)
+  const networkCode = String(error?.code || '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 80)
+  const category = status === 400 ? 'request_rejected'
+    : status === 401 || status === 403 ? 'authentication_or_permission'
+    : status === 402 ? 'billing_or_balance'
+    : status === 429 ? 'rate_limited'
+    : status >= 500 ? 'provider_server_error'
+    : /TIMEOUT|ECONNABORTED/i.test(networkCode) ? 'network_timeout'
+    : status ? 'http_error' : 'network_error'
+  return [
+    status ? `httpStatus=${status}` : '',
+    `category=${category}`,
+    providerCode ? `providerCode=${providerCode}` : '',
+    networkCode ? `networkCode=${networkCode}` : '',
+  ].filter(Boolean).join(' ')
+}
+
 // ---------- Private local OpenAI-compatible inference ----------
 class LocalLLMProvider implements AIProvider {
   name = 'Local LLM'
@@ -133,8 +157,7 @@ class DeepSeekProvider implements AIProvider {
       });
       return res.data.choices[0].message.content;
     } catch (err: any) {
-      console.error('[DeepSeek]', err.response?.data || err.message);
-      throw new Error(`DeepSeek failed: ${err.response?.data?.error?.message || err.message}`);
+      throw new Error(`DeepSeek failed: ${summarizeProviderError(err)}`);
     }
   }
 
@@ -359,7 +382,7 @@ export async function analyzeWithAI(
       }
       return { provider: provider.name, result };
     } catch (err: any) {
-      console.warn(`[${provider.name}] failed:`, err.message);
+      console.warn(`[${provider.name}] failed:`, summarizeProviderError(err));
       lastError = err;
     }
   }
