@@ -182,7 +182,7 @@ export async function POST(req: NextRequest) {
     // v6.30.8: Richer system prompt — tells the AI what BizBook Pro is,
     // what features exist, and what version is deployed. Lets the AI answer
     // product/version questions instead of guessing.
-    const helpKnowledge = buildHelpKnowledgeContext(message)
+    const helpKnowledge = buildHelpKnowledgeContext(message).slice(0, 5000)
     const productMap = [
       'BizBook Pro is a multi-business Indian SME ERP with tenant isolation, role-based permissions and subscription usage-hour billing.',
       'Main navigation modules: Dashboard, Sales/Sale Register, Purchases/Purchase Register, Inventory, Bank, GST, Accounting, AI Smart Import, Settings, Subscription, Backup & Restore and Help & Support. Menu visibility depends on role and enabled features.',
