@@ -517,7 +517,7 @@ export async function POST(req: NextRequest) {
       const editableSaleFields = new Set([
         'invoiceNumber', 'date', 'partyName', 'partyAddress', 'partyGst', 'items',
         'subtotal', 'gstAmount', 'totalAmount', 'paymentStatus', 'paymentMode',
-        'invoiceStatus', 'upiAmount', 'amountReceived', 'amountPaid',
+        'upiAmount', 'amountReceived', 'amountPaid',
         'discountPercent', 'notes', 'invoiceFile',
       ])
       const data: Record<string, any> = Object.fromEntries(
