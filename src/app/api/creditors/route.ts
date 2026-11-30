@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
       data.name = name
       data.openingBalance = openingBalance
       const creditor = await db.creditor.create({
-        data: { ...data, tenantId: access.tenantId, currentBalance: openingBalance },
+        data: { ...data, tenantId: access.tenantId, currentBalance: openingBalance } as any,
       })
       return NextResponse.json({ creditor })
     }
@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
       }
       const updateResult = await db.creditor.updateMany({
         where: { id, tenantId: access.tenantId, isDeleted: false },
-        data,
+        data: data as any,
       })
       if (updateResult.count !== 1) {
         return NextResponse.json({ error: 'Creditor not found' }, { status: 404 })
