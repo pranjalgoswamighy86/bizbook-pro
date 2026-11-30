@@ -112,7 +112,7 @@ export function NotificationCenterButton() {
   const openNotification = async (item: NotificationItem) => {
     if (!item.readAt) await mutate('read', [item.id])
     setOpen(false)
-    if (item.link) router.push(item.link)
+    if (item.link?.startsWith('/') && !item.link.startsWith('//')) router.push(item.link)
   }
 
   return (
@@ -139,7 +139,7 @@ export function NotificationCenterButton() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <DialogTitle>Notification Center</DialogTitle>
-                <DialogDescription>Support replies and company updates for this account.</DialogDescription>
+                <DialogDescription>Support replies and service alerts for this account.</DialogDescription>
               </div>
               <div className="flex items-center gap-2">
                 <Button type="button" size="sm" variant="ghost" onClick={() => void loadNotifications()} disabled={loading} aria-label="Refresh notifications">
@@ -157,7 +157,7 @@ export function NotificationCenterButton() {
               <div className="flex flex-col items-center justify-center gap-2 py-14 text-center text-muted-foreground">
                 <Bell className="h-8 w-8 opacity-40" />
                 <p className="text-sm font-medium">You’re all caught up</p>
-                <p className="text-xs">New support replies and company notices will appear here.</p>
+                <p className="text-xs">New support replies and important service alerts will appear here.</p>
               </div>
             ) : (
               <div className="space-y-2">
