@@ -47,6 +47,7 @@ import { useToast } from '@/hooks/use-toast'
 import { BackupImportDialog } from '@/components/modules/backup-import-dialog'
 import { HelpModal } from '@/components/app/help-modal' // v4.49: Help & Support modal
 import { authFetch } from '@/lib/auth-fetch'
+import { NotificationCenterButton } from '@/components/app/notification-center'
 
 interface NavItem {
   id: ViewType
@@ -368,6 +369,7 @@ export function AppSidebar() {
               v4.67: Hide for Super Admin (they have Help & Support Management panel)
               v4.110: Show for ALL users — Help & Support Management is now a tab inside
                      the Help modal (Manage tab, SUPER_ADMIN only). One unified panel. */}
+          <NotificationCenterButton />
           <button
             onClick={handleHelpClick}
             className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
