@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { analyzeWithAI } from '@/lib/multi-ai'
 import { db } from '@/lib/db-soft-delete'
-import { writeFile, mkdir, unlink, readdir, readFile } from 'fs/promises'
+import { writeFile, mkdir, unlink } from 'fs/promises'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { execFile } from 'child_process'
