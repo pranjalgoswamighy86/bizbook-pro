@@ -70,8 +70,28 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
       })
 
       if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}))
-        throw new Error(errorData.error || `Support request failed (${res.status})`)
+        const errorText = await res.text().catch(() => '')
+        let serverMessage = ''
+        try {
+          const parsed = JSON.parse(errorText)
+          serverMessage = typeof parsed?.error === 'string' ? parsed.error : ''
+        } catch {
+          // Error responses may be plain text or an SSE error frame, not JSON.
+          serverMessage = errorText.replace(/^event:\s*error\s*\n?/i, '').replace(/^data:\s*/i, '').slice(0, 500)
+        }
+        throw new Error(serverMessage || `Support request failed (${res.status})`)
+      }
+      const contentType = res.headers.get('content-type') || ''
+      if (!contentType.toLowerCase().includes('text/event-stream')) {
+        const responseText = await res.text().catch(() => '')
+        let message = 'The support service returned an unexpected response format. Please retry.'
+        try {
+          const parsed = JSON.parse(responseText)
+          if (typeof parsed?.error === 'string') message = parsed.error
+        } catch {
+          if (responseText.trim()) message = responseText.slice(0, 300)
+        }
+        throw new Error(message)
       }
       if (!res.body) throw new Error('Streaming response is unavailable. Please retry.')
       setInput('')
@@ -81,12 +101,14 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
       const decoder = new TextDecoder()
       let pending = '', streamed = '', metadata: any = null, fallback = false
       const consumeEvent = (raw: string) => {
-        const lines = raw.split(/\r?\n/)
+        const lines = raw.split('\n')
         const eventName = lines.find(line => line.startsWith('event:'))?.slice(6).trim()
-        const dataLine = lines.find(line => line.startsWith('data:'))?.slice(5).trim()
-        if (!dataLine) return
+        const dataLines = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /, ''))
+        if (!dataLines.length) return
         let payload: any
-        try { payload = JSON.parse(dataLine) } catch { return }
+        try { payload = JSON.parse(dataLines.join('\n')) } catch {
+          throw new Error('The support service sent a malformed streaming event. Please retry.')
+        }
         if (eventName === 'token' && typeof payload.token === 'string') {
           streamed += payload.token
           setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, content: streamed } : msg))
@@ -100,11 +122,13 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        pending += decoder.decode(value, { stream: true })
-        const frames = pending.split(/\n\n/)
+        // Normalize CRLF and lone CR line endings before splitting SSE frames.
+        pending += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+        const frames = pending.split('\n\n')
         pending = frames.pop() || ''
         for (const frame of frames) consumeEvent(frame)
       }
+      pending += decoder.decode()
       if (pending.trim()) consumeEvent(pending)
       if (!metadata) throw new Error('The response ended before the support ticket was confirmed.')
       setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, provider: fallback ? 'Support fallback' : metadata.provider || 'Local LLM' } : msg))
