@@ -1,6 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server'
-// v4.192: Do NOT import ZAI statically — use getZaiClient() which loads dynamically.
-// Static import breaks the Railway build because z-ai-web-dev-sdk is not in package.json.
 import { analyzeWithAI } from '@/lib/multi-ai'
 import { db } from '@/lib/db-soft-delete'
 import { writeFile, mkdir, unlink, readdir, readFile } from 'fs/promises'
