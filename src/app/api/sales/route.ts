@@ -570,6 +570,9 @@ export async function POST(req: NextRequest) {
         const normalizedPaymentStatus = requestedPaymentStatus === 'UNPAID' ? 'PENDING'
           : requestedPaymentStatus === 'PAID' ? 'RECEIVED'
           : requestedPaymentStatus
+        if (!['PENDING', 'PARTIAL', 'RECEIVED'].includes(normalizedPaymentStatus)) {
+          throw new Error('SALE_INVALID_PAYMENT_STATUS')
+        }
 
         // Persist a coherent payment snapshot on every update, even when the
         // caller changes only the customer or invoice total.
@@ -1145,6 +1148,9 @@ export async function POST(req: NextRequest) {
     }
     if (error?.message === 'SALE_INVALID_RECEIVED_AMOUNT') {
       return NextResponse.json({ error: 'Amount received must be between zero and the sale total.', code: 'SALE_INVALID_RECEIVED_AMOUNT' }, { status: 422 })
+    }
+    if (error?.message === 'SALE_INVALID_PAYMENT_STATUS') {
+      return NextResponse.json({ error: 'Invalid sale payment status.', code: 'SALE_INVALID_PAYMENT_STATUS' }, { status: 422 })
     }
     if (error?.message?.startsWith('SALE_INVENTORY_MISSING:') || error?.message?.startsWith('SALE_BOM_INVENTORY_MISSING:')) {
       return NextResponse.json({ error: 'Sale inventory references are no longer valid. Refresh inventory and correct the sale before retrying.', code: 'SALE_INVENTORY_INTEGRITY_CONFLICT', details: error.message }, { status: 409 })
