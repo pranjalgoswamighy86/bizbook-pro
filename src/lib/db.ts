@@ -50,9 +50,14 @@ if (!globalForPrisma.prisma) {
   // @ts-ignore - Prisma event types
   db.$on('query', (e: { query: string; duration: number }) => {
     const q = e.query.toLowerCase().trim()
-    // LoginAttempt rows are short-lived rate-limit/security telemetry and are
-    // intentionally purged after 24 hours; this is not deletion of business data.
-    if ((q.startsWith('delete') || q.includes('delete from')) && !/\bloginattempt\b/i.test(q)) {
+    // These exact retention-only deletes are permitted for ephemeral security
+    // telemetry: LoginAttempt (24h) and RateLimitBucket (expired resetAt rows).
+    // Do not broaden this to all deletes against either table or business models.
+    const isAllowedRateLimitBucketPrune =
+      /\bdelete\s+from\s+(?:"public"\.)?"ratelimitbucket"\s+where\s+"resetat"\s*</i.test(q)
+    const isLoginAttemptRetentionDelete = /\bloginattempt\b/i.test(q)
+    if ((q.startsWith('delete') || q.includes('delete from')) &&
+        !isLoginAttemptRetentionDelete && !isAllowedRateLimitBucketPrune) {
       console.warn(`[DB-PROTECTION] HARD DELETE operation detected! Should use soft-delete: ${e.query.slice(0, 300)}...`)
     }
   })
