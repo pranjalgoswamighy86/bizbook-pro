@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { isLocalLLMConfigured as hasLocalLLMConfig, isPrivateLocalLLMBaseUrl, resolveAIProviderMode, type AIProviderMode } from '@/lib/ai-provider-policy'
+import { allowsExternalFallback, isLocalLLMConfigured as hasLocalLLMConfig, isPrivateLocalLLMBaseUrl, resolveAIProviderMode, type AIProviderMode } from '@/lib/ai-provider-policy'
 
 export interface AIRequestOptions {
   jsonMode?: boolean
@@ -299,7 +299,7 @@ export async function analyzeWithAI(
   options: AIRequestOptions = {}
 ): Promise<{ provider: string; result: string }> {
   const mode = getAIProviderMode()
-  const allowExternalFallback = process.env.AI_ALLOW_EXTERNAL_FALLBACK === 'true'
+  const allowExternalFallback = allowsExternalFallback(mode, process.env.AI_ALLOW_EXTERNAL_FALLBACK === 'true')
   const providers: AIProvider[] = []
 
   if (mode !== 'external') {
