@@ -69,26 +69,47 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
         }),
       })
 
-      const data = await res.json()
       if (!res.ok) {
-        throw new Error(data.error || `Support request failed (${res.status})`)
+        const errorData = await res.json().catch(() => ({}))
+        throw new Error(errorData.error || `Support request failed (${res.status})`)
       }
+      if (!res.body) throw new Error('Streaming response is unavailable. Please retry.')
       setInput('')
-      const aiMessage: ChatMessage = {
-        role: 'ai',
-        content: data.response || 'I apologize, I couldn\'t process your request. Please try rephrasing your question.',
-        timestamp: new Date().toISOString(),
-        provider: data.provider,  // v4.151
+      const assistantTimestamp = new Date().toISOString()
+      setMessages(prev => [...prev, { role: 'ai', content: '', timestamp: assistantTimestamp, provider: 'Local LLM' }])
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let pending = '', streamed = '', metadata: any = null, fallback = false
+      const consumeEvent = (raw: string) => {
+        const lines = raw.split(/\r?\n/)
+        const eventName = lines.find(line => line.startsWith('event:'))?.slice(6).trim()
+        const dataLine = lines.find(line => line.startsWith('data:'))?.slice(5).trim()
+        if (!dataLine) return
+        let payload: any
+        try { payload = JSON.parse(dataLine) } catch { return }
+        if (eventName === 'token' && typeof payload.token === 'string') {
+          streamed += payload.token
+          setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, content: streamed } : msg))
+        } else if (eventName === 'fallback') {
+          fallback = true
+          streamed = payload.response || ''
+          setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, content: streamed, provider: 'Support fallback' } : msg))
+        } else if (eventName === 'done') metadata = payload
+        else if (eventName === 'error') throw new Error(payload.error || 'Support ticket could not be saved.')
       }
-      setMessages(prev => [...prev, aiMessage])
-
-      // Only announce escalation; AI-resolved conversations are archived as resolved.
-      if (data.needsHumanSupport) {
-        toast({
-          title: 'Forwarded to support team',
-          description: 'Your message has been flagged for a team member to review.',
-          duration: 5000,
-        })
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        pending += decoder.decode(value, { stream: true })
+        const frames = pending.split(/\n\n/)
+        pending = frames.pop() || ''
+        for (const frame of frames) consumeEvent(frame)
+      }
+      if (pending.trim()) consumeEvent(pending)
+      if (!metadata) throw new Error('The response ended before the support ticket was confirmed.')
+      setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, provider: fallback ? 'Support fallback' : metadata.provider || 'Local LLM' } : msg))
+      if (metadata.needsHumanSupport) {
+        toast({ title: 'Forwarded to support team', description: 'Your message has been flagged for a team member to review.', duration: 5000 })
       }
     } catch (err: any) {
       // Keep the draft so the user can retry; do not silently discard a message.

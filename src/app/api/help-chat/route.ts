@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { analyzeWithAI } from '@/lib/multi-ai'
+import { streamWithLocalAI } from '@/lib/multi-ai'
 import { requireAuthAndTenant } from '@/lib/api-helpers'
 import { checkPersistentRateLimit } from '@/lib/rate-limit-persistent'
 import { APP_VERSION } from '@/lib/version'
@@ -225,55 +225,55 @@ export async function POST(req: NextRequest) {
       'Answer directly and concisely. If a human must investigate, say so explicitly.',
     ].join('\n')
 
-    let provider = 'Support fallback'
-    let response = 'The private Local LLM is currently unavailable. Your message has been saved for support review. Please do not share passwords or OTPs in chat.'
-    let aiFailed = false
-
-    try {
-      const result = await analyzeWithAI(prompt, undefined, undefined, { maxTokens: 700, temperature: 0.2 })
-      provider = result.provider || 'unknown'
-      response = typeof result.result === 'string' && result.result.trim()
-        ? result.result.trim()
-        : response
-    } catch (aiError) {
-      aiFailed = true
-      console.error('[HelpChat] AI response failed:', aiError)
-    }
-
-    // v6.30.8: Compute category + escalation flag + optimized title
     const category = classifyCategory(message)
     const escalationRequested = detectEscalation(message)
     const humanReviewRequested = requiresHumanReview(message)
-    const needsHumanSupport = aiFailed || escalationRequested || humanReviewRequested
     const optimizedQuery = buildOptimizedQuery(message)
 
-    // Persist the question and response for the admin support queue.
-    await db.helpSupportTicket.create({
-      data: {
-        userId: auth.userId,
-        userEmail: auth.email,
-        tenantName: tenant.name,
-        userQuery: message,
-        optimizedQuery,
-        aiResponse: response,
-        category,
-        needsHumanSupport,
-        status: needsHumanSupport ? 'OPEN' : 'AI_RESOLVED',
-        tenantId: auth.tenantId,
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let response = ''
+        let provider = 'Local LLM'
+        let aiFailed = false
+        const emit = (event: string, data: unknown) => controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+        try {
+          const result = await streamWithLocalAI(prompt, { maxTokens: 700, temperature: 0.2 }, token => {
+            response += token
+            emit('token', { token })
+          })
+          provider = result.provider
+          response = result.result
+        } catch (aiError) {
+          aiFailed = true
+          provider = 'Support fallback'
+          response = 'The private Local LLM is currently unavailable. Your message has been saved for support review. Please do not share passwords or OTPs in chat.'
+          console.error('[HelpChat] Local LLM streaming failed:', aiError)
+          emit('fallback', { response })
+        }
+        const needsHumanSupport = aiFailed || escalationRequested || humanReviewRequested
+        try {
+          await db.helpSupportTicket.create({
+            data: {
+              userId: auth.userId, userEmail: auth.email, tenantName: tenant.name,
+              userQuery: message, optimizedQuery, aiResponse: response, category,
+              needsHumanSupport, status: needsHumanSupport ? 'OPEN' : 'AI_RESOLVED',
+              tenantId: auth.tenantId,
+            },
+          })
+          emit('done', { success: true, provider, ticketCreated: true, aiFallback: aiFailed, category, needsHumanSupport, optimizedQuery })
+        } catch (persistError) {
+          console.error('[HelpChat] Ticket persistence failed after response:', persistError)
+          emit('error', { error: 'The response was generated, but ticket saving failed. Please contact support.' })
+        } finally { controller.close() }
       },
     })
-
-    return NextResponse.json({
-      success: true,
-      response,
-      provider,
-      ticketCreated: true,
-      aiFallback: aiFailed,
-      errorCode: aiFailed ? 'LOCAL_LLM_UNAVAILABLE' : undefined,
-      category,
-      needsHumanSupport,
-      optimizedQuery,
-    })
+    return new Response(stream, { headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    } })
   } catch (error) {
     console.error('[HelpChat] Request failed:', error)
     return NextResponse.json({ error: 'Unable to send your support message right now' }, { status: 500 })
