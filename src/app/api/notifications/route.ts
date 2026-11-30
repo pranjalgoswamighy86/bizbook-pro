@@ -2,40 +2,80 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuth } from '@/lib/api-helpers'
 
+const MAX_PAGE_SIZE = 50
+const MAX_MUTATION_IDS = 50
+
+function parseNotificationIds(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_MUTATION_IDS) return null
+  if (!value.every((id) => typeof id === 'string' && id.trim().length > 0 && id.length <= 128)) return null
+  return [...new Set(value as string[])]
+}
+
+async function getAllowedTenantIds(userId: string, primaryTenantId: string, requestedTenantId?: string) {
+  const memberships = await db.userTenant.findMany({
+    where: {
+      userId,
+      tenant: { isDeleted: false },
+      ...(requestedTenantId ? { tenantId: requestedTenantId } : {}),
+    },
+    select: { tenantId: true },
+  })
+  const primaryTenant = await db.tenant.findFirst({
+    where: { id: primaryTenantId, isDeleted: false },
+    select: { id: true },
+  })
+  const ids = [...new Set([...(primaryTenant ? [primaryTenant.id] : []), ...memberships.map((m) => m.tenantId)])]
+  if (requestedTenantId && !ids.includes(requestedTenantId)) return null
+  return requestedTenantId ? ids.filter((id) => id === requestedTenantId) : ids
+}
+
 export async function GET(req: NextRequest) {
   try {
     const auth = await requireAuth(req)
     if (auth instanceof NextResponse) return auth
 
-    const tenantId = req.nextUrl.searchParams.get('tenantId')
-    const memberships = await db.userTenant.findMany({
-      where: {
-        userId: auth.userId,
-        tenant: { isDeleted: false },
-        ...(tenantId ? { tenantId } : {}),
-      },
-      select: { tenantId: true },
-    })
-    const tenantIds = memberships.map(m => m.tenantId)
-    if (tenantId && !tenantIds.includes(tenantId)) {
-      return NextResponse.json({ error: 'Tenant access denied' }, { status: 403 })
-    }
-    if (!tenantIds.length) return NextResponse.json({ success: true, notifications: [], unreadCount: 0 })
+    const requestedTenantId = req.nextUrl.searchParams.get('tenantId') || undefined
+    const tenantIds = await getAllowedTenantIds(auth.userId, auth.user.tenantId, requestedTenantId)
+    if (!tenantIds) return NextResponse.json({ error: 'Tenant access denied' }, { status: 403 })
+    if (!tenantIds.length) return NextResponse.json({ success: true, notifications: [], unreadCount: 0, hasMore: false, nextCursor: null })
 
-    const limitRaw = Number(req.nextUrl.searchParams.get('limit') || 30)
-    const limit = Number.isFinite(limitRaw) ? Math.min(50, Math.max(1, Math.floor(limitRaw))) : 30
+    const rawLimit = Number(req.nextUrl.searchParams.get('limit') || 30)
+    const limit = Number.isFinite(rawLimit) ? Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(rawLimit))) : 30
     const cursor = req.nextUrl.searchParams.get('cursor')
     const where = { recipientUserId: auth.userId, tenantId: { in: tenantIds }, archivedAt: null }
-    const [notifications, unreadCount] = await Promise.all([
+
+    let cursorArgs: { cursor?: { id: string }; skip?: number } = {}
+    if (cursor) {
+      const ownedCursor = await db.notification.findFirst({
+        where: { id: cursor, recipientUserId: auth.userId, tenantId: { in: tenantIds }, archivedAt: null },
+        select: { id: true },
+      })
+      if (!ownedCursor) return NextResponse.json({ error: 'Invalid notification cursor' }, { status: 400 })
+      cursorArgs = { cursor: { id: ownedCursor.id }, skip: 1 }
+    }
+
+    const [rows, unreadCount] = await Promise.all([
       db.notification.findMany({
         where,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: limit,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        take: limit + 1,
+        ...cursorArgs,
+        select: {
+          id: true, tenantId: true, type: true, title: true, body: true, link: true,
+          ticketId: true, replyId: true, readAt: true, createdAt: true,
+        },
       }),
       db.notification.count({ where: { ...where, readAt: null } }),
     ])
-    return NextResponse.json({ success: true, notifications, unreadCount, nextCursor: notifications.length === limit ? notifications[notifications.length - 1].id : null })
+    const hasMore = rows.length > limit
+    const notifications = hasMore ? rows.slice(0, limit) : rows
+    return NextResponse.json({
+      success: true,
+      notifications,
+      unreadCount,
+      hasMore,
+      nextCursor: hasMore ? notifications[notifications.length - 1]?.id ?? null : null,
+    })
   } catch (error) {
     console.error('[NOTIFICATIONS] GET failed:', error)
     return NextResponse.json({ error: 'Unable to load notifications' }, { status: 500 })
@@ -47,38 +87,43 @@ export async function POST(req: NextRequest) {
     const auth = await requireAuth(req)
     if (auth instanceof NextResponse) return auth
 
-    const body = await req.json()
-    const action = body?.action
-    const notificationIds = Array.isArray(body?.notificationIds)
-      ? body.notificationIds.filter((id: unknown): id is string => typeof id === 'string' && id.length <= 128).slice(0, 50)
-      : []
-
-    if (action === 'read' || action === 'archive') {
-      if (!notificationIds.length) return NextResponse.json({ error: 'notificationIds required' }, { status: 400 })
-      const data = action === 'read' ? { readAt: new Date() } : { archivedAt: new Date() }
-      const result = await db.notification.updateMany({
-        where: { id: { in: notificationIds }, recipientUserId: auth.userId },
-        data,
-      })
-      return NextResponse.json({ success: true, updated: result.count })
+    const body = await req.json().catch(() => null)
+    if (!body || typeof body.action !== 'string') {
+      return NextResponse.json({ error: 'A valid action is required' }, { status: 400 })
     }
+    const requestedTenantId = typeof body.tenantId === 'string' ? body.tenantId : undefined
+    const tenantIds = await getAllowedTenantIds(auth.userId, auth.user.tenantId, requestedTenantId)
+    if (!tenantIds) return NextResponse.json({ error: 'Tenant access denied' }, { status: 403 })
+    const scopedWhere = { recipientUserId: auth.userId, tenantId: { in: tenantIds }, archivedAt: null }
 
-    if (action === 'read-all') {
-      const tenantId = typeof body?.tenantId === 'string' ? body.tenantId : undefined
-      const memberships = await db.userTenant.findMany({
-        where: { userId: auth.userId, tenant: { isDeleted: false }, ...(tenantId ? { tenantId } : {}) },
-        select: { tenantId: true },
-      })
-      const tenantIds = memberships.map(m => m.tenantId)
-      if (tenantId && !tenantIds.includes(tenantId)) return NextResponse.json({ error: 'Tenant access denied' }, { status: 403 })
+    if (body.action === 'read-all') {
       const result = await db.notification.updateMany({
-        where: { recipientUserId: auth.userId, tenantId: { in: tenantIds }, readAt: null, archivedAt: null },
+        where: { ...scopedWhere, readAt: null },
         data: { readAt: new Date() },
       })
       return NextResponse.json({ success: true, updated: result.count })
     }
 
-    return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
+    const ids = parseNotificationIds(body.notificationIds)
+    if (!ids) return NextResponse.json({ error: 'Provide 1–50 valid notification IDs' }, { status: 400 })
+
+    if (body.action === 'read') {
+      const result = await db.notification.updateMany({
+        where: { ...scopedWhere, id: { in: ids } },
+        data: { readAt: new Date() },
+      })
+      return NextResponse.json({ success: true, updated: result.count })
+    }
+
+    if (body.action === 'archive') {
+      const result = await db.notification.updateMany({
+        where: { ...scopedWhere, id: { in: ids } },
+        data: { archivedAt: new Date() },
+      })
+      return NextResponse.json({ success: true, archived: result.count })
+    }
+
+    return NextResponse.json({ error: 'Unsupported action' }, { status: 400 })
   } catch (error) {
     console.error('[NOTIFICATIONS] POST failed:', error)
     return NextResponse.json({ error: 'Unable to update notifications' }, { status: 500 })
