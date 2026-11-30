@@ -15,6 +15,9 @@ test('notification center supports read, read-all, archive, and paginated histor
   assert.match(center, /'read' \| 'read-all' \| 'archive'/)
   assert.match(center, /notificationIds/)
   assert.match(center, /Load older notifications/)
+  assert.match(center, /cursorOverride: string \| null = null/)
+  assert.match(center, /loadNotifications\(true, nextCursor\)/)
+  assert.match(center, /\}, \[tenantId\]\)/
   assert.match(center, /nextCursor/)
 })
 
