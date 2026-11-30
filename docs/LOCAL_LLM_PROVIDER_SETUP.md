@@ -4,9 +4,7 @@ Status: Phase 1 application adapter. This does not provision or deploy a model s
 
 ## Routing modes
 
-- `AI_PROVIDER_MODE=external` (default): preserves the existing hosted-provider order and current ZAI emergency fallback.
-- `AI_PROVIDER_MODE=local-first`: sends text prompts to the private local endpoint first. If local inference fails, hosted providers and ZAI are used only when `AI_ALLOW_EXTERNAL_FALLBACK=true`.
-- `AI_PROVIDER_MODE=local-only`: sends text prompts only to the local endpoint. It fails closed if local inference is unavailable; it never falls through to hosted providers or ZAI.
+- `AI_PROVIDER_MODE=local-only` is the only supported mode. All AI requests are routed to the private Local LLM; hosted providers and automatic fallback are removed and disabled.
 
 Local mode requires both `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_MODEL`. The adapter accepts only localhost during development or a Railway private hostname ending in `.railway.internal`. It rejects public hosts, URL-embedded credentials, query strings and fragments. The optional `LOCAL_LLM_API_KEY` is sent as a bearer token and must be stored as a Railway secret, never committed.
 
