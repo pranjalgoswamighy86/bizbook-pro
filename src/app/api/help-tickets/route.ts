@@ -28,6 +28,7 @@ export async function POST(req: NextRequest) {
       const tickets = await db.helpSupportTicket.findMany({
         orderBy: { createdAt: 'desc' },
         take: 100,
+        include: { replies: { orderBy: { createdAt: 'asc' } } },
       })
       return NextResponse.json({ success: true, tickets })
     }
@@ -37,16 +38,70 @@ export async function POST(req: NextRequest) {
       if (!ticketId || !adminResponse?.trim()) {
         return NextResponse.json({ error: 'ticketId and adminResponse required' }, { status: 400 })
       }
-      await db.helpSupportTicket.update({
+      const ticket = await db.helpSupportTicket.findUnique({
         where: { id: ticketId },
-        data: {
-          adminResponse: adminResponse.trim(),
-          adminRespondedBy: auth.userId,
-          adminRespondedAt: new Date(),
-          status: 'RESOLVED',
-        },
+        select: { id: true, userId: true, tenantId: true },
       })
-      return NextResponse.json({ success: true, message: 'Response sent' })
+      if (!ticket) return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
+
+      // Resolve legacy tickets without tenantId from the ticket owner's current primary tenant.
+      const owner = await db.user.findUnique({
+        where: { id: ticket.userId },
+        select: { tenantId: true, isActive: true, isDeleted: true },
+      })
+      const tenantId = ticket.tenantId || owner?.tenantId
+      const tenant = tenantId ? await db.tenant.findFirst({
+        where: { id: tenantId, isDeleted: false },
+        select: { id: true, name: true },
+      }) : null
+      const replyBody = adminResponse.trim()
+      const replyId = `support-reply-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      const recipients = tenant
+        ? await db.userTenant.findMany({
+            where: {
+              tenantId: tenant.id,
+              tenant: { isDeleted: false },
+              user: { isActive: true, isDeleted: false },
+            },
+            select: { userId: true },
+          })
+        : []
+      const recipientIds = [...new Set(recipients.map(r => r.userId))]
+      const now = new Date()
+
+      await db.$transaction(async tx => {
+        await tx.supportTicketReply.create({
+          data: { id: replyId, ticketId, senderUserId: auth.userId, senderType: 'ADMIN', body: replyBody },
+        })
+        await tx.helpSupportTicket.update({
+          where: { id: ticketId },
+          data: {
+            ...(tenantId && !ticket.tenantId ? { tenantId } : {}),
+            adminResponse: replyBody,
+            adminRespondedBy: auth.userId,
+            adminRespondedAt: now,
+            status: 'RESOLVED',
+          },
+        })
+        if (tenant && recipientIds.length) {
+          await tx.notification.createMany({
+            data: recipientIds.map(recipientUserId => ({
+              tenantId: tenant.id,
+              recipientUserId,
+              type: 'SUPPORT_REPLY',
+              title: 'Support team replied',
+              body: replyBody.slice(0, 1200),
+              link: '/dashboard',
+              ticketId,
+              replyId,
+              dedupeKey: `support-reply:${replyId}:${recipientUserId}`,
+              createdAt: now,
+            })),
+            skipDuplicates: true,
+          })
+        }
+      })
+      return NextResponse.json({ success: true, message: 'Response sent', notifiedUsers: recipientIds.length })
     }
 
     if (action === 'close') {
