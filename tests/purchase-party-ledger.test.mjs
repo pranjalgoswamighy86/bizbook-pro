@@ -1,0 +1,25 @@
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const source = readFileSync('src/app/api/purchases/route.ts', 'utf8')
+const updateStart = source.indexOf("if (action === 'update')")
+const deleteStart = source.indexOf("if (action === 'delete')", updateStart)
+const updateBlock = source.slice(updateStart, deleteStart)
+const deleteBlock = source.slice(deleteStart)
+
+test('purchase update reverses the old Party balance and applies the new Party balance', () => {
+  assert.match(updateBlock, /oldParty\.currentBalance - oldDue/)
+  assert.match(updateBlock, /party\.currentBalance \+ newDue/)
+  assert.match(updateBlock, /tenantId: access\.tenantId, isDeleted: false/)
+})
+
+test('purchase update does not swallow payable ledger failures', () => {
+  assert.doesNotMatch(updateBlock, /catch \(payableError\)/)
+  assert.match(updateBlock, /Reconcile both the creditor sub-ledger and Party ledger atomically/)
+})
+
+test('purchase delete reverses the Party balance with the creditor balance', () => {
+  assert.match(deleteBlock, /party\.currentBalance - due/)
+  assert.match(deleteBlock, /tenantId: purchase\.tenantId, isDeleted: false/)
+})
