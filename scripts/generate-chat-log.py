@@ -383,7 +383,6 @@ RESEND_API_KEY           = [SET_IN_SECRET_MANAGER]
 TWOFACTOR_API_KEY        = [SET_IN_SECRET_MANAGER]
 MASTER_MOBILE_NUMBER     = [OPTIONAL_CONFIGURED_BUSINESS_PHONE]
 MASTER_UPI_VPA           = [MERCHANT_UPI_ID]
-OPENAI_API_KEY           = [SET_IN_SECRET_MANAGER]
 
 =================================================================
 KNOWN ISSUES (as of 18 June 2026)
