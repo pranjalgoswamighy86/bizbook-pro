@@ -4,8 +4,8 @@ import { isLocalLLMConfigured, isPrivateLocalLLMBaseUrl, resolveAIProviderMode }
 test('local-only is the default and hosted modes are rejected', () => {
   assert.equal(resolveAIProviderMode(undefined), 'local-only')
   assert.equal(resolveAIProviderMode(' LOCAL-ONLY '), 'local-only')
-  assert.throws(() => resolveAIProviderMode('external'), /only local-only/)
-  assert.throws(() => resolveAIProviderMode('local-first'), /only local-only/)
+  assert.throws(() => resolveAIProviderMode('external'), /must be local-only/)
+  assert.throws(() => resolveAIProviderMode('local-first'), /must be local-only/)
 })
 test('only private Railway and localhost endpoints are accepted', () => {
   assert.equal(isPrivateLocalLLMBaseUrl('http://ollama.railway.internal:11434'), true)
