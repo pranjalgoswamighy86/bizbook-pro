@@ -21,7 +21,7 @@ test('hard-delete monitor permits Prisma-qualified expired RateLimitBucket pruni
   const unqualifiedSql = 'DELETE FROM "RateLimitBucket" WHERE "resetAt" < $1'
   const unsafeSql = 'DELETE FROM "public"."RateLimitBucket" WHERE "key" = $1'
   for (const source of monitoredFiles) {
-    const match = source.match(/const isAllowedRateLimitBucketPrune\\s*=\\s*\\/([\\s\\S]*?)\\/i\\.test\\(q\\)/)
+    const match = source.match(/const isAllowedRateLimitBucketPrune\s*=\s*\/([\s\S]*?)\/i\.test\(q\)/)
     assert.ok(match, 'allowlist regex must be present')
     const allowlist = new RegExp(match[1], 'i')
     assert.equal(allowlist.test(allowedSql.toLowerCase()), true)
