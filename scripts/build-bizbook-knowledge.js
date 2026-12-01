@@ -13,7 +13,7 @@ const sources = [
   'package.json',
 ]
 const excluded = /(^|\/)(\.env[^/]*|secrets?|private|uploads?|user-data|backups?|node_modules|\.next|dist|build|generated|coverage|\.git)(\/|$)/i
-const sensitiveSource = /(^|\/)src\/app\/api\/(admin|super-admin|internal|auth|security)(\/|$)|(^|\/)src\/lib\/(crypto|credentials?|session|password|security|rate-limit)([-/]|\.|$)/i
+const sensitiveSource = /(^|\/)src\/app\/api\/(admin|super-admin|internal|auth|security)(\/|$)|(^|\/)src\/lib\/.*(crypto|credential|session|password|security|rate-limit)/i
 const allowed = /\.(ts|tsx|md|prisma|json)$/i
 const MAX_FILE_BYTES = 250_000
 const MAX_CHUNKS = 3500
