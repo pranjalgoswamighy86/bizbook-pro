@@ -367,12 +367,13 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
           }
         })
 
-        // Auto inventory update
+        // Load tenant inventory once. Keep this snapshot current so repeated
+        // invoice lines accumulate stock and reuse items created earlier here.
+        const allItems = await db.inventoryItem.findMany({ where: { tenantId: authorizedTenantId } })
         const inventoryUpdates: string[] = []
         for (const item of items) {
           if (!item.name || !item.qty || item.qty <= 0) continue
 
-          const allItems = await db.inventoryItem.findMany({ where: { tenantId: authorizedTenantId } })
           const existingItem = allItems.find(i =>
             i.name.toLowerCase() === item.name.toLowerCase() ||
             (item.hsn && i.hsnCode === item.hsn)
@@ -380,20 +381,28 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
 
           if (existingItem) {
             const newStock = existingItem.currentStock + item.qty
+            const purchasePrice = item.rate || existingItem.purchasePrice
             await db.inventoryItem.update({
               where: { id: existingItem.id },
               data: {
                 currentStock: newStock,
-                value: newStock * (item.rate || existingItem.purchasePrice),
-                purchasePrice: item.rate || existingItem.purchasePrice,
+                value: newStock * purchasePrice,
+                purchasePrice,
                 ...(item.category && !existingItem.category ? { category: item.category } : {}),
                 ...(item.hsn && !existingItem.hsnCode ? { hsnCode: item.hsn } : {}),
                 ...(item.mrp && (!existingItem.mrp || existingItem.mrp === 0) ? { mrp: item.mrp } : {}),
               }
             })
+            // Mirror the successful write for duplicate lines in this invoice.
+            existingItem.currentStock = newStock
+            existingItem.value = newStock * purchasePrice
+            existingItem.purchasePrice = purchasePrice
+            if (item.category && !existingItem.category) existingItem.category = item.category
+            if (item.hsn && !existingItem.hsnCode) existingItem.hsnCode = item.hsn
+            if (item.mrp && (!existingItem.mrp || existingItem.mrp === 0)) existingItem.mrp = item.mrp
             inventoryUpdates.push(`${item.name}: +${item.qty} ${item.unit} (now ${newStock})`)
           } else {
-            await db.inventoryItem.create({
+            const createdItem = await db.inventoryItem.create({
               data: {
                 tenantId: authorizedTenantId,
                 name: item.name,
@@ -410,6 +419,7 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
                 value: (item.qty || 0) * (item.rate || 0),
               }
             })
+            allItems.push(createdItem)
             inventoryUpdates.push(`${item.name}: created with ${item.qty} ${item.unit}`)
           }
         }
