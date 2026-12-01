@@ -19,3 +19,15 @@ test('legacy payment-proof review cannot grant Extra-ID or subscription entitlem
   assert.doesNotMatch(route, /Extra ID \(Non-View-Only\)/)
   assert.doesNotMatch(route, /isSystemAdminEmail/)
 })
+
+
+test('legacy Extra-ID UTR/screenshot purchase endpoint is permanently retired', () => {
+  const route = readFileSync('src/app/api/subscription/route.ts', 'utf8')
+  const start = route.indexOf("if (action === 'add-extra-id')")
+  const end = route.indexOf("if (action === 'get-extra-id-info')", start)
+  assert.ok(start >= 0 && end > start, 'legacy Extra-ID action should return a clear retired response')
+  const purchase = route.slice(start, end)
+  assert.match(purchase, /status: 410/)
+  assert.match(purchase, /Manual Extra-ID payments are disabled/)
+  assert.doesNotMatch(purchase, /utr|screenshot|subscriptionQueue\.create|maxUsersAllowed:/i)
+})
