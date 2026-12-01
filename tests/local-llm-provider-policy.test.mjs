@@ -31,6 +31,7 @@ test('local adapter uses OpenAI-compatible chat completions with bounded timeout
   assert.ok(source.includes('/v1/chat/completions'))
   assert.ok(source.includes('LOCAL_LLM_TIMEOUT_MS'))
   assert.ok(source.includes('resolveLocalLLMTimeoutMs((options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS)) || 90000'))
+  assert.ok(source.includes('resolveLocalLLMIdleTimeoutMs(options.idleTimeoutMs)'))
   assert.ok(source.includes("response_format: { type: 'json_object' }"))
   assert.ok(source.includes('Local LLM returned an empty response'))
 })
