@@ -273,10 +273,6 @@ export async function POST(req: NextRequest) {
       // The signed callback alone is not enough: fetch the order AND payment
       // from Razorpay, then validate ownership, capture state, amount and currency.
       // Any network/API failure is fail-closed; no client-supplied plan is trusted.
-      const keyId = process.env.RAZORPAY_KEY_ID
-      if (!keyId) {
-        return NextResponse.json({ error: 'Razorpay is not configured' }, { status: 503 })
-      }
       const authHeader = 'Basic ' + Buffer.from(`${keyId}:${keySecret}`).toString('base64')
       const [orderRes, paymentRes] = await Promise.all([
         fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(razorpayOrderId)}`, {
@@ -441,7 +437,7 @@ export async function POST(req: NextRequest) {
         action: 'CREATE',
         entityType: 'Recharge',
         entityName: `${plan.name} (Razorpay: ${razorpayPaymentId})`,
-        changes: { planHours, mrp: plan.mrp, paymentId: razorpayPaymentId, orderId: razorpayOrderId },
+        changes: { planHours: verifiedPlanHours, mrp: plan.mrp, paymentId: razorpayPaymentId, orderId: razorpayOrderId },
       })
 
       return NextResponse.json({
