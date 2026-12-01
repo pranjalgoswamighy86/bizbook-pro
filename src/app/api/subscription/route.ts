@@ -814,14 +814,11 @@ export async function POST(req: NextRequest) {
       const access = await requireAuthAndRole(req, tenantId, ['MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
-      // v4.132: Removed roleType requirement — single "Add Extra ID" option
       const { utr, screenshot } = body
-
-      // v4.99: Require UTR + screenshot for payment proof
-      if (!utr || !utr.trim()) {
-        return NextResponse.json({ error: 'UTR number is required. Enter the 12-digit UPI transaction ID.' }, { status: 400 })
+      if (typeof utr !== 'string' || !utr.trim()) {
+        return NextResponse.json({ error: 'UTR number is required. Enter the transaction reference from your payment app.' }, { status: 400 })
       }
-      if (!screenshot) {
+      if (typeof screenshot !== 'string' || !screenshot.trim()) {
         return NextResponse.json({ error: 'Payment screenshot is required.' }, { status: 400 })
       }
 
@@ -830,85 +827,64 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'No subscription found' }, { status: 404 })
       }
 
-      // Calculate cost: ₹149 per ID
       const costPerId = EXTRA_USER_ONE_TIME_FEE
+      const normalizedUtr = utr.trim().toUpperCase()
 
-      // v4.132: Auto-verify — check if UTR matches any bank transaction
-      let autoApproved = false
-      try {
-        const { rawDb } = await import('@/lib/db-soft-delete')
-        // Check if this UTR already exists in bank transactions (any tenant's bank statement)
-        const matchingTxn = await rawDb.bankTransaction.findFirst({
-          where: {
-            reference: { contains: utr.trim(), mode: 'insensitive' as any },
-          },
-        })
-        if (matchingTxn && matchingTxn.deposit >= costPerId) {
-          autoApproved = true
-          console.log(`[EXTRA-ID] UTR ${utr} matched bank transaction ${matchingTxn.id} — auto-approving`)
-        }
-      } catch (e: any) {
-        console.warn('[EXTRA-ID] Bank UTR auto-check failed:', e?.message)
+      // A UTR is a customer-supplied reference, not proof that money reached
+      // Tahigo. Never match it against tenants' bank statements or auto-approve.
+      // Block reuse of a reference already attached to an active/processed queue.
+      const reusedUtr = await db.subscriptionQueue.findFirst({
+        where: {
+          utrNumber: { equals: normalizedUtr, mode: 'insensitive' },
+          status: { in: ['PROOF_SUBMITTED', 'SUCCESS', 'AUTO_APPROVED'] },
+        },
+        select: { id: true },
+      })
+      if (reusedUtr) {
+        return NextResponse.json({ error: 'This UTR has already been submitted. Please check the transaction reference.' }, { status: 409 })
       }
 
-      // v4.99: Create a SubscriptionQueue entry for payment proof tracking
-      const queueEntry = await db.subscriptionQueue.create({
-        data: {
-          tenantId: access.tenantId,
-          baseAmount: costPerId,
-          finalAmount: costPerId,
-          paiseIncrement: 0,
-          planHours: 0,
-          planName: 'Extra ID (Non-View-Only)',
-          status: autoApproved ? 'AUTO_APPROVED' : 'PROOF_SUBMITTED',
-          utrNumber: utr.trim(),
-          screenshotPath: screenshot,
-          proofSubmittedAt: new Date(),
-          ...(autoApproved ? { approvedAt: new Date() } : {}),
-        },
-      })
-
-      // Update subscription with extra slot (use maxUsersAllowed field)
-      const currentMax = (subscription as any).maxUsersAllowed || 0
-      const newMax = currentMax === 0 ? DEFAULT_NON_VIEW_ONLY_USERS + 1 : currentMax + 1
-
-      const updated = await db.subscription.update({
-        where: { id: subscription.id },
-        data: {
-          maxUsersAllowed: newMax,
-        },
-      })
-
-      // Audit log
-      await db.auditLog.create({
-        data: {
-          tenantId: access.tenantId,
-          userId: access.userId,
-          userName: access.user.name,
-          action: 'UPDATE',
-          entityType: 'Subscription',
-          entityId: subscription.id,
-          entityName: `Extra ID purchased${autoApproved ? ' (Auto-approved via UTR match)' : ''}`,
-          changes: JSON.stringify({
-            costPerId,
-            utr: utr.trim(),
-            queueId: queueEntry.id,
-            newMaxUsers: newMax,
-            autoApproved,
-            timestamp: new Date().toISOString(),
-          }),
-        },
+      // Submission only records a pending request. The purchased entitlement
+      // is granted later by the Super Admin approval transaction.
+      const queueEntry = await db.$transaction(async (tx) => {
+        const entry = await tx.subscriptionQueue.create({
+          data: {
+            tenantId: access.tenantId,
+            baseAmount: costPerId,
+            finalAmount: costPerId,
+            paiseIncrement: 0,
+            planHours: 0,
+            planName: 'Extra ID (Non-View-Only)',
+            status: 'PROOF_SUBMITTED',
+            utrNumber: normalizedUtr,
+            screenshotPath: screenshot,
+            proofSubmittedAt: new Date(),
+          },
+        })
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user.name,
+            action: 'CREATE',
+            entityType: 'SubscriptionQueue',
+            entityId: entry.id,
+            entityName: 'Extra ID payment proof submitted',
+            changes: JSON.stringify({ costPerId, queueId: entry.id, status: 'PROOF_SUBMITTED' }),
+          },
+        })
+        return entry
       })
 
       return NextResponse.json({
         success: true,
-        autoApproved,
-        message: autoApproved
-          ? 'Extra ID activated! UTR matched bank statement — auto-approved.'
-          : 'Extra ID payment proof submitted. Awaiting Super Admin verification.',
-        newMaxUsers: newMax,
+        autoApproved: false,
+        pendingApproval: true,
+        message: 'Extra ID payment proof submitted. The slot will be activated only after Super Admin verification.',
+        currentMaxUsers: subscription.maxUsersAllowed,
         cost: costPerId,
-        utr: utr.trim(),
+        utr: normalizedUtr,
+        queueId: queueEntry.id,
       })
     }
 
