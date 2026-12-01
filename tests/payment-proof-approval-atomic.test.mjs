@@ -78,3 +78,14 @@ test('Extra-ID approval grants one slot inside the conditional queue-claim trans
   assert.ok(approval.includes("return { kind: 'extra-id' as const"), 'Extra-ID approval must not fall through to hour recharge')
   assert.ok(approval.includes("message: 'Extra non-view-only user slot activated after Super Admin approval.'"))
 })
+
+
+test('payment proof uploads use persistent volume storage on Railway and preserve legacy reads', () => {
+  const route = readFileSync('src/app/api/payment-proof/route.ts', 'utf8')
+  assert.ok(route.includes("process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.BIZBOOK_DATA_DIR"), 'storage root may be configured by Railway volume path or data dir')
+  assert.ok(route.includes("(process.env.RAILWAY_ENVIRONMENT ? '/app/data' : null)"), 'Railway defaults to the mounted /app/data volume')
+  assert.ok(route.includes("join(VOLUME_ROOT, 'payment-proofs')"), 'proof uploads must be stored under persistent volume root')
+  assert.ok(route.includes('PAYMENT_PROOF_DIR'), 'storage directory must allow explicit configuration')
+  assert.ok(route.includes('Gracefully serve proofs saved by older deployments before volume-backed storage'), 'download path should attempt legacy files when persistent file is missing')
+  assert.ok(route.includes('fileBuffer = await readFile(legacyPath)'), 'legacy fallback must read the previous upload directory')
+})
