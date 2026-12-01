@@ -4,7 +4,7 @@ const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'])
 
 /** The configured private local model accepts text only; never pretend to OCR images. */
 export function getLocalLlmImportFileRejection(extension: string, scannedPdf = false): LocalLlmImportFileRejection | null {
-  const ext = extension.trim().toLowerCase().replace(/^\\./, '')
+  const ext = extension.trim().toLowerCase().replace(/^\./, '')
   if (IMAGE_EXTENSIONS.has(ext)) {
     return {
       code: 'LOCAL_LLM_IMAGE_UNSUPPORTED',
