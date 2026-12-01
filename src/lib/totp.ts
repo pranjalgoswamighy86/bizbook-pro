@@ -18,7 +18,7 @@ import QRCode from 'qrcode'
 const TOTP_CONFIG = {
   step: 30,          // 30-second time step
   digits: 6,         // 6-digit OTP
-  window: 1,         // Allow 1 step before/after for clock drift
+  window: 1,         // Allow 1 step before/after for clock drift (converted to epochTolerance seconds)
 }
 
 /**
@@ -40,10 +40,10 @@ export function createTotpUri(secret: string, email: string): string {
     secret,
     label: email,
     issuer: 'BizBook Pro',
+    strategy: 'totp',
     algorithm: 'sha1',
     digits: TOTP_CONFIG.digits,
     period: TOTP_CONFIG.step,
-    type: 'totp',
   })
 }
 
@@ -82,7 +82,16 @@ export function verifyTOTP(secret: string, token: string): boolean {
     // Remove any spaces or dashes the user might have typed
     const cleanToken = token.replace(/[\s-]/g, '')
 
-    const result = verifySync({ token: cleanToken, secret, digits: TOTP_CONFIG.digits, period: TOTP_CONFIG.step, window: TOTP_CONFIG.window, algorithm: 'sha1' })
+    const result = verifySync({
+      strategy: 'totp',
+      token: cleanToken,
+      secret,
+      algorithm: 'sha1',
+      digits: TOTP_CONFIG.digits,
+      period: TOTP_CONFIG.step,
+      // otplib v13 takes tolerance in seconds: +/- 1 step for clock drift
+      epochTolerance: TOTP_CONFIG.window * TOTP_CONFIG.step,
+    })
     return result.valid === true
   } catch {
     return false
@@ -94,5 +103,5 @@ export function verifyTOTP(secret: string, token: string): boolean {
  * WARNING: This should only be used for debugging, never in production responses.
  */
 export function generateCurrentToken(secret: string): string {
-  return generateSync({ secret, digits: TOTP_CONFIG.digits, period: TOTP_CONFIG.step, algorithm: 'sha1' })
+  return generateSync({ strategy: 'totp', secret, digits: TOTP_CONFIG.digits, period: TOTP_CONFIG.step, algorithm: 'sha1' })
 }
