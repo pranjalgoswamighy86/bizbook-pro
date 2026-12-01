@@ -262,10 +262,10 @@ export function PaymentProofReview() {
                     <div className="text-xs text-slate-500">{proof.tenantPhone}</div>
                   </div>
                   <div>
-                    <div className="text-xs font-semibold text-slate-500">Plan</div>
+                    <div className="text-xs font-semibold text-slate-500">{proof.planHours === 0 && proof.planName === 'Extra ID (Non-View-Only)' ? 'Purchase' : 'Plan'}</div>
                     <div className="font-semibold text-emerald-700">{proof.planName}</div>
                     <div className="text-xs text-slate-500">₹{proof.finalAmount.toFixed(2)}</div>
-                    <div className="text-xs text-slate-500">{proof.planHours} hours</div>
+                    <div className="text-xs text-slate-500">{proof.planHours === 0 && proof.planName === 'Extra ID (Non-View-Only)' ? '1 additional non-view-only user slot' : `${proof.planHours} hours`}</div>
                   </div>
                 </div>
 
@@ -300,6 +300,7 @@ export function PaymentProofReview() {
                     <li>Search transactions for UTR: <strong>{proof.utrNumber}</strong></li>
                     <li>Confirm amount = ₹{proof.finalAmount.toFixed(2)}</li>
                     <li>Confirm recipient = your VPA</li>
+                    <li>Confirm the transaction is settled and the UTR is unused</li>
                     <li>If all match → click Approve below</li>
                   </ol>
                 </div>
