@@ -189,7 +189,7 @@ export async function POST(req: NextRequest) {
       'Sales and Purchases manage invoices/bills, parties, taxes, receipts/payments, stock and accounting postings. Inventory manages products, units, stock movements, batches and BOM.',
       'Accounting includes chart of accounts, journals, ledgers, trial balance, profit & loss and balance sheet. GST includes reports and tenant-configured e-invoice/E-way bill workflows.',
       'AI Smart Import creates reviewable drafts; users must verify and confirm before committing. Local AI is private and text-only; it cannot access records or perform actions unless explicitly supplied.',
-    ].join('\\n')
+    ].join('\n')
     const prompt = [
       'You are the private BizBook Pro support assistant.',
       `App version: ${APP_VERSION}.`,

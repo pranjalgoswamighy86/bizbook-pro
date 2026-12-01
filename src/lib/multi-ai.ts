@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { normalizeSseNewlines, splitSseFrames, getSseData } from '@/lib/local-llm-sse'
 import { isLocalLLMConfigured as hasLocalLLMConfig, isPrivateLocalLLMBaseUrl, resolveAIProviderMode, type AIProviderMode } from '@/lib/ai-provider-policy'
 export interface AIRequestOptions { jsonMode?: boolean; maxTokens?: number; temperature?: number }
 export function getAIProviderMode(): AIProviderMode { return resolveAIProviderMode(process.env.AI_PROVIDER_MODE) }
@@ -57,11 +58,8 @@ export async function streamWithLocalAI(
   let result = ''
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   const consumeFrame = (frame: string) => {
-    const data = frame.split('\\n')
-      .filter(line => line.startsWith('data:'))
-      .map(line => line.slice(5).replace(/^ /, ''))
-      .join('\\n')
-    if (!data || data === '[DONE]') return
+    const data = getSseData(frame)
+    if (!data) return
     let parsed: any
     try { parsed = JSON.parse(data) } catch {
       throw new Error('Local LLM returned a malformed SSE data frame')
@@ -97,9 +95,9 @@ export async function streamWithLocalAI(
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
-      pending += decoder.decode(value, { stream: true }).replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n')
-      const frames = pending.split('\\n\\n')
-      pending = frames.pop() || ''
+      pending += normalizeSseNewlines(decoder.decode(value, { stream: true }))
+      const { frames, remainder } = splitSseFrames(pending)
+      pending = remainder
       for (const frame of frames) consumeFrame(frame)
     }
     pending += decoder.decode().replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n')
