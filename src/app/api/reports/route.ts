@@ -387,13 +387,17 @@ export async function POST(req: NextRequest) {
       const totalReceipts = receiptsAgg._sum.amount || 0
       const totalPayments = paymentsAgg._sum.amount || 0
 
-      // v4.59: Use aggregate for monthly trend (was findMany + reduce — 6x slower)
+      // v4.59: Use aggregate for monthly trend (was findMany + reduce).
+      // v6.36: Run all 18 monthly aggregates concurrently instead of awaiting
+      // six month-batches sequentially. This preserves the same date windows
+      // and calculations while removing avoidable database round-trip latency.
       const now = new Date()
-      const monthlyTrend: Array<{ month: string; sales: number; purchases: number; expenses: number }> = []
-      for (let i = 5; i >= 0; i--) {
-        const monthStart = new Date(now.getFullYear(), now.getMonth() - i, 1)
-        const monthEnd = new Date(now.getFullYear(), now.getMonth() - i + 1, 1)
-        const monthFilter = { tenantId, isDeleted: false, date: { gte: monthStart, lt: monthEnd } }
+      const months = Array.from({ length: 6 }, (_, index) =>
+        new Date(now.getFullYear(), now.getMonth() - (5 - index), 1)
+      )
+      const monthlyTrend = await Promise.all(months.map(async (monthStart) => {
+        const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1)
+        const monthFilter = { tenantId: access.tenantId, isDeleted: false, date: { gte: monthStart, lt: monthEnd } }
 
         const [monthSalesAgg, monthPurchasesAgg, monthExpensesAgg] = await Promise.all([
           db.sale.aggregate({ where: monthFilter, _sum: { totalAmount: true } }),
@@ -401,13 +405,13 @@ export async function POST(req: NextRequest) {
           db.expense.aggregate({ where: monthFilter, _sum: { amount: true } }),
         ])
 
-        monthlyTrend.push({
+        return {
           month: monthStart.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }),
           sales: monthSalesAgg._sum.totalAmount || 0,
           purchases: monthPurchasesAgg._sum.totalAmount || 0,
           expenses: monthExpensesAgg._sum.amount || 0,
-        })
-      }
+        }
+      }))
 
       return NextResponse.json({
         totalSales,
