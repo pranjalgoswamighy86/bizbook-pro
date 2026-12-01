@@ -6,6 +6,7 @@ import { postSaleJE, postPurchaseJE, postExpenseJE } from '@/lib/gl-posting'
 import { roundTo2 } from '@/lib/gst-utils'
 import { chunkSpreadsheetRows, mergeSpreadsheetImportData, reconcileSourceRows, type SourceRowResult, type SpreadsheetBatch } from '@/lib/ai-import-chunking'
 import { isLikelyScannedPdf, preparePdfText, MAX_PDF_IMPORT_PAGES, MAX_PDF_IMPORT_TEXT_CHARS } from '@/lib/pdf-import-policy'
+import { getLocalLlmImportFileRejection } from '@/lib/ai-import-file-policy'
 
 // ============================================================
 // AI Smart Import API — v6.29.0
@@ -159,6 +160,11 @@ async function handleFileUpload(req: NextRequest) {
   const ext = fileName.split('.').pop() || ''
   const fileSize = file.size
 
+  const unsupportedFile = getLocalLlmImportFileRejection(ext)
+  if (unsupportedFile) {
+    return NextResponse.json({ error: unsupportedFile.message, code: unsupportedFile.code }, { status: 422 })
+  }
+
   console.log(`[AI-Import] File: ${file.name}, Size: ${fileSize}, Ext: ${ext}, Category: ${userCategory}`)
 
   // v6.29.0: Free-tier wallet check — block AI calls when the tenant's
@@ -279,6 +285,10 @@ async function handleFileUpload(req: NextRequest) {
         console.log(`[AI-Import] Parsed PDF: ${pageCount} pages, ${extractedText.length} chars`)
 
         if (isLikelyScannedPdf(extractedText, pageCount)) {
+          const rejection = getLocalLlmImportFileRejection('pdf', true)
+          if (rejection) {
+            return NextResponse.json({ error: rejection.message, code: rejection.code, pageCount }, { status: 422 })
+          }
           console.warn(`[AI-Import] Scanned PDF detected; submitting all ${pageCount} pages to Gemini document vision.`)
           parsedData = {
             content: `[Scanned PDF: all ${pageCount} pages are supplied to document vision analysis]`,
