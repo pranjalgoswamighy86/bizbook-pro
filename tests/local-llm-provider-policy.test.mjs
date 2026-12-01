@@ -8,46 +8,49 @@ const envExample = readFileSync('.env.example', 'utf8')
 const packageJson = readFileSync('package.json', 'utf8')
 
 test('Local LLM is the only provider and is the default', () => {
-  assert.match(source, /resolveAIProviderMode\\(process\\.env\\.AI_PROVIDER_MODE\\)/)
-  assert.match(policy, /value \\|\\| 'local-only'/)
-  assert.match(envExample, /AI_PROVIDER_MODE="local-only"/)
-  assert.doesNotMatch(source, /GEMINI_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY|ANTHROPIC_API_KEY|ZAI_API_KEY/)
-  assert.doesNotMatch(source, /getZaiClient|GeminiProvider|OpenAIProvider|DeepSeekProvider|ClaudeProvider/)
-  assert.doesNotMatch(packageJson, /z-ai-web-dev-sdk/)
+  assert.ok(source.includes('resolveAIProviderMode(process.env.AI_PROVIDER_MODE)'))
+  assert.ok(policy.includes("value || 'local-only'"))
+  assert.ok(envExample.includes('AI_PROVIDER_MODE="local-only"'))
+  for (const forbidden of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY', 'ZAI_API_KEY', 'getZaiClient', 'GeminiProvider', 'OpenAIProvider', 'DeepSeekProvider', 'ClaudeProvider']) {
+    assert.ok(!source.includes(forbidden), `Unexpected hosted provider reference: ${forbidden}`)
+  }
+  assert.ok(!packageJson.includes('z-ai-web-dev-sdk'))
 })
 
 test('local inference requires a configured private endpoint and model identifier', () => {
-  assert.match(source, /LOCAL_LLM_BASE_URL/)
-  assert.match(source, /LOCAL_LLM_MODEL/)
-  assert.match(policy, /host\\.endsWith\\('\\.railway\\.internal'\\)/)
-  assert.match(policy, /localhost/)
-  assert.match(policy, /!parsed\\.username && !parsed\\.password && !parsed\\.search && !parsed\\.hash/)
-  assert.match(source, /without embedded credentials/)
-  assert.match(source, /LOCAL_LLM_API_KEY/)
+  assert.ok(source.includes('LOCAL_LLM_BASE_URL'))
+  assert.ok(source.includes('LOCAL_LLM_MODEL'))
+  assert.ok(policy.includes("host.endsWith('.railway.internal')"))
+  assert.ok(policy.includes('localhost'))
+  assert.ok(policy.includes('!parsed.username && !parsed.password && !parsed.search && !parsed.hash'))
+  assert.ok(source.includes('without embedded credentials'))
+  assert.ok(source.includes('LOCAL_LLM_API_KEY'))
 })
 
 test('local adapter uses OpenAI-compatible chat completions with bounded timeout and JSON mode', () => {
   assert.ok(source.includes('/v1/chat/completions'))
-  assert.match(source, /LOCAL_LLM_TIMEOUT_MS/)
-  assert.ok(source.includes("resolveLocalLLMTimeoutMs((options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS)) || 90000"))
-  assert.match(source, /response_format: \\{ type: 'json_object' \\}/)
-  assert.match(source, /Local LLM returned an empty response/)
+  assert.ok(source.includes('LOCAL_LLM_TIMEOUT_MS'))
+  assert.ok(source.includes('resolveLocalLLMTimeoutMs((options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS)) || 90000'))
+  assert.ok(source.includes("response_format: { type: 'json_object' }"))
+  assert.ok(source.includes('Local LLM returned an empty response'))
 })
 
 test('external modes and fallback are rejected rather than silently routing to hosted providers', () => {
-  assert.match(policy, /mode !== 'local-only'/)
-  assert.match(source, /Only local-only AI mode is supported/)
-  assert.doesNotMatch(source, /AI_ALLOW_EXTERNAL_FALLBACK/)
-  assert.doesNotMatch(source, /api\\.openai\\.com|generativelanguage\\.googleapis\\.com|api\\.deepseek\\.com|internal-api\\.z\\.ai/)
+  assert.ok(policy.includes("mode !== 'local-only'"))
+  assert.ok(source.includes('Only local-only AI mode is supported'))
+  assert.ok(!source.includes('AI_ALLOW_EXTERNAL_FALLBACK'))
+  for (const endpoint of ['api.openai.com', 'generativelanguage.googleapis.com', 'api.deepseek.com', 'internal-api.z.ai']) {
+    assert.ok(!source.includes(endpoint), `Unexpected external endpoint: ${endpoint}`)
+  }
 })
 
 test('image inputs fail closed with an explicit text-only capability message', () => {
-  assert.match(source, /if \\(imageBase64\\)/)
-  assert.match(source, /private Local LLM is text-only/)
-  assert.match(source, /no external AI provider will receive this file/)
+  assert.ok(source.includes('if (imageBase64)'))
+  assert.ok(source.includes('private Local LLM is text-only'))
+  assert.ok(source.includes('no external AI provider will receive this file'))
 })
 
 test('local inference errors expose only safe status and error-code summaries', () => {
-  assert.match(source, /console\\.error\\('\\[LocalLLM\\] Inference request failed:', detail\\)/)
+  assert.ok(source.includes("console.error('[LocalLLM] Inference request failed:', detail)"))
   assert.ok(!/console\.error\([^\n]*response\.data/.test(source))
 })
