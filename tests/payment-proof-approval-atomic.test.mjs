@@ -47,3 +47,34 @@ test('payment proof review excludes deleted tenants and conditionally rejects on
   assert.ok(rejection.includes("tenant: { isDeleted: false }"), 'rejection must exclude deleted tenants')
   assert.ok(rejection.includes('if (rejected.count !== 1)'), 'stale/concurrent rejection must fail closed')
 })
+
+test('Extra-ID submission never auto-approves or grants an entitlement before review', () => {
+  const route = readFileSync('src/app/api/subscription/route.ts', 'utf8')
+  const start = route.indexOf("if (action === 'add-extra-id')")
+  const end = route.indexOf("if (action === 'get-extra-id-info')", start)
+  assert.ok(start >= 0 && end > start, 'Extra-ID purchase action must exist')
+  const purchase = route.slice(start, end)
+
+  assert.ok(purchase.includes("status: 'PROOF_SUBMITTED'"), 'Extra-ID proof must await manual review')
+  assert.ok(purchase.includes('pendingApproval: true'), 'API must tell the customer approval is pending')
+  assert.ok(!purchase.includes('rawDb.bankTransaction'), 'customer UTR must not be matched against tenant bank statements')
+  assert.ok(!purchase.includes("status: 'AUTO_APPROVED'"), 'Extra-ID submissions must never auto-approve')
+  assert.ok(!purchase.includes('maxUsersAllowed:'), 'submission must not grant a user slot')
+  assert.ok(!purchase.includes('maxUsersAllowed ='), 'submission must not calculate or persist a new user limit')
+})
+
+test('Extra-ID approval grants one slot inside the conditional queue-claim transaction', () => {
+  const route = readFileSync('src/app/api/payment-proof/review/route.ts', 'utf8')
+  const start = route.indexOf("if (action === 'approve')")
+  const end = route.indexOf("if (action === 'reject')", start)
+  assert.ok(start >= 0 && end > start, 'approval action must exist')
+  const approval = route.slice(start, end)
+
+  assert.ok(approval.includes("entry.planName === 'Extra ID (Non-View-Only)' && entry.planHours === 0"), 'Extra-ID must have a dedicated approval branch')
+  assert.ok(approval.includes("tx.subscriptionQueue.updateMany({"), 'approval must claim the queue entry transactionally')
+  assert.ok(approval.includes("if (claimed.count !== 1)"), 'repeated/concurrent approvals must fail closed')
+  assert.ok(approval.includes("maxUsersAllowed: { increment: 1 }"), 'subsequent slot grants must use an atomic increment')
+  assert.ok(approval.includes("data: { maxUsersAllowed: 4 }"), 'first paid slot must preserve the three included slots')
+  assert.ok(approval.includes("return { kind: 'extra-id' as const"), 'Extra-ID approval must not fall through to hour recharge')
+  assert.ok(approval.includes("message: 'Extra non-view-only user slot activated after Super Admin approval.'"))
+})
