@@ -252,9 +252,12 @@ export async function POST(req: NextRequest) {
       // verify-payment, not a webhook).
       const existingRecharge = await db.recharge.findFirst({
         where: { paymentRef: razorpayPaymentId },
-        select: { id: true, planHours: true, planName: true, subscriptionId: true },
+        select: { id: true, planHours: true, planName: true, subscriptionId: true, subscription: { select: { tenantId: true } } },
       })
       if (existingRecharge) {
+        if (existingRecharge.subscription.tenantId !== tenantId) {
+          return NextResponse.json({ error: 'This payment reference belongs to a different account.' }, { status: 403 })
+        }
         const sub = await db.subscription.findUnique({ where: { id: existingRecharge.subscriptionId } })
         return NextResponse.json({
           success: true,
@@ -306,6 +309,21 @@ export async function POST(req: NextRequest) {
 
       const verifiedPlanHours = order.notes?.planHours ? Number(order.notes.planHours) : null
       const verifiedPurpose = order.notes?.purpose || 'subscription'
+      const basePrice = Number(order.notes?.basePrice)
+      const surcharge = Number(order.notes?.surcharge || 0)
+      const gatewayFee = Number(order.notes?.rzpFee)
+      const gatewayFeeTax = Number(order.notes?.rzpGst)
+      const expectedAmount = Math.round((basePrice + surcharge + gatewayFee + gatewayFeeTax) * 100)
+      if (
+        !Number.isFinite(expectedAmount) ||
+        expectedAmount <= 0 ||
+        expectedAmount !== Number(order.amount) ||
+        !Number.isFinite(basePrice) ||
+        !Number.isFinite(gatewayFee) ||
+        !Number.isFinite(gatewayFeeTax)
+      ) {
+        return NextResponse.json({ error: 'Razorpay order amount does not match the server-created purchase details. No entitlement was credited.' }, { status: 409 })
+      }
       if (verifiedPurpose === 'subscription' && (!verifiedPlanHours || !PLANS[verifiedPlanHours])) {
         return NextResponse.json({ error: 'Razorpay order does not contain a valid server-created plan.' }, { status: 400 })
       }
