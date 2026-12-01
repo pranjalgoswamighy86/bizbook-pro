@@ -54,7 +54,7 @@ if (!globalForPrisma.prisma) {
     // telemetry: LoginAttempt (24h) and RateLimitBucket (expired resetAt rows).
     // Do not broaden this to all deletes against either table or business models.
     const isAllowedRateLimitBucketPrune =
-      /\bdelete\s+from\s+(?:"public"\.)?"ratelimitbucket"\s+where\s+"resetat"\s*</i.test(q)
+      /\bdelete\s+from\s+(?:(?:"public"|public)\.)?"?ratelimitbucket"?\s+where\s+(?:(?:"public"|public)\.)?(?:"ratelimitbucket"\.)?"?resetat"?\s*</i.test(q)
     const isLoginAttemptRetentionDelete = /\bloginattempt\b/i.test(q)
     if ((q.startsWith('delete') || q.includes('delete from')) &&
         !isLoginAttemptRetentionDelete && !isAllowedRateLimitBucketPrune) {
