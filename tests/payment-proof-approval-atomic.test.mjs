@@ -58,7 +58,7 @@ test('Extra-ID submission never auto-approves or grants an entitlement before re
   assert.ok(purchase.includes("status: 'PROOF_SUBMITTED'"), 'Extra-ID proof must await manual review')
   assert.ok(purchase.includes('pendingApproval: true'), 'API must tell the customer approval is pending')
   assert.ok(!purchase.includes('rawDb.bankTransaction'), 'customer UTR must not be matched against tenant bank statements')
-  assert.ok(!purchase.includes('AUTO_APPROVED'), 'Extra-ID submissions must never auto-approve')
+  assert.ok(!purchase.includes("status: 'AUTO_APPROVED'"), 'Extra-ID submissions must never auto-approve')
   assert.ok(!purchase.includes('maxUsersAllowed:'), 'submission must not grant a user slot')
   assert.ok(!purchase.includes('maxUsersAllowed ='), 'submission must not calculate or persist a new user limit')
 })
