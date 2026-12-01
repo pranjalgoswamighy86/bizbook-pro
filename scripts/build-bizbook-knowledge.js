@@ -13,6 +13,7 @@ const sources = [
   'package.json',
 ]
 const excluded = /(^|\/)(\.env[^/]*|secrets?|private|uploads?|user-data|backups?|node_modules|\.next|dist|build|generated|coverage|\.git)(\/|$)/i
+const sensitiveSource = /(^|\/)src\/app\/api\/(admin|super-admin|internal|auth|security)(\/|$)|(^|\/)src\/lib\/(crypto|credentials?|session|password|security|rate-limit)([-/]|\.|$)/i
 const allowed = /\.(ts|tsx|md|prisma|json)$/i
 const MAX_FILE_BYTES = 250_000
 const MAX_CHUNKS = 3500
@@ -30,7 +31,7 @@ function walk(rel) {
   })
 }
 
-const files = [...new Set(sources.flatMap(walk))].filter(rel => !excluded.test(rel)).sort()
+const files = [...new Set(sources.flatMap(walk))].filter(rel => !excluded.test(rel) && !sensitiveSource.test(rel)).sort()
 const chunks = []
 for (const rel of files) {
   const full = path.join(root, rel)
