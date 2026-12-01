@@ -57,10 +57,10 @@ export async function streamWithLocalAI(
   let result = ''
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   const consumeFrame = (frame: string) => {
-    const data = frame.split('\\n')
+    const data = frame.split('\n')
       .filter(line => line.startsWith('data:'))
       .map(line => line.slice(5).replace(/^ /, ''))
-      .join('\\n')
+      .join('\n')
     if (!data || data === '[DONE]') return
     let parsed: any
     try { parsed = JSON.parse(data) } catch {
