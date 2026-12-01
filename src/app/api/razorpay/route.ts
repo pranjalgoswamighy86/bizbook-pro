@@ -181,21 +181,46 @@ export async function POST(req: NextRequest) {
     // ============================================================
     // VERIFY-PAYMENT — verify Razorpay signature and activate plan
     // ============================================================
-    if (action === 'verify-payment') {
+    if (action === 'verify-payment' || action === 'recover-payment') {
       const access = await requireAuthAndRole(req, tenantId, ['MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
-      const { razorpayOrderId, razorpayPaymentId, razorpaySignature, planHours, purpose } = body
+      let { razorpayOrderId, razorpayPaymentId, razorpaySignature } = body
+      const keySecret = process.env.RAZORPAY_KEY_SECRET
+      const keyId = process.env.RAZORPAY_KEY_ID
+      if (!keySecret || !keyId) {
+        return NextResponse.json({ error: 'Razorpay not configured' }, { status: 503 })
+      }
+
+      // Recovery accepts only the Razorpay Payment ID. The server resolves its
+      // order from Razorpay itself; client-supplied order/plan/tenant metadata
+      // is never used to decide which entitlement to grant.
+      if (action === 'recover-payment') {
+        if (typeof razorpayPaymentId !== 'string' || !razorpayPaymentId.startsWith('pay_')) {
+          return NextResponse.json({ error: 'Enter a valid Razorpay Payment ID / transaction reference.' }, { status: 400 })
+        }
+        const paymentLookup = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}`, {
+          headers: { Authorization: 'Basic ' + Buffer.from(`${keyId}:${keySecret}`).toString('base64') },
+          cache: 'no-store',
+        })
+        if (!paymentLookup.ok) {
+          return NextResponse.json({ error: 'Razorpay could not find this payment reference. No entitlement was credited.' }, { status: 404 })
+        }
+        const paymentRecord = await paymentLookup.json()
+        if (paymentRecord.id !== razorpayPaymentId || paymentRecord.status !== 'captured' || !paymentRecord.order_id) {
+          return NextResponse.json({ error: 'This payment is not captured successfully. No entitlement was credited.' }, { status: 409 })
+        }
+        razorpayOrderId = paymentRecord.order_id
+        razorpaySignature = crypto.createHmac('sha256', keySecret)
+          .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+          .digest('hex')
+      }
 
       if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
         return NextResponse.json({ error: 'Missing payment details' }, { status: 400 })
       }
 
-      // Verify the signature (same for all purposes)
-      const keySecret = process.env.RAZORPAY_KEY_SECRET
-      if (!keySecret) {
-        return NextResponse.json({ error: 'Razorpay not configured' }, { status: 500 })
-      }
+      // Verify the signature (same for checkout and server-resolved recovery)
 
       const expectedSignature = crypto
         .createHmac('sha256', keySecret)
