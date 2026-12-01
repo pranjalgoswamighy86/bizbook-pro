@@ -15,3 +15,17 @@ export function getSseData(frame: string): string | null {
     .join('\n')
   return !data || data === '[DONE]' ? null : data
 }
+
+/** Bound requested inference timeouts so callers cannot disable the watchdog. */
+export function resolveLocalLLMTimeoutMs(requested: number | undefined, fallback = 90000): number {
+  const value = Number(requested)
+  const candidate = Number.isFinite(value) && value > 0 ? value : fallback
+  return Math.min(Math.max(candidate, 15000), 120000)
+}
+
+/** Bound stream idle time separately from total inference time. */
+export function resolveLocalLLMIdleTimeoutMs(requested: number | undefined, fallback = 15000): number {
+  const value = Number(requested)
+  const candidate = Number.isFinite(value) && value > 0 ? value : fallback
+  return Math.min(Math.max(candidate, 5000), 30000)
+}
