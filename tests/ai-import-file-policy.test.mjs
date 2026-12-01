@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getLocalLlmImportFileRejection } from '../src/lib/ai-import-file-policy.ts'
+import { getLocalLlmImportFileRejection } from '../.test-build/ai-import-file-policy.js'
 
 test('rejects image formats when the local model is text-only', () => {
   for (const extension of ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp']) {
