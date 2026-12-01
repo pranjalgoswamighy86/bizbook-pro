@@ -97,7 +97,7 @@ export async function streamWithLocalAI(
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
-      pending += decoder.decode(value, { stream: true }).replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n')
+      pending += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
       const frames = pending.split('\\n\\n')
       pending = frames.pop() || ''
       for (const frame of frames) consumeFrame(frame)
