@@ -49,5 +49,5 @@ test('image inputs fail closed with an explicit text-only capability message', (
 
 test('local inference errors expose only safe status and error-code summaries', () => {
   assert.match(source, /console\\.error\\('\\[LocalLLM\\] Inference request failed:', detail\\)/)
-  assert.doesNotMatch(source, /console\\.error\\([^\\n]*response\\.data/)
+  assert.ok(!/console\.error\([^\n]*response\.data/.test(source))
 })
