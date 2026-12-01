@@ -41,15 +41,33 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const chatEndRef = useRef<HTMLDivElement>(null)
+  const streamedContentRef = useRef('')
+  const streamFrameRef = useRef<number | null>(null)
 
+  // Coalesce rapid SSE token updates into at most one React update per frame.
+  const scheduleStreamingUpdate = (content: string) => {
+    streamedContentRef.current = content
+    if (streamFrameRef.current !== null) return
+    streamFrameRef.current = window.requestAnimationFrame(() => {
+      const latestContent = streamedContentRef.current
+      setMessages(prev => prev.map((msg, i) =>
+        i === prev.length - 1 && msg.role === 'ai' ? { ...msg, content: latestContent } : msg
+      ))
+      streamFrameRef.current = null
+    })
+  }
+
+  // Only scroll when a message is added. Scrolling smoothly on every streamed
+  // token causes repeated layout/animation work, especially in mobile browsers.
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+    chatEndRef.current?.scrollIntoView({ behavior: 'auto' })
+  }, [messages.length])
 
   const sendMessage = async () => {
     if (!input.trim() || loading) return
 
     const submittedText = input.trim()
+    streamedContentRef.current = ''
     const userMessage: ChatMessage = {
       role: 'user',
       content: submittedText,
@@ -111,10 +129,15 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
         }
         if (eventName === 'token' && typeof payload.token === 'string') {
           streamed += payload.token
-          setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, content: streamed } : msg))
+          scheduleStreamingUpdate(streamed)
         } else if (eventName === 'fallback') {
           fallback = true
           streamed = payload.response || ''
+          streamedContentRef.current = streamed
+          if (streamFrameRef.current !== null) {
+            window.cancelAnimationFrame(streamFrameRef.current)
+            streamFrameRef.current = null
+          }
           setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, content: streamed, provider: 'Support fallback' } : msg))
         } else if (eventName === 'done') metadata = payload
         else if (eventName === 'error') throw new Error(payload.error || 'Support ticket could not be saved.')
@@ -131,11 +154,29 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
       pending += decoder.decode()
       if (pending.trim()) consumeEvent(pending)
       if (!metadata) throw new Error('The response ended before the support ticket was confirmed.')
-      setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, provider: fallback ? 'Support fallback' : metadata.provider || 'Local LLM' } : msg))
+      if (streamFrameRef.current !== null) {
+        window.cancelAnimationFrame(streamFrameRef.current)
+        streamFrameRef.current = null
+      }
+      setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai'
+        ? { ...msg, content: streamed, provider: fallback ? 'Support fallback' : metadata.provider || 'Local LLM' }
+        : msg
+      ))
       if (metadata.needsHumanSupport) {
         toast({ title: 'Forwarded to support team', description: 'Your message has been flagged for a team member to review.', duration: 5000 })
       }
     } catch (err: any) {
+      // Flush any partial answer before appending the connection/error message.
+      if (streamFrameRef.current !== null) {
+        window.cancelAnimationFrame(streamFrameRef.current)
+        streamFrameRef.current = null
+      }
+      if (streamedContentRef.current) {
+        setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai'
+          ? { ...msg, content: streamedContentRef.current }
+          : msg
+        ))
+      }
       // Keep the draft so the user can retry; do not silently discard a message.
       setInput(submittedText)
       const errorMessage: ChatMessage = {
