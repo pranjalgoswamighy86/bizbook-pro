@@ -232,128 +232,17 @@ export async function POST(req: NextRequest) {
     }
 
     // ============================================================
-    // RECHARGE — activate a paid plan (MANUAL for now, FREE for free tier)
+    // RECHARGE — retired direct-credit endpoint.
+    // All paid entitlements must be credited only after server-side
+    // Razorpay capture verification in /api/razorpay.
     // ============================================================
     if (action === 'recharge') {
       const access = await requireAuthAndRole(req, tenantId, ['MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-
-      const { planHours, paymentMode, paymentRef } = body
-      const plan = PLANS.find(p => p.hours === planHours)
-      if (!plan) {
-        return NextResponse.json({ error: 'Invalid plan. Choose from: 50, 100, 200, 500, 1000' }, { status: 400 })
-      }
-
-      // v6.10: Find the TENANT WALLET (not per-company subscription)
-      // The wallet is the first subscription found across ALL owner's companies
-      const rechargeOwnerTenants = await db.userTenant.findMany({
-        where: { userId: access.userId, role: 'MAIN_ADMIN', isOwner: true },
-        select: { tenantId: true },
-      })
-      const rechargeAllTenantIds = rechargeOwnerTenants.map(ut => ut.tenantId)
-
-      let subscription = await db.subscription.findFirst({
-        where: { tenantId: { in: rechargeAllTenantIds.length > 0 ? rechargeAllTenantIds : [tenantId] } },
-      })
-      if (!subscription) {
-        return NextResponse.json({ error: 'No subscription found. Please refresh.' }, { status: 404 })
-      }
-
-      // v6.6: Calculate 15% surcharge based on GLOBAL non-view-only user count
-      const { rawDb: rawDb2 } = await import('@/lib/db-soft-delete')
-
-      // v6.9: Count UNIQUE non-view-only users (not per-company entries)
-      const allNonViewUserTenantsRecharge = await rawDb2.userTenant.findMany({
-        where: {
-          tenantId: { in: rechargeAllTenantIds.length > 0 ? rechargeAllTenantIds : [tenantId] },
-          role: { notIn: ['VIEW_ONLY'] },
-        },
-        select: { userId: true },
-        distinct: ['userId'],
-      })
-      const actualNonViewOnlyCountRecharge = allNonViewUserTenantsRecharge.length
-      const hasExtraUsers = actualNonViewOnlyCountRecharge > DEFAULT_NON_VIEW_ONLY_USERS
-      const basePrice = plan.discountAmount // e.g., 150 for 50Hrs plan
-      const surchargeAmount = hasExtraUsers ? Math.round(basePrice * EXTRA_USER_RECHARGE_SURCHARGE_PERCENT / 100) : 0
-      const finalPrice = basePrice + surchargeAmount
-
-      if (hasExtraUsers) {
-        console.log(`[RECHARGE] User ${access.userId} has ${actualNonViewOnlyCountRecharge} non-view-only users globally (> ${DEFAULT_NON_VIEW_ONLY_USERS}). Applying 15% surcharge: ₹${basePrice} + ₹${surchargeAmount} = ₹${finalPrice}`)
-      }
-
-      // v6.29.7: CRITICAL FIX — atomic increment (was read-then-write).
-      //
-      // PREVIOUS BUG: `const newRemaining = subscription.remainingSeconds + plan.totalSeconds`
-      // followed by `update({ data: { remainingSeconds: newRemaining } })`.
-      // Two concurrent recharges (e.g., manual recharge racing with a Razorpay
-      // webhook, or an admin top-up racing with a cron payment-proof review)
-      // could both read the same remainingSeconds, both compute the new value,
-      // and the second write would overwrite the first → LOST CREDIT (user
-      // pays but doesn't get their hours). Same bug class as the v6.29.5 wallet
-      // decrement race.
-      //
-      // FIX: use Prisma atomic { increment: N } operators for every additive
-      // field. Postgres executes these as `UPDATE ... SET col = col + N`
-      // which is atomic at the row level — concurrent increments serialize
-      // correctly and no credit is lost. Set-values (planHours, planName,
-      // mrp, status, isFreeTier) stay as plain assignments.
-      //
-      // NOTE: discountAmount stays as `finalPrice` (a set value including
-      // the optional 15% surcharge) — NOT additive, so it stays as-is.
-      subscription = await db.subscription.update({
-        where: { id: subscription.id },
-        data: {
-          planHours: plan.hours,
-          planName: plan.name,
-          mrp: plan.mrp,
-          discountPercent: plan.discountPercent,
-          discountAmount: plan.discountAmount, // base plan discount (surcharge captured separately in recharge log)
-          totalSeconds: { increment: plan.totalSeconds },
-          remainingSeconds: { increment: plan.totalSeconds },
-          status: 'ACTIVE',
-          isFreeTier: false,
-          mainAdminHours: { increment: plan.roleAllocation.MAIN_ADMIN },
-          juniorAdminHours: { increment: plan.roleAllocation.JUNIOR_ADMIN },
-          dataEntryHours: { increment: plan.roleAllocation.DATA_ENTRY },
-        },
-      })
-
-      // Create recharge log
-      await db.recharge.create({
-        data: {
-          subscriptionId: subscription.id,
-          planHours: plan.hours,
-          planName: hasExtraUsers ? `${plan.name} (+15% extra user surcharge)` : plan.name,
-          mrp: plan.mrp,
-          discountPercent: plan.discountPercent,
-          discountAmount: finalPrice, // v4.130: includes surcharge if applicable
-          totalSeconds: plan.totalSeconds,
-          paymentMode: paymentMode || 'MANUAL',
-          paymentRef: paymentRef || null,
-          status: 'COMPLETED',
-        },
-      })
-
-      await writeAuditLog({
-        tenantId,
-        userId: access.userId,
-        userName: access.user.name,
-        action: 'CREATE',
-        entityType: 'Recharge',
-        entityName: plan.name,
-        changes: { planHours: plan.hours, mrp: plan.mrp, paymentMode: paymentMode || 'MANUAL' },
-      })
-
-      return NextResponse.json({
-        success: true,
-        message: `${plan.name} activated successfully!`,
-        subscription: {
-          planHours: subscription.planHours,
-          planName: subscription.planName,
-          remainingHours: Math.floor(subscription.remainingSeconds / 3600),
-          status: subscription.status,
-        },
-      })
+      return NextResponse.json(
+        { error: 'Direct/manual recharge is disabled. Complete payment through Razorpay checkout.' },
+        { status: 410 }
+      )
     }
 
     // ============================================================

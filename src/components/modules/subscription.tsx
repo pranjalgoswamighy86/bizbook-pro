@@ -62,7 +62,9 @@ export function SubscriptionPage() {
   const [rechargePlan, setRechargePlan] = useState<Plan | null>(null)
   const [recharging, setRecharging] = useState(false)
   const [extraIdPurchase, setExtraIdPurchase] = useState<{ cost: number } | null>(null)
-  const [paymentMethod] = useState<'razorpay'>('razorpay') // v4.140: Razorpay only
+  const [paymentMethod] = useState<'razorpay'>('razorpay') // Razorpay only
+  const [paymentReference, setPaymentReference] = useState('')
+  const [recoveringPayment, setRecoveringPayment] = useState(false)
 
   const load = async () => {
     if (!tenant) return
@@ -92,7 +94,7 @@ export function SubscriptionPage() {
     if (!tenant || !rechargePlan) return
     setRecharging(true)
     try {
-      // Step 1: Create a Razorpay order (or get MANUAL mode)
+      // Step 1: Create a Razorpay order. Paid plans never use manual mode.
       const orderRes = await authFetch('/api/razorpay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -106,29 +108,6 @@ export function SubscriptionPage() {
 
       if (!orderRes.ok) {
         toast({ title: 'Error', description: orderData.error || 'Failed to create order', variant: 'destructive' })
-        return
-      }
-
-      // If Razorpay is not configured, fall back to manual activation
-      if (orderData.mode === 'MANUAL') {
-        const rechargeRes = await authFetch('/api/subscription', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'recharge',
-            tenantId: tenant.id,
-            planHours: rechargePlan.hours,
-            paymentMode: 'MANUAL',
-          }),
-        })
-        const d = await rechargeRes.json()
-        if (rechargeRes.ok) {
-          toast({ title: 'Recharge Successful!', description: d.message })
-          setRechargePlan(null)
-          load()
-        } else {
-          toast({ title: 'Error', description: d.error || 'Recharge failed', variant: 'destructive' })
-        }
         return
       }
 
@@ -194,6 +173,34 @@ export function SubscriptionPage() {
     }
   }
 
+  const handleRecoverPayment = async () => {
+    if (!tenant || !paymentReference.trim()) return
+    setRecoveringPayment(true)
+    try {
+      const res = await authFetch('/api/razorpay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'recover-payment',
+          tenantId: tenant.id,
+          razorpayPaymentId: paymentReference.trim(),
+        }),
+      })
+      const result = await res.json()
+      if (res.ok && result.success) {
+        toast({ title: result.idempotent ? 'Already Credited' : 'Payment Reconciled', description: result.message, duration: 7000 })
+        setPaymentReference('')
+        await load()
+      } else {
+        toast({ title: 'Payment Not Credited', description: result.error || 'Razorpay could not verify this payment.', variant: 'destructive', duration: 8000 })
+      }
+    } catch {
+      toast({ title: 'Verification Error', description: 'Could not reach Razorpay verification. No credit was applied.', variant: 'destructive' })
+    } finally {
+      setRecoveringPayment(false)
+    }
+  }
+
   if (loading || !data) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -210,6 +217,27 @@ export function SubscriptionPage() {
 
   return (
     <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2"><Receipt className="h-5 w-5" /> Payment completed but recharge not credited?</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">Enter the Razorpay Payment ID / transaction reference. BizBook Pro will verify the captured payment directly with Razorpay and credit the matching purchase once. Screenshots are not required.</p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              value={paymentReference}
+              onChange={(event) => setPaymentReference(event.target.value)}
+              placeholder="Razorpay Payment ID (pay_...)"
+              className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"
+              autoComplete="off"
+            />
+            <Button onClick={handleRecoverPayment} disabled={recoveringPayment || !paymentReference.trim()}>
+              {recoveringPayment ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              Verify & Recover
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
       {/* Current Plan Status */}
       <Card className="border-0 shadow-lg bg-gradient-to-br from-emerald-600 to-teal-700 text-white">
         <CardContent className="pt-6">
