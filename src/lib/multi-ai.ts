@@ -50,7 +50,7 @@ export async function streamWithLocalAI(
 ): Promise<{ provider: string; result: string }> {
   if (getAIProviderMode() !== 'local-only') throw new Error('Only local-only AI mode is supported. External AI providers are disabled.')
   const endpoint = getLocalEndpoint(), model = (process.env.LOCAL_LLM_MODEL || '').trim()
-  const timeout = resolveLocalLLMTimeoutMs(options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS) || 90000)
+  const timeout = resolveLocalLLMTimeoutMs((options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS)) || 90000)
   const idleTimeout = resolveLocalLLMIdleTimeoutMs(options.idleTimeoutMs)
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }
   if (process.env.LOCAL_LLM_API_KEY) headers.Authorization = `Bearer ${process.env.LOCAL_LLM_API_KEY}`
