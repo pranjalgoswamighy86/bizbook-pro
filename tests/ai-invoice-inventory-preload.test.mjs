@@ -8,7 +8,7 @@ const inventoryEnd = source.indexOf('return NextResponse.json({\n          analy
 const inventoryBlock = source.slice(inventoryStart, inventoryEnd)
 
 test('AI invoice auto-save loads tenant inventory once outside the item loop', () => {
-  assert.equal((inventoryBlock.match(/db\.inventoryItem\.findMany/g) || []).length, 1)
+  assert.equal((inventoryBlock.match(/tx\.inventoryItem\.findMany/g) || []).length, 1)
   assert.ok(inventoryBlock.indexOf('tx.inventoryItem.findMany') < inventoryBlock.indexOf('for (const item of items)'))
   const loopStart = inventoryBlock.indexOf('for (const item of items)')
   assert.equal(inventoryBlock.slice(loopStart).includes('tx.inventoryItem.findMany'), false)
