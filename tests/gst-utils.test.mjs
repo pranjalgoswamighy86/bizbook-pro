@@ -76,11 +76,16 @@ test('shared help knowledge contains unique FAQ and guide titles', () => {
   assert.ok(HELP_GUIDES.length >= 11)
 })
 
-test('AI Smart Import support matches current spreadsheet and scanned-PDF limits', () => {
+test('AI Smart Import help matches local-only file support and spreadsheet limits', () => {
   assert.ok(HELP_FAQS.some(faq => /bounded batches/.test(faq.a) && /5,000 rows/.test(faq.a)))
-  assert.ok(HELP_FAQS.some(faq => /all pages/.test(faq.a) && /20 pages/.test(faq.a)))
+  assert.ok(HELP_FAQS.some(faq => /searchable PDFs/.test(faq.a) && /Scanned or image-only PDFs are rejected/.test(faq.a) && /OCR is not available/.test(faq.a)))
   assert.ok(HELP_FAQS.some(faq => /failed or skipped record/.test(faq.a)))
   assert.ok(HELP_GUIDES.some(guide => guide.title === 'Resolve AI Smart Import warnings and failed records'))
+  const importFaq = HELP_FAQS.find(faq => faq.q === 'How does AI Smart Import work?')
+  assert.ok(importFaq && /private Local LLM is text-only/.test(importFaq.a))
+  assert.ok(importFaq && /image files and scanned PDFs are not supported/.test(importFaq.a))
+  const importGuide = HELP_GUIDES.find(guide => guide.title === 'Resolve AI Smart Import warnings and failed records')
+  assert.ok(importGuide && importGuide.steps.some(step => /scanned\/image-only PDFs/.test(step)))
 })
 
 test('E-Invoice help explains seller profile auto-fill and EWB voluntary generation', () => {
