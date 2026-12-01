@@ -157,11 +157,21 @@ export async function POST(req: NextRequest) {
       // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
+
+      const rawData = body.data
+      const allowedFields = ['date', 'category', 'description', 'amount', 'paymentMode', 'reference', 'notes']
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid expense data' }, { status: 400 })
+      if (rawData.date === undefined || rawData.category === undefined || rawData.description === undefined || rawData.amount === undefined) return NextResponse.json({ error: 'date, category, description, and amount are required' }, { status: 400 })
+      const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
+      if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
+      if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
+      if (data.category !== undefined && !String(data.category).trim()) return NextResponse.json({ error: 'category is required' }, { status: 400 })
+      if (data.description !== undefined && !String(data.description).trim()) return NextResponse.json({ error: 'description is required' }, { status: 400 })
       // --------------------------------------------------
 
       // v6.27.5: Wrap expense create + JE posting in a transaction
       const expense = await db.$transaction(async (tx) => {
-        const created = await tx.expense.create({ data: { ...body.data, tenantId: access.tenantId } })
+        const created = await tx.expense.create({ data: { date: data.date, category: data.category, description: data.description, amount: data.amount, paymentMode: data.paymentMode, reference: data.reference, notes: data.notes, tenantId: access.tenantId } })
         // Post the Journal Entry: Dr Expense / Cr Cash|Bank
         await postExpenseJE(
           tx,
@@ -188,7 +198,16 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
-      const { id, data } = body
+      const { id, data: rawData } = body
+      if (typeof id !== 'string' || !id.trim()) return NextResponse.json({ error: 'Valid record ID required' }, { status: 400 })
+      const allowedFields = ['date', 'category', 'description', 'amount', 'paymentMode', 'reference', 'notes']
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid expense data' }, { status: 400 })
+      const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
+      if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
+      if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
+      if (data.category !== undefined && !String(data.category).trim()) return NextResponse.json({ error: 'category is required' }, { status: 400 })
+      if (data.description !== undefined && !String(data.description).trim()) return NextResponse.json({ error: 'description is required' }, { status: 400 })
+
       // v6.27.5: verify the expense belongs to this tenant before updating
       const existing = await db.expense.findFirst({ where: { id, tenantId: access.tenantId } })
       if (!existing) {
@@ -197,7 +216,10 @@ export async function POST(req: NextRequest) {
 
       // v6.27.5: reverse original JE + post new JE in a transaction
       const expense = await db.$transaction(async (tx) => {
-        const updated = await tx.expense.update({ where: { id }, data })
+        const updateResult = await tx.expense.updateMany({ where: { id, tenantId: access.tenantId, isDeleted: false }, data })
+        if (updateResult.count !== 1) throw new Error('EXPENSE_NOT_FOUND')
+        const updated = await tx.expense.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
+        if (!updated) throw new Error('EXPENSE_NOT_FOUND')
         // Reverse the original JE
         await reverseOriginalExpenseJE(tx, access.tenantId, access.userId, id)
         // Post a new JE with the updated values

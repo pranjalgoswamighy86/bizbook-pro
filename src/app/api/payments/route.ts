@@ -181,9 +181,17 @@ export async function POST(req: NextRequest) {
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
 
+      const rawData = body.data
+      const allowedFields = ['date', 'partyName', 'amount', 'paymentMode', 'reference', 'purpose', 'invoiceRef', 'notes']
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid payment data' }, { status: 400 })
+      const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
+      if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
+      if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
+      if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
+
       // v6.28.0: Wrap payment create + JE + creditor/purchase update in a transaction
       const payment = await db.$transaction(async (tx) => {
-        const created = await tx.payment.create({ data: { ...body.data, tenantId: access.tenantId } })
+        const created = await tx.payment.create({ data: { date: data.date, partyName: data.partyName, amount: data.amount, paymentMode: data.paymentMode, reference: data.reference, purpose: data.purpose, invoiceRef: data.invoiceRef, notes: data.notes, tenantId: access.tenantId } })
         await postPaymentJE(tx, access.tenantId, access.userId, created, created.amount, created.paymentMode, created.date, false)
         await applyPaymentToCreditorAndPurchase(tx, access.tenantId, created.partyName, created.amount, created.invoiceRef, false)
         return created
@@ -195,14 +203,25 @@ export async function POST(req: NextRequest) {
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
 
-      const { id, data } = body
+      const { id, data: rawData } = body
+      if (typeof id !== 'string' || !id.trim()) return NextResponse.json({ error: 'Valid record ID required' }, { status: 400 })
+      const allowedFields = ['date', 'partyName', 'amount', 'paymentMode', 'reference', 'purpose', 'invoiceRef', 'notes']
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid payment data' }, { status: 400 })
+      const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
+      if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
+      if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
+      if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
+
       const existing = await db.payment.findFirst({ where: { id, tenantId: access.tenantId } })
       if (!existing) {
         return NextResponse.json({ error: 'Payment not found' }, { status: 404 })
       }
 
       const payment = await db.$transaction(async (tx) => {
-        const updated = await tx.payment.update({ where: { id }, data })
+        const updateResult = await tx.payment.updateMany({ where: { id, tenantId: access.tenantId, isDeleted: false }, data })
+        if (updateResult.count !== 1) throw new Error('PAYMENT_NOT_FOUND')
+        const updated = await tx.payment.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
+        if (!updated) throw new Error('PAYMENT_NOT_FOUND')
         await reverseOriginalPaymentJE(tx, access.tenantId, access.userId, id)
         await applyPaymentToCreditorAndPurchase(tx, access.tenantId, existing.partyName, existing.amount, existing.invoiceRef, true)
         await postPaymentJE(tx, access.tenantId, access.userId, updated, updated.amount, updated.paymentMode, updated.date, false)
