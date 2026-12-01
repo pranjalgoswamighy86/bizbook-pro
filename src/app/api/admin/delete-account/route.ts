@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db, rawDb } from '@/lib/db-soft-delete'
 import { requireAuth } from '@/lib/api-helpers'
+import { isSystemAdminEmail } from '@/lib/system-admin'
 
 /**
  * SUPER_ADMIN Account Deletion API
@@ -21,24 +22,14 @@ import { requireAuth } from '@/lib/api-helpers'
  *   - confirm: Actually perform the deletion
  */
 
-// Hardcoded super admin emails (must match rbac/enforce-v2.ts)
-const SUPER_ADMIN_EMAILS = [
-  process.env.ADMIN_EMAIL || '',
-  process.env.INFRA_OWNER_EMAIL || '',
-  process.env.INFRASTRUCTURE_OWNER_EMAIL || '',
-].map(value => value.toLowerCase().trim()).filter(Boolean).map(e => e.toLowerCase())
-
-function isSuperAdmin(email: string | undefined | null): boolean {
-  if (!email) return false
-  return SUPER_ADMIN_EMAILS.includes(email.toLowerCase())
-}
+// Account deletion uses the same deployment-configured identity allowlist as other Super Admin routes.
 
 export async function POST(req: NextRequest) {
   try {
     // 1. Authenticate the caller
     const auth = await requireAuth(req)
     if (auth instanceof NextResponse) return auth
-    if (!isSuperAdmin(auth.email)) {
+    if (!isSystemAdminEmail(auth.email)) {
       return NextResponse.json(
         { error: 'Forbidden. Only SUPER_ADMIN can delete accounts.' },
         { status: 403 }
@@ -58,7 +49,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Cannot delete a SUPER_ADMIN account
-    if (SUPER_ADMIN_EMAILS.includes(targetEmail)) {
+    if (isSystemAdminEmail(targetEmail)) {
       return NextResponse.json(
         { error: 'Cannot delete a SUPER_ADMIN account.' },
         { status: 400 }

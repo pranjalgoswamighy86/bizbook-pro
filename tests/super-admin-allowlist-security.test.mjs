@@ -53,3 +53,20 @@ test('Super Admin subscription UI does not depend on a selected tenant', () => {
   assert.ok(!panel.includes('tenant.id'))
   assert.ok(panel.includes("action: 'admin-list-all'"))
 })
+
+
+test('RBAC permission checks use the shared system-admin identity allowlist', () => {
+  const rbac = readFileSync('src/lib/rbac/enforce-v2.ts', 'utf8')
+  assert.ok(rbac.includes("from '@/lib/system-admin'"))
+  assert.ok(rbac.includes('isSystemAdminEmail(user.email)'))
+  assert.ok(!rbac.includes('const SUPER_ADMIN_EMAILS'))
+  assert.ok(rbac.includes('return isSystemAdminEmail(email)'))
+})
+
+test('account deletion authorizes and protects every configured system-admin identity', () => {
+  const route = readFileSync('src/app/api/admin/delete-account/route.ts', 'utf8')
+  assert.ok(route.includes("from '@/lib/system-admin'"))
+  assert.ok(route.includes('isSystemAdminEmail(auth.email)'))
+  assert.ok(route.includes('isSystemAdminEmail(targetEmail)'))
+  assert.ok(!route.includes('const SUPER_ADMIN_EMAILS'))
+})

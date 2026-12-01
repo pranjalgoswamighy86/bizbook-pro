@@ -24,6 +24,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { isSystemAdminEmail } from '@/lib/system-admin';
 
 // ---------- Types ----------
 export type Role =
@@ -91,12 +92,7 @@ const PERMISSION_MATRIX: Record<Role, Record<Action, boolean>> = {
 };
 
 // ---------- Tier identification ----------
-// System administrator permissions are granted only to configured deployment identities.
-const SUPER_ADMIN_EMAILS = [
-  process.env.ADMIN_EMAIL || '',
-  process.env.INFRA_OWNER_EMAIL || '',
-  process.env.INFRASTRUCTURE_OWNER_EMAIL || '',
-].map(value => value.toLowerCase().trim()).filter(Boolean);
+// All server-side Super Admin gates share one deployment-configured identity allowlist.
 
 // Infrastructure-owner permissions are granted only to explicitly configured
 // deployment identities; no public or personal email is privileged by default.
@@ -145,7 +141,7 @@ export async function requirePermission(
   }
 
   // ---------- 2. SUPER_ADMIN bypass ----------
-  if (user.email && SUPER_ADMIN_EMAILS.includes(user.email.toLowerCase())) {
+  if (isSystemAdminEmail(user.email)) {
     return {
       ok: true,
       user,
@@ -285,7 +281,7 @@ export function canPerform(role: Role | undefined, action: Action): boolean {
 // ---------- Super Admin check (for UI + bypass logic) ----------
 export function isSuperAdminEmail(email: string | undefined): boolean {
   if (!email) return false;
-  return SUPER_ADMIN_EMAILS.includes(email.toLowerCase());
+  return isSystemAdminEmail(email);
 }
 
 export function isInfrastructureOwnerEmail(email: string | undefined): boolean {
