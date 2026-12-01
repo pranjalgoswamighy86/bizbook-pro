@@ -30,7 +30,15 @@ import { writeFile, mkdir } from 'fs/promises'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
 
-const UPLOAD_DIR = join(process.cwd(), 'payment-proofs')
+// Railway's persistent volume is mounted at /app/data. Store new proofs there so
+// they survive container replacement/redeploy; allow explicit overrides for other hosts.
+const LEGACY_UPLOAD_DIR = join(process.cwd(), 'payment-proofs')
+const VOLUME_ROOT = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.BIZBOOK_DATA_DIR || (process.env.RAILWAY_ENVIRONMENT ? '/app/data' : null)
+const UPLOAD_DIR = process.env.PAYMENT_PROOF_DIR
+  ? process.env.PAYMENT_PROOF_DIR
+  : VOLUME_ROOT
+    ? join(VOLUME_ROOT, 'payment-proofs')
+    : LEGACY_UPLOAD_DIR
 const MAX_FILE_SIZE = 1 * 1024 * 1024 // 1MB (v4.48: was 5MB, reduced per user request)
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf']
 const ALLOWED_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'pdf']
@@ -240,7 +248,15 @@ export async function GET(req: NextRequest) {
     }
 
     const { readFile } = await import('fs/promises')
-    const fileBuffer = await readFile(filePath)
+    let fileBuffer: Buffer
+    try {
+      fileBuffer = await readFile(filePath)
+    } catch (error: any) {
+      // Gracefully serve proofs saved by older deployments before volume-backed storage.
+      if (error?.code !== 'ENOENT' || UPLOAD_DIR === LEGACY_UPLOAD_DIR) throw error
+      const legacyPath = join(LEGACY_UPLOAD_DIR, safeName)
+      fileBuffer = await readFile(legacyPath)
+    }
 
     const ext = safeName.split('.').pop()?.toLowerCase()
     const contentType = ext === 'pdf' ? 'application/pdf'
