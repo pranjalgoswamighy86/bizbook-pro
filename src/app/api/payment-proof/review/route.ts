@@ -208,7 +208,7 @@ export async function POST(req: NextRequest) {
           },
         })
 
-        return sub
+        return { kind: 'recharge' as const, subscription: sub }
       })
 
       if (!approval) {
