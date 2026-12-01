@@ -725,118 +725,149 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'delete') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
-      const { id, tenantId: tid } = body
+      const { id } = body
+      let result: { success: true } | { notFound: true }
+      try {
+        result = await db.$transaction(async (tx) => {
+          const purchase = await tx.purchase.findFirst({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (!purchase) return { notFound: true as const }
 
-      // v6.27.5: Wrap the entire reversal + soft-delete in a transaction so
-      // the GL stays consistent with the operational tables. Previously the
-      // inventory reversal, payable reversal, and soft-delete were three
-      // independent operations with no JE reversal at all — leaving orphaned
-      // Dr Purchases / Dr GST Input / Cr Creditors entries in the GL forever.
-      const purchase = await db.purchase.findUnique({ where: { id } })
-      if (!purchase) {
-        return NextResponse.json({ error: 'Purchase not found' }, { status: 404 })
-      }
-      if (purchase.tenantId !== access.tenantId) {
-        return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-      }
-
-      await db.$transaction(async (tx) => {
-        // v6.29.9: REMOVED silent try/catch around inventory + payables
-        // reversal. Previously these swallowed errors, so if inventory
-        // reversal failed but the JE reversal succeeded, the transaction
-        // would COMMIT with the purchase soft-deleted + JE reversed but
-        // inventory still showing the deleted purchase's stock and payables
-        // still showing the debt → inconsistent books. Now any error in
-        // inventory/payables/JE reversal propagates to $transaction, which
-        // rolls back ALL operations (including the soft-delete), so the
-        // purchase is NOT deleted and the books stay consistent. The outer
-        // catch returns a 500 so the client knows the delete failed.
-
-        // Reverse inventory
-        const items = JSON.parse(purchase.items || '[]')
-        for (const item of items) {
-          if (!item.name || !item.qty || item.qty <= 0) continue
-          const tid2 = tid || purchase.tenantId
-          const allItems = await tx.inventoryItem.findMany({ where: { tenantId: tid2 } })
-          const existingItem = allItems.find(i => i.name.toLowerCase() === item.name.toLowerCase())
-          if (existingItem) {
-            const newStock = Math.max(0, existingItem.currentStock - (item.qty || 0))
-            await tx.inventoryItem.update({
-              where: { id: existingItem.id },
-              data: { currentStock: newStock, value: roundTo2(newStock * existingItem.purchasePrice) }
-            })
-          }
-        }
-
-        // Reverse payable from both the creditor and Party ledgers.
-        const isCash = purchase.partyName.trim().toLowerCase() === 'cash'
-        if (!isCash && purchase.paymentStatus !== 'PAID') {
-          const due = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
-          if (due > 0) {
-            const creditor = await tx.creditor.findFirst({
-              where: { name: purchase.partyName, tenantId: purchase.tenantId, isDeleted: false },
-            })
-            if (creditor) {
-              await tx.creditor.update({
-                where: { id: creditor.id },
-                data: { currentBalance: roundTo2(creditor.currentBalance - due) },
-              })
+          // Use the same name/HSN matching rule as purchase creation, but only
+          // within this tenant and against active inventory rows.
+          const items = JSON.parse(purchase.items || '[]')
+          const inventoryRows = await tx.inventoryItem.findMany({
+            where: { tenantId: access.tenantId, isDeleted: false },
+          })
+          for (const item of items) {
+            const quantity = Number(item?.qty)
+            if (!item?.name || !Number.isFinite(quantity) || quantity <= 0) continue
+            const inventoryItem = inventoryRows.find((row) =>
+              row.name.toLowerCase() === String(item.name).toLowerCase() ||
+              (item.hsn && row.hsnCode === item.hsn)
+            )
+            if (!inventoryItem) {
+              throw new Error(`PURCHASE_DELETE_INVENTORY_MISSING: ${item.name}`)
             }
-            const party = await tx.party.findFirst({
-              where: { name: purchase.partyName, tenantId: purchase.tenantId, isDeleted: false },
-            })
-            if (party) {
-              await tx.party.update({
-                where: { id: party.id },
-                data: { currentBalance: roundTo2(party.currentBalance - due) },
-              })
-            }
-          }
-        }
 
-        // v6.27.5: CRITICAL FIX — reverse the original auto-posted Journal Entry.
-        // Previously this was missing, so soft-deleted purchases left orphaned
-        // Dr Purchases / Dr GST Input / Cr Creditors entries in the GL forever,
-        // causing Trial Balance to drift from P&L.
-        const originalJE = await tx.journalEntry.findFirst({
-          where: { sourceType: 'PURCHASE', sourceId: purchase.id, tenantId: access.tenantId },
-          include: { lines: true },
-        })
-        if (originalJE) {
-          await tx.journalEntry.create({
-            data: {
-              entryDate: new Date(),
-              reference: `REVERSAL-${originalJE.reference || purchase.id.slice(0, 8)}`,
-              description: `Reversal of purchase ${purchase.invoiceNumber} (deleted)`,
-              sourceType: 'MANUAL',
-              isPosted: true,
-              tenantId: access.tenantId,
-              createdBy: access.userId,
-              lines: {
-                create: originalJE.lines.map((l: any) => ({
-                  accountId: l.accountId,
-                  debit: l.credit,
-                  credit: l.debit,
-                  description: `Reversal: ${l.description || ''}`,
-                })),
+            const decrement = await tx.inventoryItem.updateMany({
+              where: {
+                id: inventoryItem.id,
+                tenantId: access.tenantId,
+                isDeleted: false,
+                currentStock: { gte: quantity },
               },
+              data: { currentStock: { decrement: quantity } },
+            })
+            if (decrement.count !== 1) {
+              throw new Error(`PURCHASE_DELETE_INSUFFICIENT_STOCK: ${item.name}; required ${quantity}; available ${inventoryItem.currentStock}`)
+            }
+
+            const updatedItem = await tx.inventoryItem.findFirst({
+              where: { id: inventoryItem.id, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (!updatedItem) throw new Error('Inventory item disappeared during purchase deletion')
+            await tx.inventoryItem.update({
+              where: { id: updatedItem.id },
+              data: { value: roundTo2(updatedItem.currentStock * updatedItem.purchasePrice) },
+            })
+            // Keep the in-memory snapshot aligned for repeated purchase lines
+            // that resolve to the same inventory record in this transaction.
+            inventoryItem.currentStock = updatedItem.currentStock
+          }
+
+          // Reverse both supplier ledgers; omitting either leaves balances wrong.
+          const isCash = purchase.partyName.trim().toLowerCase() === 'cash'
+          if (!isCash && purchase.paymentStatus !== 'PAID') {
+            const due = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
+            if (due > 0) {
+              const creditor = await tx.creditor.findFirst({
+                where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
+              })
+              if (creditor) {
+                await tx.creditor.update({
+                  where: { id: creditor.id },
+                  data: { currentBalance: roundTo2(creditor.currentBalance - due) },
+                })
+              }
+              const party = await tx.party.findFirst({
+                where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
+              })
+              if (party) {
+                await tx.party.update({
+                  where: { id: party.id },
+                  data: { currentBalance: roundTo2(party.currentBalance - due) },
+                })
+              }
+            }
+          }
+
+          const originalJE = await tx.journalEntry.findFirst({
+            where: { sourceType: 'PURCHASE', sourceId: purchase.id, tenantId: access.tenantId },
+            include: { lines: true },
+          })
+          if (originalJE) {
+            await tx.journalEntry.create({
+              data: {
+                entryDate: new Date(),
+                reference: `REVERSAL-${originalJE.reference || purchase.id.slice(0, 8)}`,
+                description: `Reversal of purchase ${purchase.invoiceNumber} (deleted)`,
+                sourceType: 'MANUAL',
+                isPosted: true,
+                tenantId: access.tenantId,
+                createdBy: access.userId,
+                lines: {
+                  create: originalJE.lines.map((line: any) => ({
+                    accountId: line.accountId,
+                    debit: line.credit,
+                    credit: line.debit,
+                    description: `Reversal: ${line.description || ''}`,
+                  })),
+                },
+              },
+            })
+          }
+
+          const deleted = await tx.purchase.updateMany({
+            where: { id: purchase.id, tenantId: access.tenantId, isDeleted: false },
+            data: { isDeleted: true, deletedAt: new Date() },
+          })
+          if (deleted.count !== 1) throw new Error('Purchase changed concurrently; refresh and retry')
+
+          await tx.auditLog.create({
+            data: {
+              tenantId: access.tenantId,
+              userId: access.userId,
+              userName: access.user.name,
+              action: 'DELETE',
+              entityType: 'Purchase',
+              entityId: purchase.id,
+              entityName: purchase.invoiceNumber,
+              changes: JSON.stringify({ partyName: purchase.partyName, totalAmount: purchase.totalAmount }),
             },
           })
+          return { success: true as const }
+        }, { isolationLevel: 'Serializable' })
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (message.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK:') || message.includes('PURCHASE_DELETE_INVENTORY_MISSING:')) {
+          return NextResponse.json({
+            error: message.replace(/^PURCHASE_DELETE_(?:INSUFFICIENT_STOCK|INVENTORY_MISSING): /, ''),
+            code: message.includes('PURCHASE_DELETE_INVENTORY_MISSING:') ? 'PURCHASE_DELETE_INVENTORY_MISSING' : 'PURCHASE_DELETE_STOCK_CONFLICT',
+          }, { status: 409 })
         }
+        const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+        if (code === 'P2034') {
+          return NextResponse.json({ error: 'Purchase or inventory changed concurrently. Refresh and retry.', code: 'PURCHASE_DELETE_CONCURRENCY_CONFLICT' }, { status: 409 })
+        }
+        throw error
+      }
 
-        // Soft-delete the purchase
-        await tx.purchase.update({
-          where: { id: purchase.id },
-          data: { isDeleted: true, deletedAt: new Date() },
-        })
-      })
-
-      // v4.155: Auto Excel backup after purchase delete
+      if ('notFound' in result) return NextResponse.json({ error: 'Purchase not found' }, { status: 404 })
       triggerAutoBackup(tenantId, 'purchase:delete')
       return NextResponse.json({ success: true })
     }

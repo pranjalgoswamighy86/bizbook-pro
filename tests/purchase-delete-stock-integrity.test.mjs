@@ -1,0 +1,37 @@
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const source = readFileSync('src/app/api/purchases/route.ts', 'utf8')
+const start = source.indexOf("if (action === 'delete')")
+const end = source.indexOf("if (action === 'list')", start)
+const block = source.slice(start, end)
+
+test('purchase deletion is tenant scoped and serializable', () => {
+  assert.ok(block.includes("where: { id, tenantId: access.tenantId, isDeleted: false }"))
+  assert.ok(block.includes("isolationLevel: 'Serializable'"))
+  assert.ok(block.includes('tx.purchase.updateMany'))
+})
+
+test('purchase deletion atomically refuses missing or insufficient inventory', () => {
+  assert.ok(block.includes("currentStock: { gte: quantity }"))
+  assert.ok(block.includes("data: { currentStock: { decrement: quantity } }"))
+  assert.ok(block.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK'))
+  assert.ok(block.includes('PURCHASE_DELETE_INVENTORY_MISSING'))
+  assert.ok(block.includes('PURCHASE_DELETE_CONCURRENCY_CONFLICT'))
+  assert.ok(!block.includes('Math.max(0,'))
+})
+
+test('purchase deletion preserves name/HSN matching and reverses both supplier ledgers', () => {
+  assert.ok(block.includes('row.name.toLowerCase()'))
+  assert.ok(block.includes('row.hsnCode === item.hsn'))
+  assert.ok(block.includes('tx.creditor.update'))
+  assert.ok(block.includes('tx.party.update'))
+})
+
+test('purchase deletion reverses journal entry and audits in the same transaction', () => {
+  assert.ok(block.includes('tx.journalEntry.create'))
+  assert.ok(block.includes('tx.auditLog.create'))
+  assert.ok(block.includes("action: 'DELETE'"))
+  assert.ok(block.includes("triggerAutoBackup(tenantId, 'purchase:delete')"))
+})
