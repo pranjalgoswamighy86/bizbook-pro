@@ -27,7 +27,7 @@ test('local inference requires a configured private endpoint and model identifie
 })
 
 test('local adapter uses OpenAI-compatible chat completions with bounded timeout and JSON mode', () => {
-  assert.match(source, /\\/v1\\/chat\\/completions/)
+  assert.ok(source.includes('/v1/chat/completions'))
   assert.match(source, /LOCAL_LLM_TIMEOUT_MS/)
   assert.ok(source.includes("resolveLocalLLMTimeoutMs((options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS)) || 90000"))
   assert.match(source, /response_format: \\{ type: 'json_object' \\}/)
