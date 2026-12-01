@@ -8,7 +8,7 @@ const autoSaveEnd = source.indexOf('// Default: return analysis for form auto-po
 const autoSave = source.slice(autoSaveStart, autoSaveEnd)
 
 test('AI invoice purchase and all side effects use one database transaction', () => {
-  assert.match(autoSave, /db\.$transaction\(async \(tx\) =>/)
+  assert.match(autoSave, /db\.\$transaction\(async \(tx\) =>/)
   assert.match(autoSave, /tx\.purchase\.create/)
   assert.match(autoSave, /tx\.inventoryItem\.findMany/)
   assert.match(autoSave, /tx\.inventoryItem\.update/)
@@ -30,7 +30,7 @@ test('AI invoice purchase updates supplier creditor and Party balances in the tr
   assert.match(autoSave, /type: 'SUPPLIER'/)
 })
 
-test('AI invoice auto-save records a canonical unpaid purchase status', () => {
+test('AI invoice auto-save preserves canonical purchase payment semantics', () => {
   assert.match(autoSave, /paymentStatus: isCashPurchase \? 'PAID' : 'UNPAID'/)
   assert.match(autoSave, /amountPaid,/)
   assert.match(autoSave, /if \(purchase\.amountPaid > 0\)[\s\S]*?tx\.payment\.create/)
