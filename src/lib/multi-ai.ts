@@ -16,7 +16,7 @@ export async function analyzeWithAI(prompt: string, context?: string, imageBase6
   if (imageBase64) throw new Error('The private Local LLM is text-only. Image and scanned-document analysis is unavailable; no external AI provider will receive this file.')
   if (getAIProviderMode() !== 'local-only') throw new Error('Only local-only AI mode is supported. External AI providers are disabled.')
   const endpoint = getLocalEndpoint(), model = (process.env.LOCAL_LLM_MODEL || '').trim()
-  const timeout = resolveLocalLLMTimeoutMs(options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS) || 90000)
+  const timeout = resolveLocalLLMTimeoutMs((options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS)) || 90000)
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (process.env.LOCAL_LLM_API_KEY) headers.Authorization = `Bearer ${process.env.LOCAL_LLM_API_KEY}`
   try {
