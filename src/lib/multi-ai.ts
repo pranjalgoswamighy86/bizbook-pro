@@ -1,7 +1,7 @@
 import axios from 'axios'
-import { normalizeSseNewlines, splitSseFrames, getSseData } from '@/lib/local-llm-sse'
+import { normalizeSseNewlines, splitSseFrames, getSseData, resolveLocalLLMTimeoutMs, resolveLocalLLMIdleTimeoutMs } from '@/lib/local-llm-sse'
 import { isLocalLLMConfigured as hasLocalLLMConfig, isPrivateLocalLLMBaseUrl, resolveAIProviderMode, type AIProviderMode } from '@/lib/ai-provider-policy'
-export interface AIRequestOptions { jsonMode?: boolean; maxTokens?: number; temperature?: number; systemPrompt?: string }
+export interface AIRequestOptions { jsonMode?: boolean; maxTokens?: number; temperature?: number; systemPrompt?: string; timeoutMs?: number; idleTimeoutMs?: number }
 export function getAIProviderMode(): AIProviderMode { return resolveAIProviderMode(process.env.AI_PROVIDER_MODE) }
 export function isLocalLLMConfigured(): boolean { return hasLocalLLMConfig(process.env.LOCAL_LLM_BASE_URL, process.env.LOCAL_LLM_MODEL) }
 function getLocalEndpoint(): string {
@@ -16,7 +16,7 @@ export async function analyzeWithAI(prompt: string, context?: string, imageBase6
   if (imageBase64) throw new Error('The private Local LLM is text-only. Image and scanned-document analysis is unavailable; no external AI provider will receive this file.')
   if (getAIProviderMode() !== 'local-only') throw new Error('Only local-only AI mode is supported. External AI providers are disabled.')
   const endpoint = getLocalEndpoint(), model = (process.env.LOCAL_LLM_MODEL || '').trim()
-  const timeout = Math.min(Math.max(Number(process.env.LOCAL_LLM_TIMEOUT_MS) || 90000, 15000), 120000)
+  const timeout = resolveLocalLLMTimeoutMs(options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS) || 90000)
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (process.env.LOCAL_LLM_API_KEY) headers.Authorization = `Bearer ${process.env.LOCAL_LLM_API_KEY}`
   try {
@@ -50,11 +50,13 @@ export async function streamWithLocalAI(
 ): Promise<{ provider: string; result: string }> {
   if (getAIProviderMode() !== 'local-only') throw new Error('Only local-only AI mode is supported. External AI providers are disabled.')
   const endpoint = getLocalEndpoint(), model = (process.env.LOCAL_LLM_MODEL || '').trim()
-  const timeout = Math.min(Math.max(Number(process.env.LOCAL_LLM_TIMEOUT_MS) || 90000, 15000), 120000)
+  const timeout = resolveLocalLLMTimeoutMs(options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS) || 90000)
+  const idleTimeout = resolveLocalLLMIdleTimeoutMs(options.idleTimeoutMs)
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }
   if (process.env.LOCAL_LLM_API_KEY) headers.Authorization = `Bearer ${process.env.LOCAL_LLM_API_KEY}`
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeout)
+  let idleTimedOut = false
   let result = ''
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   const consumeFrame = (frame: string) => {
@@ -93,9 +95,19 @@ export async function streamWithLocalAI(
     const decoder = new TextDecoder()
     let pending = ''
     while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      pending += normalizeSseNewlines(decoder.decode(value, { stream: true }))
+      let idleTimer: ReturnType<typeof setTimeout> | undefined
+      const read = reader.read()
+      const idleGuard = new Promise<never>((_, reject) => {
+        idleTimer = setTimeout(() => {
+          idleTimedOut = true
+          controller.abort()
+          reject(new Error('Local LLM stream idle timeout'))
+        }, idleTimeout)
+      })
+      let chunk: ReadableStreamReadResult<Uint8Array>
+      try { chunk = await Promise.race([read, idleGuard]) } finally { if (idleTimer) clearTimeout(idleTimer) }
+      if (chunk.done) break
+      pending += normalizeSseNewlines(decoder.decode(chunk.value, { stream: true }))
       const { frames, remainder } = splitSseFrames(pending)
       pending = remainder
       for (const frame of frames) consumeFrame(frame)
@@ -107,7 +119,7 @@ export async function streamWithLocalAI(
   } catch (error: any) {
     const status = Number(error?.status) || 0
     const timedOut = controller.signal.aborted
-    const detail = status ? `HTTP ${status}` : timedOut ? 'timeout' : String(error?.code || error?.name || 'request failed').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40)
+    const detail = status ? `HTTP ${status}` : idleTimedOut ? 'idle timeout' : timedOut ? 'timeout' : String(error?.code || error?.name || 'request failed').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40)
     console.error('[LocalLLM] Streaming inference failed:', detail)
     throw new Error(`Local LLM streaming failed (${detail}). External providers are disabled.`)
   } finally {
