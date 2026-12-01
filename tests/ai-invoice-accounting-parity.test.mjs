@@ -31,6 +31,8 @@ test('AI invoice purchase updates supplier creditor and Party balances in the tr
 })
 
 test('AI invoice auto-save records a canonical unpaid purchase status', () => {
-  assert.match(autoSave, /paymentStatus: 'UNPAID'/)
-  assert.match(autoSave, /amountPaid: 0/)
+  assert.match(autoSave, /paymentStatus: isCashPurchase \? 'PAID' : 'UNPAID'/)
+  assert.match(autoSave, /amountPaid,/)
+  assert.match(autoSave, /if \(purchase\.amountPaid > 0\)[\s\S]*?tx\.payment\.create/)
+  assert.match(autoSave, /paymentMode: isCashPurchase \? 'CASH' : 'BANK'/)
 })
