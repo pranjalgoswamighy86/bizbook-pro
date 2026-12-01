@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuth, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndRole, requireTenantAccess, writeAuditLog } from '@/lib/api-helpers'
+import { isSystemAdminEmail } from '@/lib/system-admin'
 
 export async function POST(req: NextRequest) {
   try {
@@ -75,6 +76,12 @@ export async function POST(req: NextRequest) {
 
       const entry = await db.subscriptionQueue.findUnique({ where: { id: queueId } })
       if (!entry) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+      // A queue ID is not an authorization token. Confirm tenant membership
+      // before returning payment details or triggering a bank-mailbox scan.
+      const tenantAccess = await requireTenantAccess(auth.userId, entry.tenantId)
+      if (tenantAccess instanceof NextResponse) {
+        return NextResponse.json({ error: 'Not found' }, { status: 404 })
+      }
 
       const imapEnabled = !!(process.env.AUTO_ALERT_EMAIL_USER && process.env.AUTO_ALERT_EMAIL_PASSWORD)
       // v4.46: SMS webhook auto-verification is enabled if SMS_WEBHOOK_SECRET is set
@@ -139,6 +146,11 @@ export async function POST(req: NextRequest) {
       }
       const entry = await db.subscriptionQueue.findUnique({ where: { id: queueId } })
       if (!entry) {
+        return NextResponse.json({ error: 'Not found' }, { status: 404 })
+      }
+      // Verify the caller belongs to the tenant before scanning shared bank alerts.
+      const tenantAccess = await requireTenantAccess(auth.userId, entry.tenantId)
+      if (tenantAccess instanceof NextResponse) {
         return NextResponse.json({ error: 'Not found' }, { status: 404 })
       }
       if (entry.status === 'SUCCESS') {
@@ -218,14 +230,9 @@ export async function POST(req: NextRequest) {
           console.error('[UPI-VERIFY] Admin override — auth failed')
           return auth2
         }
-        // Check if user is admin@bizbook.pro or pranjalgoswamighy86@gmail.com
+        // Use the same central allowlist as all other Super Admin routes.
         const user = await db.user.findUnique({ where: { id: auth2.userId } })
-        const ADMIN_OVERRIDE_EMAILS = [
-  process.env.ADMIN_EMAIL || '',
-  process.env.INFRA_OWNER_EMAIL || '',
-  process.env.INFRASTRUCTURE_OWNER_EMAIL || '',
-].map(value => value.toLowerCase().trim()).filter(Boolean)
-        if (!user || !ADMIN_OVERRIDE_EMAILS.includes(user.email.toLowerCase())) {
+        if (!user || !isSystemAdminEmail(user.email)) {
           return NextResponse.json({ error: 'Only Super Admin can manually override payment verification' }, { status: 403 })
         }
       }
