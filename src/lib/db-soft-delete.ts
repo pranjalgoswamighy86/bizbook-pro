@@ -141,7 +141,7 @@ const basePrisma = new PrismaClient({
   // Allow only known retention deletes for ephemeral security telemetry.
   // RateLimitBucket must be pruned by an explicit expired resetAt predicate.
   const isAllowedRateLimitBucketPrune =
-    /\bdelete\s+from\s+(?:"public"\.)?"ratelimitbucket"\s+where\s+"resetat"\s*</i.test(q)
+    /\bdelete\s+from\s+(?:(?:"public"|public)\.)?"?ratelimitbucket"?\s+where\s+(?:(?:"public"|public)\.)?(?:"ratelimitbucket"\.)?"?resetat"?\s*</i.test(q)
   const isLoginAttemptRetentionDelete = /\bloginattempt\b/i.test(q)
   if ((q.startsWith('delete') || q.includes('delete from')) &&
       !isLoginAttemptRetentionDelete && !isAllowedRateLimitBucketPrune) {
