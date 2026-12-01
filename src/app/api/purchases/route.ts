@@ -107,11 +107,14 @@ export async function POST(req: NextRequest) {
       const inventoryUpdates: string[] = []
       try {
         const items = JSON.parse(body.data.items || '[]')
+        // Load tenant inventory once per purchase, not once per line item.
+        // Keep this local snapshot in sync so repeated lines for the same item
+        // accumulate stock and newly created items are reused by later lines.
+        const allItems = await tx.inventoryItem.findMany({ where: { tenantId } })
         for (const item of items) {
           if (!item.name || !item.qty || item.qty <= 0) continue
 
-          // Try to find existing inventory item by name (case-insensitive for SQLite)
-          const allItems = await tx.inventoryItem.findMany({ where: { tenantId } })
+          // Preserve the existing name-first / HSN fallback matching behavior.
           const existingItem = allItems.find(i =>
             i.name.toLowerCase() === item.name.toLowerCase() ||
             (item.hsn && i.hsnCode === item.hsn)
@@ -135,11 +138,19 @@ export async function POST(req: NextRequest) {
                 ...(item.mrp && (!existingItem.mrp || existingItem.mrp === 0) ? { mrp: item.mrp } : {}),
               }
             })
+            // Reflect this line's values for duplicate lines in the same purchase.
+            existingItem.currentStock = newStock
+            existingItem.value = roundTo2(newStock * purchasePrice)
+            existingItem.purchasePrice = purchasePrice
+            if (item.category && !existingItem.category) existingItem.category = item.category
+            if (item.hsn && !existingItem.hsnCode) existingItem.hsnCode = item.hsn
+            if (item.unit && existingItem.unit === 'PCS' && item.unit !== 'PCS') existingItem.unit = item.unit
+            if (item.mrp && (!existingItem.mrp || existingItem.mrp === 0)) existingItem.mrp = item.mrp
             inventoryUpdates.push(`${item.name}: +${item.qty} ${item.unit || 'PCS'} (stock now ${newStock})`)
           } else {
             // Create new inventory item from purchase line item
             const purchasePrice = roundTo2(item.rate || 0)
-            await tx.inventoryItem.create({
+            const createdItem = await tx.inventoryItem.create({
               data: {
                 tenantId,
                 name: item.name,
@@ -158,6 +169,7 @@ export async function POST(req: NextRequest) {
                 value: roundTo2((item.qty || 0) * purchasePrice),
               }
             })
+            allItems.push(createdItem)
             inventoryUpdates.push(`${item.name}: created with ${item.qty} ${item.unit || 'PCS'}`)
           }
         }
