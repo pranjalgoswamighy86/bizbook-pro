@@ -92,7 +92,7 @@ export function SubscriptionPage() {
     if (!tenant || !rechargePlan) return
     setRecharging(true)
     try {
-      // Step 1: Create a Razorpay order (or get MANUAL mode)
+      // Step 1: Create a Razorpay order. Paid plans never use manual mode.
       const orderRes = await authFetch('/api/razorpay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -106,29 +106,6 @@ export function SubscriptionPage() {
 
       if (!orderRes.ok) {
         toast({ title: 'Error', description: orderData.error || 'Failed to create order', variant: 'destructive' })
-        return
-      }
-
-      // If Razorpay is not configured, fall back to manual activation
-      if (orderData.mode === 'MANUAL') {
-        const rechargeRes = await authFetch('/api/subscription', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'recharge',
-            tenantId: tenant.id,
-            planHours: rechargePlan.hours,
-            paymentMode: 'MANUAL',
-          }),
-        })
-        const d = await rechargeRes.json()
-        if (rechargeRes.ok) {
-          toast({ title: 'Recharge Successful!', description: d.message })
-          setRechargePlan(null)
-          load()
-        } else {
-          toast({ title: 'Error', description: d.error || 'Recharge failed', variant: 'destructive' })
-        }
         return
       }
 
