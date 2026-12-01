@@ -119,6 +119,57 @@ export async function POST(req: NextRequest) {
           return null
         }
 
+        // Extra-ID purchases are one-time slot entitlements, not hour recharges.
+        // Claiming the queue row and granting the slot stay in this same transaction.
+        if (entry.planName === 'Extra ID (Non-View-Only)' && entry.planHours === 0) {
+          let extraSub = await tx.subscription.findUnique({ where: { tenantId: entry.tenantId } })
+          if (!extraSub) {
+            extraSub = await tx.subscription.create({
+              data: { tenantId: entry.tenantId, maxUsersAllowed: 4 },
+            })
+          } else {
+            // Null/legacy values mean the default three included users.
+            // Normalize them to four for the first paid slot; subsequent approvals
+            // use a database-side increment so concurrent approvals cannot lose a slot.
+            const initialized = await tx.subscription.updateMany({
+              where: {
+                id: extraSub.id,
+                OR: [
+                  { maxUsersAllowed: null },
+                  { maxUsersAllowed: { lte: 3 } },
+                ],
+              },
+              data: { maxUsersAllowed: 4 },
+            })
+            if (initialized.count === 0) {
+              extraSub = await tx.subscription.update({
+                where: { id: extraSub.id },
+                data: { maxUsersAllowed: { increment: 1 } },
+              })
+            } else {
+              extraSub = await tx.subscription.findUniqueOrThrow({ where: { id: extraSub.id } })
+            }
+          }
+
+          await tx.auditLog.create({
+            data: {
+              tenantId: entry.tenantId,
+              userId: auth.userId,
+              userName: user.name,
+              action: 'UPDATE',
+              entityType: 'Subscription',
+              entityId: extraSub.id,
+              entityName: 'Extra ID payment approved',
+              changes: JSON.stringify({
+                queueId,
+                maxUsersAllowed: extraSub.maxUsersAllowed,
+                approvedBy: user.email,
+              }),
+            },
+          })
+          return { kind: 'extra-id' as const, maxUsersAllowed: extraSub.maxUsersAllowed }
+        }
+
         const sub = await tx.subscription.upsert({
           where: { tenantId: entry.tenantId },
           update: {
@@ -164,7 +215,18 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'This proof has already been reviewed or is no longer pending' }, { status: 409 })
       }
 
-      console.log(`[PAYMENT-PROOF-REVIEW] Approved — ${entry.planName} activated for tenant ${entry.tenantId}`)
+      console.log(`[PAYMENT-PROOF-REVIEW] Approved — ${entry.planName} processed for tenant ${entry.tenantId}`)
+
+      if (approval.kind === 'extra-id') {
+        return NextResponse.json({
+          success: true,
+          message: 'Extra non-view-only user slot activated after Super Admin approval.',
+          queueId,
+          planName: entry.planName,
+          tenantId: entry.tenantId,
+          maxUsersAllowed: approval.maxUsersAllowed,
+        })
+      }
 
       return NextResponse.json({
         success: true,
