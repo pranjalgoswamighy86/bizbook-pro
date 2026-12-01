@@ -54,6 +54,7 @@ export function Dashboard() {
   const dateFilterEnd = useAppStore((s) => s.dateFilter.endDate)
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!tenantId) return
@@ -61,6 +62,8 @@ export function Dashboard() {
     const range = getDateFilterRange(dateFilter)
     let cancelled = false
     setLoading(true)
+    setError(null)
+    setData(null) // Prevent old tenant/date-range figures from remaining visible.
     authFetch('/api/reports', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -73,10 +76,26 @@ export function Dashboard() {
     })
       .then((r) => { if (!r.ok) throw new Error('API error: ' + r.status); return r.json() })
       .then((d) => { if (!cancelled) setData(d) })
-      .catch(console.error)
+      .catch((err) => {
+        console.error(err)
+        if (!cancelled) setError('Dashboard data could not be loaded. Please refresh and try again.')
+      })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [tenantId, dateFilterType, dateFilterStart, dateFilterEnd])
+
+  if (error && !data) {
+    return (
+      <div>
+        <AppHeader title="Dashboard" />
+        <div className="p-6">
+          <Card>
+            <CardContent className="p-6 text-sm text-muted-foreground">{error}</CardContent>
+          </Card>
+        </div>
+      </div>
+    )
+  }
 
   if (loading || !data) {
     return (
