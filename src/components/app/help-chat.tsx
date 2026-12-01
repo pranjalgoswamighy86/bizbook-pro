@@ -40,11 +40,22 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
   ])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
-  const chatEndRef = useRef<HTMLDivElement>(null)
+  const chatContainerRef = useRef<HTMLDivElement>(null)
+  const shouldAutoScrollRef = useRef(true)
 
+  // Keep mobile browsers responsive: avoid repeated smooth-scroll animations
+  // while streamed tokens are arriving. Only follow the stream if the user was
+  // already near the bottom of the conversation.
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const container = chatContainerRef.current
+    if (container && shouldAutoScrollRef.current) container.scrollTop = container.scrollHeight
   }, [messages])
+
+  const handleChatScroll = () => {
+    const container = chatContainerRef.current
+    if (!container) return
+    shouldAutoScrollRef.current = container.scrollHeight - container.scrollTop - container.clientHeight < 100
+  }
 
   const sendMessage = async () => {
     if (!input.trim() || loading) return
@@ -100,6 +111,19 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       let pending = '', streamed = '', metadata: any = null, fallback = false
+      // Coalesce tiny SSE token chunks into at most 20 React updates per second.
+      // This avoids a full message-list render for every token on mobile CPUs.
+      let renderTimer: ReturnType<typeof setTimeout> | null = null
+      const flushStreamedMessage = () => {
+        if (renderTimer) clearTimeout(renderTimer)
+        renderTimer = null
+        const content = streamed
+        setMessages(prev => prev.map(msg => msg.timestamp === assistantTimestamp ? { ...msg, content } : msg))
+      }
+      const scheduleStreamedMessage = () => {
+        if (renderTimer) return
+        renderTimer = setTimeout(flushStreamedMessage, 50)
+      }
       const consumeEvent = (raw: string) => {
         const lines = raw.split('\n')
         const eventName = lines.find(line => line.startsWith('event:'))?.slice(6).trim()
@@ -111,11 +135,12 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
         }
         if (eventName === 'token' && typeof payload.token === 'string') {
           streamed += payload.token
-          setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, content: streamed } : msg))
+          scheduleStreamedMessage()
         } else if (eventName === 'fallback') {
           fallback = true
           streamed = payload.response || ''
-          setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, content: streamed, provider: 'Support fallback' } : msg))
+          flushStreamedMessage()
+          setMessages(prev => prev.map(msg => msg.timestamp === assistantTimestamp ? { ...msg, provider: 'Support fallback' } : msg))
         } else if (eventName === 'done') metadata = payload
         else if (eventName === 'error') throw new Error(payload.error || 'Support ticket could not be saved.')
       }
@@ -131,7 +156,8 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
       pending += decoder.decode()
       if (pending.trim()) consumeEvent(pending)
       if (!metadata) throw new Error('The response ended before the support ticket was confirmed.')
-      setMessages(prev => prev.map((msg, i) => i === prev.length - 1 && msg.role === 'ai' ? { ...msg, provider: fallback ? 'Support fallback' : metadata.provider || 'Local LLM' } : msg))
+      flushStreamedMessage()
+      setMessages(prev => prev.map(msg => msg.timestamp === assistantTimestamp ? { ...msg, provider: fallback ? 'Support fallback' : metadata.provider || 'Local LLM' } : msg))
       if (metadata.needsHumanSupport) {
         toast({ title: 'Forwarded to support team', description: 'Your message has been flagged for a team member to review.', duration: 5000 })
       }
@@ -159,7 +185,7 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
   return (
     <div className="flex flex-col h-[400px] sm:h-[450px]">
       {/* Chat messages */}
-      <div className="flex-1 overflow-y-auto space-y-3 p-2 sm:p-3 bg-slate-50 dark:bg-slate-900 rounded-lg border">
+      <div ref={chatContainerRef} onScroll={handleChatScroll} className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 p-2 sm:p-3 bg-slate-50 dark:bg-slate-900 rounded-lg border">
         {messages.map((msg, idx) => (
           <div
             key={idx}
@@ -199,7 +225,6 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
             </div>
           </div>
         )}
-        <div ref={chatEndRef} />
       </div>
 
       {/* Input */}
