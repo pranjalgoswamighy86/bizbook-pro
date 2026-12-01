@@ -25,6 +25,7 @@ COPY . .
 RUN npx prisma generate
 
 # Build Next.js (v4.56.2: removed --webpack flag — causes standalone build issues)
+RUN node scripts/build-bizbook-knowledge.js
 RUN NODE_OPTIONS="--max-old-space-size=2048" npx next build
 
 # Run postbuild (copies files to standalone)

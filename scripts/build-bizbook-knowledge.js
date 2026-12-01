@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+
+const root = process.cwd()
+const sources = [
+  'src/app/api',
+  'src/lib',
+  'src/components',
+  'prisma/schema.prisma',
+  'docs',
+  'README.md',
+  'package.json',
+]
+const excluded = /(^|\/)(\.env[^/]*|secrets?|private|uploads?|user-data|backups?|node_modules|\.next|dist|build|generated|coverage|\.git)(\/|$)/i
+const sensitiveSource = /(^|\/)src\/app\/api\/(admin|super-admin|internal|auth|security)(\/|$)|(^|\/)src\/lib\/.*(crypto|credential|session|password|security|rate-limit)/i
+const allowed = /\.(ts|tsx|md|prisma|json)$/i
+const MAX_FILE_BYTES = 250_000
+const MAX_CHUNKS = 3500
+const CHUNK_LINES = 45
+const OVERLAP = 4
+
+function walk(rel) {
+  const full = path.join(root, rel)
+  if (!fs.existsSync(full)) return []
+  if (fs.statSync(full).isFile()) return [rel]
+  return fs.readdirSync(full, { withFileTypes: true }).flatMap(entry => {
+    const child = path.posix.join(rel, entry.name)
+    if (excluded.test(child)) return []
+    return entry.isDirectory() ? walk(child) : allowed.test(child) ? [child] : []
+  })
+}
+
+const files = [...new Set(sources.flatMap(walk))].filter(rel => !excluded.test(rel) && !sensitiveSource.test(rel)).sort()
+const chunks = []
+for (const rel of files) {
+  const full = path.join(root, rel)
+  if (fs.statSync(full).size > MAX_FILE_BYTES) continue
+  let content
+  try { content = fs.readFileSync(full, 'utf8') } catch { continue }
+  const lines = content.split(/\r?\n/)
+  const title = path.basename(rel)
+  let start = 0
+  while (start < lines.length && chunks.length < MAX_CHUNKS) {
+    const end = Math.min(start + CHUNK_LINES, lines.length)
+    const excerpt = lines.slice(start, end).join('\n').trim()
+    if (excerpt) chunks.push({ path: rel, title, startLine: start + 1, endLine: end, text: excerpt.slice(0, 1700) })
+    if (end === lines.length) break
+    start = end - OVERLAP
+  }
+}
+const out = path.join(root, 'src/lib/bizbook-source-index.json')
+fs.writeFileSync(out, JSON.stringify(chunks))
+console.log('[BizBook Knowledge Index] Indexed ' + files.length + ' source/doc files into ' + chunks.length + ' chunks (' + Buffer.byteLength(JSON.stringify(chunks)) + ' bytes).')
