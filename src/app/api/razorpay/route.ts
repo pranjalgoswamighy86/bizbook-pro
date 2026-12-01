@@ -15,8 +15,7 @@ import Razorpay from 'razorpay'
 //   RAZORPAY_KEY_ID="rzp_test_xxxxx"
 //   RAZORPAY_KEY_SECRET="xxxxx"
 //
-// If keys are not set, the API falls back to MANUAL mode (admin activates
-// plans manually without payment).
+// Paid entitlements are unavailable unless Razorpay is configured.
 // ============================================================
 
 function getRazorpayInstance(): Razorpay | null {
@@ -132,13 +131,13 @@ export async function POST(req: NextRequest) {
 
       const rzp = getRazorpayInstance()
 
-      // If Razorpay is not configured, return MANUAL mode
+      // Paid plans must fail closed when Razorpay is unavailable. Never grant
+      // paid entitlements through a manual or offline fallback.
       if (!rzp) {
-        return NextResponse.json({
-          mode: 'MANUAL',
-          message: 'Razorpay is not configured. Contact support to activate manually.',
-          plan: { name: plan.name, hours: planHours, finalPrice, basePrice, surchargeAmount, rzpFee, rzpGst },
-        })
+        return NextResponse.json(
+          { error: 'Online payments are temporarily unavailable. Please try again later.' },
+          { status: 503 }
+        )
       }
 
       // Create a Razorpay order
@@ -203,7 +202,12 @@ export async function POST(req: NextRequest) {
         .update(`${razorpayOrderId}|${razorpayPaymentId}`)
         .digest('hex')
 
-      if (expectedSignature !== razorpaySignature) {
+      const expectedBuffer = Buffer.from(expectedSignature, 'hex')
+      const suppliedBuffer = Buffer.from(String(razorpaySignature), 'hex')
+      if (
+        expectedBuffer.length !== suppliedBuffer.length ||
+        !crypto.timingSafeEqual(expectedBuffer, suppliedBuffer)
+      ) {
         return NextResponse.json({ error: 'Invalid payment signature. Payment verification failed.' }, { status: 400 })
       }
 
@@ -241,50 +245,51 @@ export async function POST(req: NextRequest) {
         })
       }
 
-      // v6.30.3: SECURITY FIX #2 — don't trust planHours from the request body.
-      //
-      // PREVIOUS BUG: the Razorpay signature covers orderId|paymentId but NOT
-      // planHours. An attacker could pay ₹150 for a 50Hrs order, then submit
-      // planHours: 500 to verify-payment and receive 500 hours instead of 50.
-      // The server never re-fetched the order to validate planHours.
-      //
-      // FIX: fetch the order from Razorpay and read notes.planHours (set at
-      // create-order time). If the body's planHours doesn't match the order's
-      // notes, reject. Falls back to body only if Razorpay fetch fails AND
-      // the order has no notes (for backward compat with very old orders).
-      let verifiedPlanHours = planHours
-      let verifiedPurpose = purpose
-      try {
-        const keyId = process.env.RAZORPAY_KEY_ID
-        if (keyId && keySecret) {
-          const orderRes = await fetch(`https://api.razorpay.com/v1/orders/${razorpayOrderId}`, {
-            headers: { 'Authorization': 'Basic ' + Buffer.from(`${keyId}:${keySecret}`).toString('base64') },
-          })
-          if (orderRes.ok) {
-            const order = await orderRes.json()
-            // Re-verify the signature using the order's actual payment_id if
-            // the body's paymentId was tampered (defense in depth).
-            if (order.notes) {
-              if (order.notes.planHours) {
-                const orderPlanHours = Number(order.notes.planHours)
-                if (planHours && orderPlanHours !== planHours) {
-                  return NextResponse.json({
-                    error: `Plan hours mismatch: body=${planHours}, order=${orderPlanHours}. Possible tampering.`,
-                  }, { status: 400 })
-                }
-                verifiedPlanHours = orderPlanHours
-              }
-              if (order.notes.purpose) {
-                verifiedPurpose = order.notes.purpose
-              }
-            }
-          }
-          // If order fetch fails, fall through with body values (the signature
-          // already proved orderId|paymentId are genuine, so the payment is
-          // real even if we can't cross-check planHours).
-        }
-      } catch {
-        // Non-fatal: signature already verified the payment is genuine.
+      // The signed callback alone is not enough: fetch the order AND payment
+      // from Razorpay, then validate ownership, capture state, amount and currency.
+      // Any network/API failure is fail-closed; no client-supplied plan is trusted.
+      const keyId = process.env.RAZORPAY_KEY_ID
+      if (!keyId) {
+        return NextResponse.json({ error: 'Razorpay is not configured' }, { status: 503 })
+      }
+      const authHeader = 'Basic ' + Buffer.from(`${keyId}:${keySecret}`).toString('base64')
+      const [orderRes, paymentRes] = await Promise.all([
+        fetch(`https://api.razorpay.com/v1/orders/${encodeURIComponent(razorpayOrderId)}`, {
+          headers: { Authorization: authHeader },
+          cache: 'no-store',
+        }),
+        fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}`, {
+          headers: { Authorization: authHeader },
+          cache: 'no-store',
+        }),
+      ])
+      if (!orderRes.ok || !paymentRes.ok) {
+        return NextResponse.json({ error: 'Unable to verify payment with Razorpay. No entitlement was credited.' }, { status: 502 })
+      }
+      const order = await orderRes.json()
+      const payment = await paymentRes.json()
+      if (
+        order.id !== razorpayOrderId ||
+        order.notes?.tenantId !== tenantId ||
+        order.currency !== 'INR' ||
+        order.status !== 'paid' ||
+        Number(order.amount_paid) < Number(order.amount) ||
+        payment.id !== razorpayPaymentId ||
+        payment.order_id !== razorpayOrderId ||
+        payment.status !== 'captured' ||
+        payment.currency !== order.currency ||
+        Number(payment.amount) !== Number(order.amount)
+      ) {
+        return NextResponse.json({ error: 'Payment is not captured or does not match this account, order, amount, or currency. No entitlement was credited.' }, { status: 409 })
+      }
+
+      const verifiedPlanHours = order.notes?.planHours ? Number(order.notes.planHours) : null
+      const verifiedPurpose = order.notes?.purpose || 'subscription'
+      if (verifiedPurpose === 'subscription' && (!verifiedPlanHours || !PLANS[verifiedPlanHours])) {
+        return NextResponse.json({ error: 'Razorpay order does not contain a valid server-created plan.' }, { status: 400 })
+      }
+      if (verifiedPurpose === 'extra-id' && Number(order.amount) <= 0) {
+        return NextResponse.json({ error: 'Invalid Extra-ID order amount.' }, { status: 400 })
       }
 
       // Payment verified — find subscription
