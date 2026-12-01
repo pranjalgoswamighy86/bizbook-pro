@@ -18,3 +18,32 @@ test('payment proof approval is conditional, idempotent, and financially atomic'
   assert.ok(!approval.includes("db.recharge.create("), 'recharge must not be written outside the transaction')
   assert.ok(!approval.includes("db.subscription.upsert("), 'subscription must not be written outside the transaction')
 })
+
+
+test('payment proof review uses shared Super Admin authorization', () => {
+  const route = readFileSync('src/app/api/payment-proof/review/route.ts', 'utf8')
+  assert.ok(route.includes("import { isSystemAdminEmail } from '@/lib/system-admin'"))
+  assert.ok(route.includes('!isSystemAdminEmail(user.email)'))
+  assert.ok(!route.includes('ADMIN_OVERRIDE_EMAILS'))
+})
+
+test('payment proof review excludes deleted tenants and conditionally rejects only submitted proofs', () => {
+  const route = readFileSync('src/app/api/payment-proof/review/route.ts', 'utf8')
+  const listStart = route.indexOf("if (action === 'list-pending')")
+  const approveStart = route.indexOf("if (action === 'approve')")
+  const rejectStart = route.indexOf("if (action === 'reject')")
+  assert.ok(listStart >= 0 && approveStart > listStart && rejectStart > approveStart)
+
+  const list = route.slice(listStart, approveStart)
+  assert.ok(list.includes("status: 'PROOF_SUBMITTED', tenant: { isDeleted: false }"))
+
+  const approval = route.slice(approveStart, rejectStart)
+  assert.ok(approval.includes("tenant: { isDeleted: false }"), 'approval claim must exclude deleted tenants')
+
+  const rejection = route.slice(rejectStart)
+  assert.ok(rejection.includes("entry.status !== 'PROOF_SUBMITTED'"), 'only submitted proofs may be rejected')
+  assert.ok(rejection.includes('db.subscriptionQueue.updateMany({'), 'rejection must use a conditional update')
+  assert.ok(rejection.includes("status: 'PROOF_SUBMITTED'"), 'rejection claim must require submitted state')
+  assert.ok(rejection.includes("tenant: { isDeleted: false }"), 'rejection must exclude deleted tenants')
+  assert.ok(rejection.includes('if (rejected.count !== 1)'), 'stale/concurrent rejection must fail closed')
+})
