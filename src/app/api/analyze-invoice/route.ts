@@ -355,6 +355,8 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
           ? new Date(analysis.date)
           : new Date()
         const partyName = analysis.supplierName || 'Unknown Supplier'
+        const isCashPurchase = partyName.trim().toLowerCase() === 'cash'
+        const amountPaid = isCashPurchase ? roundTo2(totalAmount) : 0
         const normalizedSubtotal = roundTo2(subtotal)
         const normalizedGstAmount = roundTo2(gstAmount)
         const normalizedTotalAmount = roundTo2(totalAmount)
@@ -374,8 +376,8 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
               subtotal: normalizedSubtotal,
               gstAmount: normalizedGstAmount,
               totalAmount: normalizedTotalAmount,
-              paymentStatus: 'UNPAID',
-              amountPaid: 0,
+              paymentStatus: isCashPurchase ? 'PAID' : 'UNPAID',
+              amountPaid,
               notes: 'Auto-created from AI invoice analysis',
               invoiceFile: invoiceFileName,
               createdBy: auth.userId,
@@ -508,6 +510,20 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
             amountPaid: purchase.amountPaid,
             paymentStatus: purchase.paymentStatus,
           })
+
+          if (purchase.amountPaid > 0) {
+            await tx.payment.create({
+              data: {
+                date: purchase.date,
+                partyName: purchase.partyName,
+                amount: roundTo2(purchase.amountPaid),
+                paymentMode: isCashPurchase ? 'CASH' : 'BANK',
+                reference: purchase.invoiceNumber,
+                notes: `Payment for purchase ${purchase.invoiceNumber}`,
+                tenantId: authorizedTenantId,
+              },
+            })
+          }
 
           await tx.auditLog.create({
             data: {
