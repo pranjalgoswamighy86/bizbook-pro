@@ -21,5 +21,5 @@ test('purchase update does not swallow payable ledger failures', () => {
 
 test('purchase delete reverses the Party balance with the creditor balance', () => {
   assert.match(deleteBlock, /party\.currentBalance - due/)
-  assert.match(deleteBlock, /tenantId: purchase\.tenantId, isDeleted: false/)
+  assert.match(deleteBlock, /tx\.party\.findFirst\([\s\S]*?tenantId: access\.tenantId, isDeleted: false/)
 })
