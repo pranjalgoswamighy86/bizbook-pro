@@ -5,7 +5,7 @@ export function normalizeSseNewlines(chunk: string): string {
 
 export function splitSseFrames(buffer: string): { frames: string[]; remainder: string } {
   const parts = buffer.split('\n\n')
-  return { frames: parts.slice(0, -1), remainder: parts.at(-1) ?? '' }
+  return { frames: parts.slice(0, -1), remainder: parts[parts.length - 1] ?? '' }
 }
 
 export function getSseData(frame: string): string | null {
