@@ -2,22 +2,26 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-test('payment proof upload validates declared type and file signature', () => {
+test('payment screenshot and UTR upload endpoint is retired', () => {
   const source = readFileSync('src/app/api/payment-proof/route.ts', 'utf8')
-  assert.match(source, /!ALLOWED_EXTENSIONS\.includes\(ext\) \|\| !MIME_BY_EXTENSION\[ext\]\?\.includes\(mimeType\)/)
-  assert.match(source, /hasValidFileSignature\(buffer, ext\)/)
-  assert.match(source, /buffer\.toString\('ascii', 8, 12\) === 'WEBP'/)
-  assert.match(source, /buffer\.toString\('ascii', 0, 5\) === '%PDF-'/)
+  assert.match(source, /Screenshot\/UTR payment proof is retired/)
+  assert.match(source, /export async function POST\(\)/)
+  assert.match(source, /status: 410/)
+  assert.match(source, /no longer accepted/)
+  assert.doesNotMatch(source, /request\.formData\(\)|arrayBuffer\(\)|writeFile|paymentProof\.create/)
 })
 
-test('payment proof submission only transitions active pending queue entries once', () => {
+test('legacy payment-proof download endpoint is retired without exposing stored files', () => {
   const source = readFileSync('src/app/api/payment-proof/route.ts', 'utf8')
-  assert.match(source, /status: 'PENDING',[\s\S]*?tenant: \{ isDeleted: false \}/)
-  assert.match(source, /if \(submitted\.count !== 1\)/)
-  assert.match(source, /tenant: \{ isDeleted: false \}/)
+  assert.match(source, /export async function GET\(\)/)
+  assert.match(source, /Payment proof downloads are retired/)
+  assert.match(source, /status: 410/)
+  assert.doesNotMatch(source, /readFile|createReadStream|paymentProof\.find/)
 })
 
-test('payment proof downloads are not cached by browsers or intermediaries', () => {
-  const source = readFileSync('src/app/api/payment-proof/route.ts', 'utf8')
-  assert.match(source, /'Cache-Control': 'private, no-store'/)
+test('retired proof endpoints direct customers to Razorpay reconciliation', () => {
+  const upload = readFileSync('src/app/api/payment-proof/route.ts', 'utf8')
+  const review = readFileSync('src/app/api/payment-proof/review/route.ts', 'utf8')
+  assert.match(upload, /Use Razorpay checkout/)
+  assert.match(review, /Razorpay captured payments are credited automatically/)
 })
