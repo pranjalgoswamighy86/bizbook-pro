@@ -58,3 +58,17 @@ test('subscription hour and role allocations remain atomic increments', () => {
   assert.match(transaction, /juniorAdminHours: \{ increment: plan\.roleAllocation\.JUNIOR_ADMIN \}/)
   assert.match(transaction, /dataEntryHours: \{ increment: plan\.roleAllocation\.DATA_ENTRY \}/)
 })
+
+test('subscription order metadata declares the purchase purpose required by verification', () => {
+  const createOrderStart = route.indexOf('const order = await rzp.orders.create({', route.indexOf('// Default: RECHARGE plan purchase'))
+  const verifyPurpose = route.indexOf('const verifiedPurpose = order.notes?.purpose')
+  assert.ok(createOrderStart >= 0 && verifyPurpose > createOrderStart, 'subscription order creation and verification metadata should exist')
+  const subscriptionOrder = route.slice(createOrderStart, verifyPurpose)
+  assert.match(subscriptionOrder, /notes:\s*\{[\s\S]*?purpose:\s*'subscription'/)
+})
+
+test('legacy subscription orders without purpose metadata remain recoverable only with plan metadata', () => {
+  assert.match(route, /order\.notes\?\.purpose\s*\?\?\s*\(order\.notes\?\.planHours\s*&&\s*order\.notes\?\.planName\s*\?\s*'subscription'/)
+  assert.match(route, /const plan = verifiedPlanHours \? PLANS\[verifiedPlanHours\] : null/)
+  assert.match(route, /basePrice !== plan\.discountAmount/)
+})
