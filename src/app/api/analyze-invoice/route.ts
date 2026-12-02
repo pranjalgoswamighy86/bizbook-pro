@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { analyzeWithAI } from '@/lib/multi-ai'
 import { db } from '@/lib/db-soft-delete'
+import { postPurchaseJE } from '@/lib/gl-posting'
+import { roundTo2 } from '@/lib/gst-utils'
 import { writeFile, mkdir, unlink } from 'fs/promises'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
@@ -348,81 +350,201 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
         const gstAmount = analysis.totalTax || items.reduce((s: number, i: any) => s + i.totalTax, 0)
         const totalAmount = analysis.totalAmount || (subtotal + gstAmount)
 
-        const purchase = await db.purchase.create({
-          data: {
-            tenantId: authorizedTenantId,
-            invoiceNumber: analysis.invoiceNumber || `PUR-${Date.now().toString().slice(-6)}`,
-            date: analysis.date ? new Date(analysis.date).toISOString() : new Date().toISOString(),
-            partyName: analysis.supplierName || 'Unknown Supplier',
-            partyAddress: analysis.supplierAddress || null,
-            partyGst: analysis.supplierGST || null,
-            items: JSON.stringify(items),
-            subtotal,
-            gstAmount,
-            totalAmount,
-            paymentStatus: 'PENDING',
-            amountPaid: 0,
-            notes: 'Auto-created from AI invoice analysis',
-            invoiceFile: invoiceFileName,
+        const invoiceNumber = analysis.invoiceNumber || `PUR-${Date.now().toString().slice(-6)}`
+        const purchaseDate = analysis.date && !Number.isNaN(new Date(analysis.date).getTime())
+          ? new Date(analysis.date)
+          : new Date()
+        const partyName = analysis.supplierName || 'Unknown Supplier'
+        const isCashPurchase = partyName.trim().toLowerCase() === 'cash'
+        const amountPaid = isCashPurchase ? roundTo2(totalAmount) : 0
+        const normalizedSubtotal = roundTo2(subtotal)
+        const normalizedGstAmount = roundTo2(gstAmount)
+        const normalizedTotalAmount = roundTo2(totalAmount)
+
+        // Purchase, stock, supplier sub-ledgers, GL and audit must commit or
+        // roll back together. This mirrors the canonical purchase API.
+        const { purchase, inventoryUpdates } = await db.$transaction(async (tx) => {
+          const purchase = await tx.purchase.create({
+            data: {
+              tenantId: authorizedTenantId,
+              invoiceNumber,
+              date: purchaseDate,
+              partyName,
+              partyAddress: analysis.supplierAddress || null,
+              partyGst: analysis.supplierGST || null,
+              items: JSON.stringify(items),
+              subtotal: normalizedSubtotal,
+              gstAmount: normalizedGstAmount,
+              totalAmount: normalizedTotalAmount,
+              paymentStatus: isCashPurchase ? 'PAID' : 'UNPAID',
+              amountPaid,
+              notes: 'Auto-created from AI invoice analysis',
+              invoiceFile: invoiceFileName,
+              createdBy: auth.userId,
+            }
+          })
+
+          // Load tenant inventory once and keep the snapshot synchronized for
+          // duplicate invoice lines. All writes use this transaction client.
+          const allItems = await tx.inventoryItem.findMany({ where: { tenantId: authorizedTenantId } })
+          const inventoryUpdates: string[] = []
+          for (const item of items) {
+            if (!item.name || !item.qty || item.qty <= 0) continue
+
+            const existingItem = allItems.find(i =>
+              i.name.toLowerCase() === item.name.toLowerCase() ||
+              (item.hsn && i.hsnCode === item.hsn)
+            )
+
+            if (existingItem) {
+              const newStock = existingItem.currentStock + item.qty
+              const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
+              await tx.inventoryItem.update({
+                where: { id: existingItem.id },
+                data: {
+                  currentStock: newStock,
+                  value: roundTo2(newStock * purchasePrice),
+                  purchasePrice,
+                  ...(item.category && !existingItem.category ? { category: item.category } : {}),
+                  ...(item.hsn && !existingItem.hsnCode ? { hsnCode: item.hsn } : {}),
+                  ...(item.unit && existingItem.unit === 'PCS' && item.unit !== 'PCS' ? { unit: item.unit } : {}),
+                  ...(item.mrp && (!existingItem.mrp || existingItem.mrp === 0) ? { mrp: item.mrp } : {}),
+                }
+              })
+              existingItem.currentStock = newStock
+              existingItem.value = roundTo2(newStock * purchasePrice)
+              existingItem.purchasePrice = purchasePrice
+              if (item.category && !existingItem.category) existingItem.category = item.category
+              if (item.hsn && !existingItem.hsnCode) existingItem.hsnCode = item.hsn
+              if (item.unit && existingItem.unit === 'PCS' && item.unit !== 'PCS') existingItem.unit = item.unit
+              if (item.mrp && (!existingItem.mrp || existingItem.mrp === 0)) existingItem.mrp = item.mrp
+              inventoryUpdates.push(`${item.name}: +${item.qty} ${item.unit} (now ${newStock})`)
+            } else {
+              const createdItem = await tx.inventoryItem.create({
+                data: {
+                  tenantId: authorizedTenantId,
+                  name: item.name,
+                  category: item.category || null,
+                  hsnCode: item.hsn || null,
+                  unit: item.unit || 'PCS',
+                  itemType: 'RAW_MATERIAL',
+                  purchasePrice: roundTo2(item.rate || 0),
+                  salePrice: 0,
+                  mrp: item.mrp || null,
+                  openingStock: 0,
+                  currentStock: item.qty,
+                  minStock: 0,
+                  gstRate: item.taxes?.[0]?.percent || 0,
+                  value: roundTo2(item.qty * (item.rate || 0)),
+                }
+              })
+              allItems.push(createdItem)
+              inventoryUpdates.push(`${item.name}: created with ${item.qty} ${item.unit}`)
+            }
           }
-        })
 
-        // Load tenant inventory once. Keep this snapshot current so repeated
-        // invoice lines accumulate stock and reuse items created earlier here.
-        const allItems = await db.inventoryItem.findMany({ where: { tenantId: authorizedTenantId } })
-        const inventoryUpdates: string[] = []
-        for (const item of items) {
-          if (!item.name || !item.qty || item.qty <= 0) continue
-
-          const existingItem = allItems.find(i =>
-            i.name.toLowerCase() === item.name.toLowerCase() ||
-            (item.hsn && i.hsnCode === item.hsn)
-          )
-
-          if (existingItem) {
-            const newStock = existingItem.currentStock + item.qty
-            const purchasePrice = item.rate || existingItem.purchasePrice
-            await db.inventoryItem.update({
-              where: { id: existingItem.id },
-              data: {
-                currentStock: newStock,
-                value: newStock * purchasePrice,
-                purchasePrice,
-                ...(item.category && !existingItem.category ? { category: item.category } : {}),
-                ...(item.hsn && !existingItem.hsnCode ? { hsnCode: item.hsn } : {}),
-                ...(item.mrp && (!existingItem.mrp || existingItem.mrp === 0) ? { mrp: item.mrp } : {}),
-              }
+          // Keep supplier sub-ledgers aligned with the unpaid purchase balance.
+          if (partyName.trim().toLowerCase() !== 'cash') {
+            const existingCreditor = await tx.creditor.findFirst({
+              where: { tenantId: authorizedTenantId, name: partyName, isDeleted: false }
             })
-            // Mirror the successful write for duplicate lines in this invoice.
-            existingItem.currentStock = newStock
-            existingItem.value = newStock * purchasePrice
-            existingItem.purchasePrice = purchasePrice
-            if (item.category && !existingItem.category) existingItem.category = item.category
-            if (item.hsn && !existingItem.hsnCode) existingItem.hsnCode = item.hsn
-            if (item.mrp && (!existingItem.mrp || existingItem.mrp === 0)) existingItem.mrp = item.mrp
-            inventoryUpdates.push(`${item.name}: +${item.qty} ${item.unit} (now ${newStock})`)
-          } else {
-            const createdItem = await db.inventoryItem.create({
+            if (existingCreditor) {
+              await tx.creditor.update({
+                where: { id: existingCreditor.id },
+                data: {
+                  currentBalance: roundTo2(existingCreditor.currentBalance + normalizedTotalAmount),
+                  address: analysis.supplierAddress || existingCreditor.address,
+                  gstNumber: analysis.supplierGST || existingCreditor.gstNumber,
+                }
+              })
+            } else {
+              await tx.creditor.create({
+                data: {
+                  tenantId: authorizedTenantId,
+                  name: partyName,
+                  address: analysis.supplierAddress || null,
+                  gstNumber: analysis.supplierGST || null,
+                  openingBalance: 0,
+                  currentBalance: normalizedTotalAmount,
+                }
+              })
+            }
+
+            const existingParty = await tx.party.findFirst({
+              where: { tenantId: authorizedTenantId, name: partyName, isDeleted: false }
+            })
+            if (existingParty) {
+              await tx.party.update({
+                where: { id: existingParty.id },
+                data: {
+                  currentBalance: roundTo2(existingParty.currentBalance + normalizedTotalAmount),
+                  address: analysis.supplierAddress || existingParty.address,
+                  gstNumber: analysis.supplierGST || existingParty.gstNumber,
+                  type: existingParty.type === 'CUSTOMER' ? 'BOTH' : existingParty.type,
+                }
+              })
+            } else {
+              await tx.party.create({
+                data: {
+                  tenantId: authorizedTenantId,
+                  name: partyName,
+                  address: analysis.supplierAddress || null,
+                  gstNumber: analysis.supplierGST || null,
+                  type: 'SUPPLIER',
+                  openingBalance: 0,
+                  currentBalance: normalizedTotalAmount,
+                }
+              })
+            }
+          }
+
+          await postPurchaseJE(tx, authorizedTenantId, auth.userId, {
+            id: purchase.id,
+            invoiceNumber: purchase.invoiceNumber,
+            date: purchase.date,
+            partyName: purchase.partyName,
+            partyGst: purchase.partyGst,
+            subtotal: purchase.subtotal,
+            gstAmount: purchase.gstAmount,
+            totalAmount: purchase.totalAmount,
+            amountPaid: purchase.amountPaid,
+            paymentStatus: purchase.paymentStatus,
+          })
+
+          if (purchase.amountPaid > 0) {
+            await tx.payment.create({
               data: {
+                date: purchase.date,
+                partyName: purchase.partyName,
+                amount: roundTo2(purchase.amountPaid),
+                paymentMode: isCashPurchase ? 'CASH' : 'BANK',
+                reference: purchase.invoiceNumber,
+                notes: `Payment for purchase ${purchase.invoiceNumber}`,
                 tenantId: authorizedTenantId,
-                name: item.name,
-                category: item.category || null,
-                hsnCode: item.hsn || null,
-                unit: item.unit || 'PCS',
-                purchasePrice: item.rate || 0,
-                salePrice: 0,
-                mrp: item.mrp || null,
-                openingStock: 0,
-                currentStock: item.qty || 0,
-                minStock: 0,
-                gstRate: item.taxes && item.taxes.length > 0 ? item.taxes[0].percent : 0,
-                value: (item.qty || 0) * (item.rate || 0),
-              }
+              },
             })
-            allItems.push(createdItem)
-            inventoryUpdates.push(`${item.name}: created with ${item.qty} ${item.unit}`)
           }
-        }
+
+          await tx.auditLog.create({
+            data: {
+              tenantId: authorizedTenantId,
+              userId: auth.userId,
+              userName: auth.user.name,
+              action: 'CREATE',
+              entityType: 'Purchase',
+              entityId: purchase.id,
+              entityName: purchase.invoiceNumber,
+              changes: JSON.stringify({
+                partyName: purchase.partyName,
+                totalAmount: purchase.totalAmount,
+                paymentStatus: purchase.paymentStatus,
+                source: 'AI_INVOICE_AUTO_SAVE',
+              }),
+            },
+          })
+
+          return { purchase, inventoryUpdates }
+        })
 
         return NextResponse.json({
           analysis,

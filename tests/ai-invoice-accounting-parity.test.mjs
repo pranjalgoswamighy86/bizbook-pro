@@ -1,0 +1,38 @@
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const source = readFileSync('src/app/api/analyze-invoice/route.ts', 'utf8')
+const autoSaveStart = source.indexOf('// ===== AUTO-SAVE MODE =====')
+const autoSaveEnd = source.indexOf('// Default: return analysis for form auto-population', autoSaveStart)
+const autoSave = source.slice(autoSaveStart, autoSaveEnd)
+
+test('AI invoice purchase and all side effects use one database transaction', () => {
+  assert.match(autoSave, /db\.\$transaction\(async \(tx\) =>/)
+  assert.match(autoSave, /tx\.purchase\.create/)
+  assert.match(autoSave, /tx\.inventoryItem\.findMany/)
+  assert.match(autoSave, /tx\.inventoryItem\.update/)
+  assert.match(autoSave, /tx\.inventoryItem\.create/)
+  assert.match(autoSave, /postPurchaseJE\(tx,/)
+  assert.match(autoSave, /tx\.auditLog\.create/)
+  assert.doesNotMatch(autoSave, /db\.purchase\.create/)
+  assert.doesNotMatch(autoSave, /db\.inventoryItem\.(findMany|update|create)/)
+})
+
+test('AI invoice purchase updates supplier creditor and Party balances in the transaction', () => {
+  assert.match(autoSave, /tx\.creditor\.findFirst/)
+  assert.match(autoSave, /tx\.creditor\.update/)
+  assert.match(autoSave, /tx\.creditor\.create/)
+  assert.match(autoSave, /tx\.party\.findFirst/)
+  assert.match(autoSave, /tx\.party\.update/)
+  assert.match(autoSave, /tx\.party\.create/)
+  assert.match(autoSave, /currentBalance: roundTo2\(existingCreditor\.currentBalance \+ normalizedTotalAmount\)/)
+  assert.match(autoSave, /type: 'SUPPLIER'/)
+})
+
+test('AI invoice auto-save preserves canonical purchase payment semantics', () => {
+  assert.match(autoSave, /paymentStatus: isCashPurchase \? 'PAID' : 'UNPAID'/)
+  assert.match(autoSave, /amountPaid,/)
+  assert.match(autoSave, /if \(purchase\.amountPaid > 0\)[\s\S]*?tx\.payment\.create/)
+  assert.match(autoSave, /paymentMode: isCashPurchase \? 'CASH' : 'BANK'/)
+})
