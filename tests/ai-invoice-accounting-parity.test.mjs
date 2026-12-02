@@ -36,3 +36,12 @@ test('AI invoice auto-save preserves canonical purchase payment semantics', () =
   assert.match(autoSave, /if \(purchase\.amountPaid > 0\)[\s\S]*?tx\.payment\.create/)
   assert.match(autoSave, /paymentMode: isCashPurchase \? 'CASH' : 'BANK'/)
 })
+
+
+test('AI invoice auto-save triggers tenant backup only after its transaction commits', () => {
+  assert.match(source, /import \{ triggerAutoBackup \} from '@\/lib\/auto-backup'/)
+  const transactionEnd = autoSave.indexOf('})\\n\\n        // Match normal purchase creation')
+  const backupCall = autoSave.indexOf("triggerAutoBackup(authorizedTenantId, 'purchase:create:ai-invoice')")
+  assert.ok(transactionEnd >= 0, 'backup call must follow transaction closure')
+  assert.ok(backupCall > transactionEnd, 'backup must run after successful transaction commit')
+})
