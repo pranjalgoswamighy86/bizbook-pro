@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const source = readFileSync('src/app/api/analyze-invoice/route.ts', 'utf8')
-const inventoryStart = source.indexOf('// Load tenant inventory once.')
+const inventoryStart = source.indexOf('// Load tenant inventory once and keep the snapshot synchronized for')
 const inventoryEnd = source.indexOf('return NextResponse.json({\n          analysis,\n          autoSaved: true', inventoryStart)
 const inventoryBlock = source.slice(inventoryStart, inventoryEnd)
 
