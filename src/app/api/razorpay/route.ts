@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
+import { requireAuthAndRole } from '@/lib/api-helpers'
 import crypto from 'crypto'
 import Razorpay from 'razorpay'
 
