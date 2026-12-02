@@ -325,7 +325,10 @@ export async function POST(req: NextRequest) {
       }
 
       const verifiedPlanHours = order.notes?.planHours ? Number(order.notes.planHours) : null
-      const verifiedPurpose = order.notes?.purpose
+      // Legacy standard subscription orders created before the purpose note was added
+      // contain both planHours and planName. Treat those as subscriptions, then
+      // enforce the same server-side plan, price, fee, tenant, and capture checks below.
+      const verifiedPurpose = order.notes?.purpose ?? (order.notes?.planHours && order.notes?.planName ? 'subscription' : undefined)
       const basePrice = Number(order.notes?.basePrice)
       const surcharge = Number(order.notes?.surcharge || 0)
       const gatewayFee = Number(order.notes?.rzpFee)
