@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 const source = readFileSync('postbuild.js', 'utf8')
 
 test('production post-build retains native Prisma query engines', () => {
-  assert.match(source, /Retaining \\$\{retainedPrismaEngines\.length\} native Prisma query-engine binaries/)
+  assert.match(source, /Retaining \$\{retainedPrismaEngines\.length\} native Prisma query-engine binaries/)
   assert.doesNotMatch(source, /fs\.unlinkSync\(path\.join\(prismaEnginesDir, engine\)\)/)
   assert.match(source, /finalPrismaEngines = fs\.existsSync\(finalPrismaClientDir\)/)
   assert.match(source, /hasLinuxPrismaEngine/)
