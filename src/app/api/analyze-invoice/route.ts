@@ -3,6 +3,7 @@ import { analyzeWithAI } from '@/lib/multi-ai'
 import { db } from '@/lib/db-soft-delete'
 import { postPurchaseJE } from '@/lib/gl-posting'
 import { roundTo2 } from '@/lib/gst-utils'
+import { triggerAutoBackup } from '@/lib/auto-backup'
 import { writeFile, mkdir, unlink } from 'fs/promises'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
@@ -545,6 +546,10 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
 
           return { purchase, inventoryUpdates }
         })
+
+        // Match normal purchase creation: trigger the tenant Excel backup only
+        // after the purchase transaction has committed successfully.
+        triggerAutoBackup(authorizedTenantId, 'purchase:create:ai-invoice')
 
         return NextResponse.json({
           analysis,
