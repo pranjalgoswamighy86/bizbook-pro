@@ -361,23 +361,14 @@ function formatBytes(bytes) {
 // ------------------------------------------------------------
 console.log("[POSTBUILD] Aggressive size reduction...");
 
-// 9a: Remove ALL native Prisma binaries — use WASM engine (2.1MB vs 17MB)
+// 9a: Keep generated native Prisma query engines. The production datasource is
+// PostgreSQL and Prisma's default binary engine requires a platform-matched
+// .so.node file. Removing native engines and then removing WASM breaks DB queries.
 const prismaEnginesDir = path.join(nmDest, ".prisma", "client");
-if (fs.existsSync(prismaEnginesDir)) {
-  const engines = fs.readdirSync(prismaEnginesDir).filter(f =>
-    f.endsWith('.so.node') || f.endsWith('.dll.node') || f.endsWith('.dylib.node')
-  );
-  for (const engine of engines) {
-    fs.unlinkSync(path.join(prismaEnginesDir, engine));
-  }
-  // Re-add WASM engine from source node_modules
-  const sourceWasm = path.join(PROJECT_ROOT, "node_modules", ".prisma", "client", "query_engine_bg.wasm");
-  const destWasm = path.join(prismaEnginesDir, "query_engine_bg.wasm");
-  if (fs.existsSync(sourceWasm) && !fs.existsSync(destWasm)) {
-    fs.copyFileSync(sourceWasm, destWasm);
-  }
-  console.log(`[POSTBUILD] ✅ Removed ${engines.length} native Prisma binaries, using WASM engine (2.1MB)`);
-}
+const retainedPrismaEngines = fs.existsSync(prismaEnginesDir)
+  ? fs.readdirSync(prismaEnginesDir).filter((file) => file.endsWith(".so.node"))
+  : [];
+console.log(`[POSTBUILD] Retaining ${retainedPrismaEngines.length} native Prisma query-engine binaries`);
 
 // 9b: Remove non-SQLite WASM engines from Prisma runtime (PostgreSQL, MySQL, etc.)
 const prismaRuntimeDir = path.join(nmDest, "@prisma", "client", "runtime");
@@ -548,9 +539,8 @@ if (fs.existsSync(prismaRuntimeDir)) {
 const genBuildDir = path.join(nmDest, "@prisma", "client", "generator-build");
 if (fs.existsSync(genBuildDir)) { rmRecursive(genBuildDir); console.log("[POSTBUILD] ✅ Removed @prisma/client/generator-build"); }
 
-// 10g: Remove Prisma binary.js runtime (we use WASM, not native binary)
-const binaryJs = path.join(nmDest, "@prisma", "client", "runtime", "binary.js");
-if (fs.existsSync(binaryJs)) { fs.unlinkSync(binaryJs); console.log("[POSTBUILD] ✅ Removed @prisma/client/runtime/binary.js"); }
+// 10g: Keep Prisma's binary engine runtime; it is required by the native
+// PostgreSQL query engine retained above.
 
 // 10h: Remove xlsx .mjs and .extendscript.js
 // v6.27.5: CRITICAL FIX — do NOT delete xlsx.js (the package's `main` entry).
@@ -576,6 +566,25 @@ const pdfjsMjs = path.join(nmDest, "pdfjs-dist", "legacy", "build", "pdf.mjs");
 if (fs.existsSync(pdfjsMjs)) {
   console.log("[POSTBUILD] ✅ Kept pdfjs-dist .mjs (required by pdf-parse@2.x — v6.27.5 fix)");
 }
+
+// Final Prisma runtime verification must happen after all size optimizations.
+const finalPrismaClientDir = path.join(nmDest, ".prisma", "client");
+const finalPrismaEngines = fs.existsSync(finalPrismaClientDir)
+  ? fs.readdirSync(finalPrismaClientDir).filter((file) => file.endsWith(".so.node"))
+  : [];
+const hasLinuxPrismaEngine = finalPrismaEngines.some((file) =>
+  /debian|rhel|linux/i.test(file)
+);
+const finalPrismaBinaryRuntime = path.join(nmDest, "@prisma", "client", "runtime", "binary.js");
+if (!hasLinuxPrismaEngine) {
+  console.error("[POSTBUILD] FATAL: No Linux Prisma native query engine remains after cleanup.");
+  process.exit(1);
+}
+if (!fs.existsSync(finalPrismaBinaryRuntime)) {
+  console.error("[POSTBUILD] FATAL: Prisma binary.js runtime is missing after cleanup.");
+  process.exit(1);
+}
+console.log(`[POSTBUILD] ✅ Verified ${finalPrismaEngines.length} retained native Prisma engine(s) and binary runtime`);
 
 // Final size
 console.log(`[POSTBUILD] Final standalone size: ${getDirSize(STANDALONE_DIR)}`);
