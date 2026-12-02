@@ -147,6 +147,7 @@ export async function POST(req: NextRequest) {
         receipt: `bizbook_${tenantId.slice(-8)}_${planHours}h_${Date.now()}`,
         notes: {
           tenantId,
+          purpose: 'subscription',
           planHours: String(planHours),
           planName: plan.name,
           userEmail: access.email,
