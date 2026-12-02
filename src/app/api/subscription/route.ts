@@ -695,86 +695,14 @@ export async function POST(req: NextRequest) {
     }
 
     // ============================================================
-    // v4.96: ADD-EXTRA-ID — Purchase extra Junior Admin or Data Entry slot
-    // Cost: ₹149 per ID
-    // Recharge amount increases by 15% of MRP of current plan per extra ID
+    // LEGACY ADD-EXTRA-ID — retired manual UTR/screenshot purchase path.
+    // All paid Extra-ID entitlements must be verified and credited through Razorpay.
     // ============================================================
     if (action === 'add-extra-id') {
-      const access = await requireAuthAndRole(req, tenantId, ['MAIN_ADMIN'])
-      if (access instanceof NextResponse) return access
-
-      const { utr, screenshot } = body
-      if (typeof utr !== 'string' || !utr.trim()) {
-        return NextResponse.json({ error: 'UTR number is required. Enter the transaction reference from your payment app.' }, { status: 400 })
-      }
-      if (typeof screenshot !== 'string' || !screenshot.trim()) {
-        return NextResponse.json({ error: 'Payment screenshot is required.' }, { status: 400 })
-      }
-
-      const subscription = await db.subscription.findUnique({ where: { tenantId: access.tenantId } })
-      if (!subscription) {
-        return NextResponse.json({ error: 'No subscription found' }, { status: 404 })
-      }
-
-      const costPerId = EXTRA_USER_ONE_TIME_FEE
-      const normalizedUtr = utr.trim().toUpperCase()
-
-      // A UTR is a customer-supplied reference, not proof that money reached
-      // Tahigo. Never match it against tenants' bank statements or auto-approve.
-      // Block reuse of a reference already attached to an active/processed queue.
-      const reusedUtr = await db.subscriptionQueue.findFirst({
-        where: {
-          utrNumber: { equals: normalizedUtr, mode: 'insensitive' },
-          status: { in: ['PROOF_SUBMITTED', 'SUCCESS', 'AUTO_APPROVED'] },
-        },
-        select: { id: true },
-      })
-      if (reusedUtr) {
-        return NextResponse.json({ error: 'This UTR has already been submitted. Please check the transaction reference.' }, { status: 409 })
-      }
-
-      // Submission only records a pending request. The purchased entitlement
-      // is granted later by the Super Admin approval transaction.
-      const queueEntry = await db.$transaction(async (tx) => {
-        const entry = await tx.subscriptionQueue.create({
-          data: {
-            tenantId: access.tenantId,
-            baseAmount: costPerId,
-            finalAmount: costPerId,
-            paiseIncrement: 0,
-            planHours: 0,
-            planName: 'Extra ID (Non-View-Only)',
-            status: 'PROOF_SUBMITTED',
-            utrNumber: normalizedUtr,
-            screenshotPath: screenshot,
-            proofSubmittedAt: new Date(),
-          },
-        })
-        await tx.auditLog.create({
-          data: {
-            tenantId: access.tenantId,
-            userId: access.userId,
-            userName: access.user.name,
-            action: 'CREATE',
-            entityType: 'SubscriptionQueue',
-            entityId: entry.id,
-            entityName: 'Extra ID payment proof submitted',
-            changes: JSON.stringify({ costPerId, queueId: entry.id, status: 'PROOF_SUBMITTED' }),
-          },
-        })
-        return entry
-      })
-
-      return NextResponse.json({
-        success: true,
-        autoApproved: false,
-        pendingApproval: true,
-        message: 'Extra ID payment proof submitted. The slot will be activated only after Super Admin verification.',
-        currentMaxUsers: subscription.maxUsersAllowed,
-        cost: costPerId,
-        utr: normalizedUtr,
-        queueId: queueEntry.id,
-      })
+      return NextResponse.json(
+        { error: 'Manual Extra-ID payments are disabled. Purchase an Extra ID through Razorpay checkout.' },
+        { status: 410 }
+      )
     }
 
     // ============================================================
