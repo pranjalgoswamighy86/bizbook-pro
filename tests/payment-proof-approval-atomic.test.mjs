@@ -59,7 +59,7 @@ test('legacy payment-proof upload and download endpoints always return 410', () 
 test('legacy direct recharge action is retired without granting subscription credit', () => {
   const route = readFileSync('src/app/api/subscription/route.ts', 'utf8')
   const start = route.indexOf("if (action === 'recharge')")
-  const end = route.indexOf("if (action === 'use-time')", start)
+  const end = route.indexOf("// LOG-USAGE", start)
   assert.ok(start >= 0 && end > start, 'legacy recharge action should return a retired response')
   const recharge = route.slice(start, end)
   assert.match(recharge, /status: 410/)
