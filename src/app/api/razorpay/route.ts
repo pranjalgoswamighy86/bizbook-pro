@@ -308,27 +308,43 @@ export async function POST(req: NextRequest) {
       }
 
       const verifiedPlanHours = order.notes?.planHours ? Number(order.notes.planHours) : null
-      const verifiedPurpose = order.notes?.purpose || 'subscription'
+      const verifiedPurpose = order.notes?.purpose
       const basePrice = Number(order.notes?.basePrice)
       const surcharge = Number(order.notes?.surcharge || 0)
       const gatewayFee = Number(order.notes?.rzpFee)
       const gatewayFeeTax = Number(order.notes?.rzpGst)
-      const expectedAmount = Math.round((basePrice + surcharge + gatewayFee + gatewayFeeTax) * 100)
+
+      // Fail closed for missing or unknown purchase types. Do not silently
+      // reinterpret legacy/modified order notes as a subscription purchase.
+      if (verifiedPurpose !== 'subscription' && verifiedPurpose !== 'extra-id') {
+        return NextResponse.json({ error: 'Razorpay order has an unknown purchase type. No entitlement was credited.' }, { status: 409 })
+      }
+
+      if (verifiedPurpose === 'subscription') {
+        const plan = verifiedPlanHours ? PLANS[verifiedPlanHours] : null
+        const allowedSurcharges = plan ? [0, Math.round(plan.discountAmount * 0.15)] : []
+        if (!plan || basePrice !== plan.discountAmount || !allowedSurcharges.includes(surcharge)) {
+          return NextResponse.json({ error: 'Razorpay order does not match an approved server-priced subscription plan.' }, { status: 409 })
+        }
+      } else if (basePrice !== 149 || surcharge !== 0) {
+        return NextResponse.json({ error: 'Extra-ID orders must use the fixed ₹149 price with no plan surcharge.' }, { status: 409 })
+      }
+
+      // Recalculate the 2% gateway fee and 18% GST on that fee from the
+      // validated server price. Order notes are checked, never trusted alone.
+      const expectedGatewayFee = Math.round((basePrice + surcharge) * 0.02 * 100) / 100
+      const expectedGatewayFeeTax = Math.round(expectedGatewayFee * 0.18 * 100) / 100
+      const expectedAmount = Math.round((basePrice + surcharge + expectedGatewayFee + expectedGatewayFeeTax) * 100)
       if (
         !Number.isFinite(expectedAmount) ||
         expectedAmount <= 0 ||
         expectedAmount !== Number(order.amount) ||
-        !Number.isFinite(basePrice) ||
         !Number.isFinite(gatewayFee) ||
-        !Number.isFinite(gatewayFeeTax)
+        !Number.isFinite(gatewayFeeTax) ||
+        gatewayFee !== expectedGatewayFee ||
+        gatewayFeeTax !== expectedGatewayFeeTax
       ) {
-        return NextResponse.json({ error: 'Razorpay order amount does not match the server-created purchase details. No entitlement was credited.' }, { status: 409 })
-      }
-      if (verifiedPurpose === 'subscription' && (!verifiedPlanHours || !PLANS[verifiedPlanHours])) {
-        return NextResponse.json({ error: 'Razorpay order does not contain a valid server-created plan.' }, { status: 400 })
-      }
-      if (verifiedPurpose === 'extra-id' && Number(order.amount) <= 0) {
-        return NextResponse.json({ error: 'Invalid Extra-ID order amount.' }, { status: 400 })
+        return NextResponse.json({ error: 'Razorpay order amount or gateway fees do not match the approved server pricing. No entitlement was credited.' }, { status: 409 })
       }
 
       // Payment verified — find subscription
