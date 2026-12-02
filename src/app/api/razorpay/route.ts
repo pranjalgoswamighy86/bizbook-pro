@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
+import { requireAuthAndRole } from '@/lib/api-helpers'
 import crypto from 'crypto'
 import Razorpay from 'razorpay'
 
@@ -236,20 +236,36 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Invalid payment signature. Payment verification failed.' }, { status: 400 })
       }
 
-      // v6.30.3: SECURITY FIX #1 — IDEMPOTENCY (prevents replay/double-credit).
-      //
-      // PREVIOUS BUG: verify-payment had no dedup on razorpayPaymentId. A
-      // double-clicked client, network retry, or replay of the same
-      // {razorpayOrderId, razorpayPaymentId, razorpaySignature, planHours}
-      // body would credit the wallet AGAIN. The v6.29.7 atomic increment
-      // prevents lost-update RACES but does NOT prevent DUPLICATE
-      // application of the same payment.
-      //
-      // FIX: check if this razorpayPaymentId was already credited (stored in
-      // Recharge.paymentRef). If yes, return success with the existing
-      // subscription state — idempotent. This matches how Razorpay webhooks
-      // are meant to be processed (though this app uses client-driven
-      // verify-payment, not a webhook).
+      // Database-enforced idempotency ledger. Unlike a read-before-write check,
+      // unique paymentId/orderId constraints serialize concurrent verification
+      // attempts across requests, workers, and tenants.
+      const existingReceipt = await db.razorpayPaymentReceipt.findFirst({
+        where: { OR: [{ paymentId: razorpayPaymentId }, { orderId: razorpayOrderId }] },
+      })
+      if (existingReceipt) {
+        if (existingReceipt.tenantId !== tenantId) {
+          return NextResponse.json({ error: 'This payment reference belongs to a different account.' }, { status: 403 })
+        }
+        if (existingReceipt.paymentId !== razorpayPaymentId || existingReceipt.orderId !== razorpayOrderId) {
+          return NextResponse.json({ error: 'This Razorpay order or payment is already linked to a different transaction.' }, { status: 409 })
+        }
+        const sub = await db.subscription.findUnique({ where: { id: existingReceipt.subscriptionId } })
+        return NextResponse.json({
+          success: true,
+          message: 'Payment already processed (idempotent).',
+          idempotent: true,
+          subscription: sub ? {
+            planHours: sub.planHours,
+            planName: sub.planName,
+            remainingHours: Math.floor(sub.remainingSeconds / 3600),
+            status: sub.status,
+            maxUsersAllowed: sub.maxUsersAllowed,
+          } : null,
+        })
+      }
+
+      // Compatibility check for Razorpay payments credited before the receipt
+      // ledger was introduced. New credits always create the unique receipt.
       const existingRecharge = await db.recharge.findFirst({
         where: { paymentRef: razorpayPaymentId },
         select: { id: true, planHours: true, planName: true, subscriptionId: true, subscription: { select: { tenantId: true } } },
@@ -261,7 +277,7 @@ export async function POST(req: NextRequest) {
         const sub = await db.subscription.findUnique({ where: { id: existingRecharge.subscriptionId } })
         return NextResponse.json({
           success: true,
-          message: `Payment already processed (idempotent). Plan: ${existingRecharge.planName}.`,
+          message: `Payment already processed (legacy idempotent record). Plan: ${existingRecharge.planName}.`,
           idempotent: true,
           subscription: sub ? {
             planHours: sub.planHours,
@@ -347,141 +363,186 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Razorpay order amount or gateway fees do not match the approved server pricing. No entitlement was credited.' }, { status: 409 })
       }
 
-      // Payment verified — find subscription
-      let subscription = await db.subscription.findUnique({ where: { tenantId } })
+      // Payment verified — find subscription. The receipt, entitlement,
+      // recharge history, and audit log are committed as one transaction.
+      const subscription = await db.subscription.findUnique({ where: { tenantId } })
       if (!subscription) {
         return NextResponse.json({ error: 'No subscription found' }, { status: 404 })
       }
 
-      // ============================================================
-      // EXTRA-ID purchase: increment maxUsersAllowed, no hours added
-      // ============================================================
-      if (verifiedPurpose === 'extra-id') {
-        const currentMax = subscription.maxUsersAllowed ?? 3
-        subscription = await db.subscription.update({
-          where: { id: subscription.id },
-          data: { maxUsersAllowed: currentMax + 1 },
-        })
+      let applied: { subscription: typeof subscription; newMaxUsers?: number }
+      try {
+        applied = await db.$transaction(async (tx) => {
+          // Reserve both globally unique Razorpay identifiers first. If any
+          // later write fails, this receipt reservation rolls back with it.
+          await tx.razorpayPaymentReceipt.create({
+            data: {
+              paymentId: razorpayPaymentId,
+              orderId: razorpayOrderId,
+              tenantId,
+              subscriptionId: subscription.id,
+              purpose: verifiedPurpose,
+              amountPaise: Number(order.amount),
+              planHours: verifiedPurpose === 'subscription' ? verifiedPlanHours : null,
+            },
+          })
 
-        await db.recharge.create({
-          data: {
-            subscriptionId: subscription.id,
-            planHours: 0,
-            planName: 'Extra ID (One-time)',
-            mrp: 149,
-            discountPercent: 0,
-            discountAmount: 149,
-            totalSeconds: 0,
-            paymentMode: 'RAZORPAY',
-            paymentRef: razorpayPaymentId,
-            status: 'COMPLETED',
-          },
-        })
+          if (verifiedPurpose === 'extra-id') {
+            // maxUsersAllowed is nullable for legacy subscriptions. Initialize
+            // NULL to the existing default (3) atomically; otherwise increment
+            // in SQL so simultaneous purchases cannot overwrite one another.
+            const initialized = await tx.subscription.updateMany({
+              where: { id: subscription.id, maxUsersAllowed: null },
+              data: { maxUsersAllowed: 4 },
+            })
+            const updatedSubscription = initialized.count === 1
+              ? await tx.subscription.findUniqueOrThrow({ where: { id: subscription.id } })
+              : await tx.subscription.update({
+                  where: { id: subscription.id },
+                  data: { maxUsersAllowed: { increment: 1 } },
+                })
 
-        await writeAuditLog({
-          tenantId,
-          userId: access.userId,
-          userName: access.user.name,
-          action: 'CREATE',
-          entityType: 'ExtraId',
-          entityName: `Extra ID added (Razorpay: ${razorpayPaymentId})`,
-          changes: { newMaxUsers: currentMax + 1, paymentId: razorpayPaymentId, orderId: razorpayOrderId },
-        })
+            await tx.recharge.create({
+              data: {
+                subscriptionId: updatedSubscription.id,
+                planHours: 0,
+                planName: 'Extra ID (One-time)',
+                mrp: 149,
+                discountPercent: 0,
+                discountAmount: 149,
+                totalSeconds: 0,
+                paymentMode: 'RAZORPAY',
+                paymentRef: razorpayPaymentId,
+                status: 'COMPLETED',
+              },
+            })
+            await tx.auditLog.create({
+              data: {
+                tenantId,
+                userId: access.userId,
+                userName: access.user.name,
+                action: 'CREATE',
+                entityType: 'ExtraId',
+                entityName: `Extra ID added (Razorpay: ${razorpayPaymentId})`,
+                changes: JSON.stringify({
+                  newMaxUsers: updatedSubscription.maxUsersAllowed,
+                  paymentId: razorpayPaymentId,
+                  orderId: razorpayOrderId,
+                }),
+              },
+            })
+            return {
+              subscription: updatedSubscription,
+              newMaxUsers: updatedSubscription.maxUsersAllowed ?? 4,
+            }
+          }
 
-        return NextResponse.json({
-          success: true,
-          message: `Extra ID activated! Max users now: ${currentMax + 1}. Payment ID: ${razorpayPaymentId}`,
-          subscription: {
-            planHours: subscription.planHours,
-            planName: subscription.planName,
-            remainingHours: Math.floor(subscription.remainingSeconds / 3600),
-            status: subscription.status,
-            maxUsersAllowed: subscription.maxUsersAllowed,
-          },
+          if (!verifiedPlanHours) {
+            throw new Error('Missing verified plan hours')
+          }
+          const plan = PLANS[verifiedPlanHours]
+          if (!plan) {
+            throw new Error('Invalid verified subscription plan')
+          }
+
+          const updatedSubscription = await tx.subscription.update({
+            where: { id: subscription.id },
+            data: {
+              planHours: verifiedPlanHours,
+              planName: plan.name,
+              mrp: plan.mrp,
+              discountPercent: Math.round((plan.discountAmount / plan.mrp) * 100),
+              discountAmount: plan.discountAmount,
+              totalSeconds: { increment: plan.totalSeconds },
+              remainingSeconds: { increment: plan.totalSeconds },
+              status: 'ACTIVE',
+              isFreeTier: false,
+              mainAdminHours: { increment: plan.roleAllocation.MAIN_ADMIN },
+              juniorAdminHours: { increment: plan.roleAllocation.JUNIOR_ADMIN },
+              dataEntryHours: { increment: plan.roleAllocation.DATA_ENTRY },
+            },
+          })
+
+          await tx.recharge.create({
+            data: {
+              subscriptionId: updatedSubscription.id,
+              planHours: verifiedPlanHours,
+              planName: plan.name,
+              mrp: plan.mrp,
+              discountPercent: Math.round((plan.discountAmount / plan.mrp) * 100),
+              discountAmount: plan.discountAmount,
+              totalSeconds: plan.totalSeconds,
+              paymentMode: 'RAZORPAY',
+              paymentRef: razorpayPaymentId,
+              status: 'COMPLETED',
+            },
+          })
+          await tx.auditLog.create({
+            data: {
+              tenantId,
+              userId: access.userId,
+              userName: access.user.name,
+              action: 'CREATE',
+              entityType: 'Recharge',
+              entityName: `${plan.name} (Razorpay: ${razorpayPaymentId})`,
+              changes: JSON.stringify({
+                planHours: verifiedPlanHours,
+                mrp: plan.mrp,
+                paymentId: razorpayPaymentId,
+                orderId: razorpayOrderId,
+              }),
+            },
+          })
+          return { subscription: updatedSubscription }
         })
+      } catch (error: any) {
+        // A concurrent request may win the unique receipt insert while this
+        // transaction waits. Its failed transaction rolls back all credits.
+        if (error?.code === 'P2002') {
+          const winningReceipt = await db.razorpayPaymentReceipt.findFirst({
+            where: { OR: [{ paymentId: razorpayPaymentId }, { orderId: razorpayOrderId }] },
+          })
+          if (winningReceipt) {
+            if (winningReceipt.tenantId !== tenantId) {
+              return NextResponse.json({ error: 'This payment reference belongs to a different account.' }, { status: 403 })
+            }
+            if (
+              winningReceipt.paymentId !== razorpayPaymentId ||
+              winningReceipt.orderId !== razorpayOrderId ||
+              winningReceipt.purpose !== verifiedPurpose ||
+              winningReceipt.amountPaise !== Number(order.amount)
+            ) {
+              return NextResponse.json({ error: 'This Razorpay order or payment is already linked to a different transaction.' }, { status: 409 })
+            }
+            const current = await db.subscription.findUnique({ where: { id: winningReceipt.subscriptionId } })
+            return NextResponse.json({
+              success: true,
+              message: 'Payment already processed (idempotent).',
+              idempotent: true,
+              subscription: current ? {
+                planHours: current.planHours,
+                planName: current.planName,
+                remainingHours: Math.floor(current.remainingSeconds / 3600),
+                status: current.status,
+                maxUsersAllowed: current.maxUsersAllowed,
+              } : null,
+            })
+          }
+        }
+        throw error
       }
-
-      // ============================================================
-      // Default: RECHARGE plan purchase
-      // ============================================================
-      // v6.30.3: use verifiedPlanHours (from Razorpay order notes), not the
-      // client-supplied planHours, to prevent plan-escalation attacks.
-      if (!verifiedPlanHours) {
-        return NextResponse.json({ error: 'Missing planHours' }, { status: 400 })
-      }
-      const plan = PLANS[verifiedPlanHours]
-      if (!plan) {
-        return NextResponse.json({ error: 'Invalid plan' }, { status: 400 })
-      }
-
-      // v6.29.7: CRITICAL FIX — atomic increment (was read-then-write).
-      //
-      // PREVIOUS BUG: `const newRemaining = subscription.remainingSeconds + plan.totalSeconds`
-      // followed by `update({ data: { remainingSeconds: newRemaining } })`.
-      // Two concurrent recharges (e.g., double webhook from Razorpay, or a
-      // recharge racing with an admin top-up) could both read the same
-      // remainingSeconds, both compute the new value, and the second write
-      // would overwrite the first → LOST CREDIT (user pays but doesn't get
-      // their hours). Same bug class as the v6.29.5 wallet decrement race.
-      //
-      // FIX: use Prisma atomic { increment: N } operators for every additive
-      // field (remainingSeconds, totalSeconds, mainAdminHours, etc.). Postgres
-      // executes these as `UPDATE ... SET col = col + N` which is atomic at
-      // the row level — concurrent increments serialize correctly and no
-      // credit is lost. The plain `planHours`/`planName`/`mrp`/`status`/etc.
-      // fields are set values (not additive), so they stay as-is.
-      subscription = await db.subscription.update({
-        where: { id: subscription.id },
-        data: {
-          planHours: verifiedPlanHours, // v6.30.3: verified from Razorpay order notes
-          planName: plan.name,
-          mrp: plan.mrp,
-          discountPercent: Math.round((plan.discountAmount / plan.mrp) * 100),
-          discountAmount: plan.discountAmount,
-          totalSeconds: { increment: plan.totalSeconds },
-          remainingSeconds: { increment: plan.totalSeconds },
-          status: 'ACTIVE',
-          isFreeTier: false,
-          mainAdminHours: { increment: plan.roleAllocation.MAIN_ADMIN },
-          juniorAdminHours: { increment: plan.roleAllocation.JUNIOR_ADMIN },
-          dataEntryHours: { increment: plan.roleAllocation.DATA_ENTRY },
-        },
-      })
-
-      // Create recharge log with payment details
-      await db.recharge.create({
-        data: {
-          subscriptionId: subscription.id,
-          planHours: verifiedPlanHours, // v6.30.3: verified from Razorpay order notes
-          planName: plan.name,
-          mrp: plan.mrp,
-          discountPercent: Math.round((plan.discountAmount / plan.mrp) * 100),
-          discountAmount: plan.discountAmount,
-          totalSeconds: plan.totalSeconds,
-          paymentMode: 'RAZORPAY',
-          paymentRef: razorpayPaymentId,
-          status: 'COMPLETED',
-        },
-      })
-
-      await writeAuditLog({
-        tenantId,
-        userId: access.userId,
-        userName: access.user.name,
-        action: 'CREATE',
-        entityType: 'Recharge',
-        entityName: `${plan.name} (Razorpay: ${razorpayPaymentId})`,
-        changes: { planHours: verifiedPlanHours, mrp: plan.mrp, paymentId: razorpayPaymentId, orderId: razorpayOrderId },
-      })
 
       return NextResponse.json({
         success: true,
-        message: `${plan.name} activated successfully! Payment ID: ${razorpayPaymentId}`,
+        message: verifiedPurpose === 'extra-id'
+          ? `Extra ID activated! Max users now: ${applied.newMaxUsers}.`
+          : `${applied.subscription.planName} activated successfully! Payment ID: ${razorpayPaymentId}`,
         subscription: {
-          planHours: subscription.planHours,
-          planName: subscription.planName,
-          remainingHours: Math.floor(subscription.remainingSeconds / 3600),
-          status: subscription.status,
+          planHours: applied.subscription.planHours,
+          planName: applied.subscription.planName,
+          remainingHours: Math.floor(applied.subscription.remainingSeconds / 3600),
+          status: applied.subscription.status,
+          maxUsersAllowed: applied.subscription.maxUsersAllowed,
         },
       })
     }

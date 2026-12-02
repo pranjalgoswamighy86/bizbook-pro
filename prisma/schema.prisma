@@ -764,6 +764,24 @@ model Subscription {
   usageLogs       UsageLog[]
 }
 
+// Durable, database-enforced idempotency ledger for verified Razorpay payments.
+// Unique payment and order IDs prevent concurrent retries from crediting twice.
+// This is append-only application data; it intentionally has no cascading relation.
+model RazorpayPaymentReceipt {
+  id             String   @id @default(cuid())
+  paymentId      String   @unique
+  orderId        String   @unique
+  tenantId       String
+  subscriptionId String
+  purpose        String
+  amountPaise    Int
+  planHours      Int?
+  createdAt      DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([subscriptionId, createdAt])
+}
+
 model Recharge {
   id              String   @id @default(cuid())
   subscriptionId  String
