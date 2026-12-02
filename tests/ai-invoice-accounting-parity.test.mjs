@@ -40,8 +40,8 @@ test('AI invoice auto-save preserves canonical purchase payment semantics', () =
 
 test('AI invoice auto-save triggers tenant backup only after its transaction commits', () => {
   assert.match(source, /import \{ triggerAutoBackup \} from '@\/lib\/auto-backup'/)
-  const transactionEnd = autoSave.indexOf('})\\n\\n        // Match normal purchase creation')
-  const backupCall = autoSave.indexOf("triggerAutoBackup(authorizedTenantId, 'purchase:create:ai-invoice')")
+  const transactionEnd = source.indexOf('        })\\n\\n        // Match normal purchase creation', autoSaveStart)
+  const backupCall = source.indexOf("triggerAutoBackup(authorizedTenantId, 'purchase:create:ai-invoice')", autoSaveStart)
   assert.ok(transactionEnd >= 0, 'backup call must follow transaction closure')
   assert.ok(backupCall > transactionEnd, 'backup must run after successful transaction commit')
 })
