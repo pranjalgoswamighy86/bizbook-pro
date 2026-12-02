@@ -30,3 +30,10 @@ test('legacy Extra-ID UTR/screenshot purchase endpoint is permanently retired', 
   assert.match(purchase, /Manual Extra-ID payments are disabled/)
   assert.doesNotMatch(purchase, /utr|screenshot|subscriptionQueue\.create|maxUsersAllowed:/i)
 })
+
+test('retired payment-proof review screen is no longer reachable in the app router', () => {
+  const page = readFileSync('src/app/app/page.tsx', 'utf8')
+  const store = readFileSync('src/store/app-store.ts', 'utf8')
+  assert.doesNotMatch(page, /PaymentProofReview|payment-proof-review/)
+  assert.doesNotMatch(store, /payment-proof-review/)
+})
