@@ -627,9 +627,9 @@ add_table(
     [
         ["/api/subscription", "POST", "actions: get-status, recharge, get-plans, create-free-tier"],
         ["/api/razorpay", "POST", "Create order, verify signature (HMAC-SHA256)"],
-        ["/api/upi-checkout", "POST", "UPI checkout verification (3-layer: SMS + IMAP + screenshot)"],
-        ["/api/payment-proof", "POST", "Upload payment screenshot for manual review"],
-        ["/api/payment-proof/review", "POST", "Super-admin reviews payment proofs"],
+        ["/api/upi-checkout", "POST", "Retired legacy UPI checkout (HTTP 410); Razorpay-only"],
+        ["/api/payment-proof", "POST", "Retired screenshot/UTR upload (HTTP 410); Razorpay-only"],
+        ["/api/payment-proof/review", "POST", "Retired manual approval (HTTP 410); Razorpay-only"],
     ],
     col_widths=[4, 2.5, 8.5]
 )
@@ -811,7 +811,7 @@ add_para("Impact: Every quotation silently corrupts inventory counts and inflate
 add_para("Fix plan (not yet implemented): See verification report in chat log around v6.18.0. Requires 5 coordinated changes: skip side-effects in create for quotations, trigger side-effects in confirm-sale, block DATA_ENTRY edits of confirmed sales, update reports to filter by invoiceStatus, fix frontend role gating.")
 
 add_heading("13.2 TypeScript Errors (pre-existing, non-blocking)", level=2)
-add_bullet("src/app/app/page.tsx: 'tds-register' and 'payment-proof-review' not in ViewType union (line 87, 92)")
+add_bullet("src/app/app/page.tsx: 'tds-register' not in ViewType union (payment-proof-review route was retired in v6.35+)")
 add_bullet("src/app/api/ai-smart-search/route.ts: Request vs NextRequest type mismatch")
 add_bullet("src/app/api/autocomplete/route.ts: autocompleteIndex property missing on Prisma client")
 add_bullet("src/components/modules/company-select.tsx: BackupImportDialog missing onOpenChange prop")
