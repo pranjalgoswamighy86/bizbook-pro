@@ -28,5 +28,5 @@ test('legacy Extra-ID UTR/screenshot purchase endpoint is permanently retired', 
   const purchase = route.slice(start, end)
   assert.match(purchase, /status: 410/)
   assert.match(purchase, /Manual Extra-ID payments are disabled/)
-  assert.doesNotMatch(purchase, /utr|screenshot|subscriptionQueue\\.create|maxUsersAllowed:/i)
+  assert.doesNotMatch(purchase, /utr|screenshot|subscriptionQueue\.create|maxUsersAllowed:/i)
 })
