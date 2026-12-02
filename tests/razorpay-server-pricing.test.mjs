@@ -32,7 +32,7 @@ test('subscription pricing is checked against the approved plan table', () => {
 test('price validation completes before any paid entitlement update', () => {
   const route = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
   const validationEnd = route.indexOf('// Payment verified — find subscription')
-  const extraIdCredit = route.indexOf('data: { maxUsersAllowed: currentMax + 1 }')
+  const extraIdCredit = route.indexOf('tx.subscription.updateMany')
   const planCredit = route.indexOf('remainingSeconds: { increment: plan.totalSeconds }')
   assert.ok(validationEnd > 0, 'pricing validation section should exist')
   assert.ok(extraIdCredit > validationEnd, 'Extra-ID credit must happen after validation')
