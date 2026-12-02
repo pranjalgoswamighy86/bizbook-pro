@@ -37,7 +37,7 @@ test('receipt reservation, entitlement, recharge, and audit log share one transa
 })
 
 test('concurrent duplicate payment or order reservations return idempotently after unique conflict', () => {
-  assert.match(route, /paymentId: razorpayPaymentId,\\s*orderId: razorpayOrderId/)
+  assert.match(route, /paymentId: razorpayPaymentId,\s*orderId: razorpayOrderId/)
   assert.match(route, /if \(error\?\.code === 'P2002'\)/)
   assert.match(route, /winningReceipt\.tenantId !== tenantId/)
   assert.match(route, /winningReceipt\.paymentId !== razorpayPaymentId/)
