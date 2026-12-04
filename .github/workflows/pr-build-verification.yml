@@ -97,7 +97,8 @@ jobs:
             src/lib/rbac/enforce-v2.ts \
             src/lib/excel-backup.ts \
             src/lib/master-mobile.ts \
-            src/lib/otp/dispatcher.ts
+            src/lib/otp/dispatcher.ts \\
+            src/lib/rbac/enforce-v2.ts
 
       - name: Full repository lint (required)
         run: npm run lint
