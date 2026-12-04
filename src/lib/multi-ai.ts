@@ -1,7 +1,7 @@
 import axios from 'axios'
-import { normalizeSseNewlines, splitSseFrames, getSseData, resolveLocalLLMTimeoutMs, resolveLocalLLMIdleTimeoutMs } from '@/lib/local-llm-sse'
+import { normalizeSseNewlines, splitSseFrames, getSseData, resolveLocalLLMTimeoutMs, resolveLocalLLMIdleTimeoutMs, relayAbortSignal } from '@/lib/local-llm-sse'
 import { isLocalLLMConfigured as hasLocalLLMConfig, isPrivateLocalLLMBaseUrl, resolveAIProviderMode, type AIProviderMode } from '@/lib/ai-provider-policy'
-export interface AIRequestOptions { jsonMode?: boolean; maxTokens?: number; temperature?: number; systemPrompt?: string; timeoutMs?: number; idleTimeoutMs?: number }
+export interface AIRequestOptions { jsonMode?: boolean; maxTokens?: number; temperature?: number; systemPrompt?: string; timeoutMs?: number; idleTimeoutMs?: number; signal?: AbortSignal }
 export function getAIProviderMode(): AIProviderMode { return resolveAIProviderMode(process.env.AI_PROVIDER_MODE) }
 export function isLocalLLMConfigured(): boolean { return hasLocalLLMConfig(process.env.LOCAL_LLM_BASE_URL, process.env.LOCAL_LLM_MODEL) }
 function getLocalEndpoint(): string {
@@ -55,6 +55,7 @@ export async function streamWithLocalAI(
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }
   if (process.env.LOCAL_LLM_API_KEY) headers.Authorization = `Bearer ${process.env.LOCAL_LLM_API_KEY}`
   const controller = new AbortController()
+  const removeCallerAbortListener = relayAbortSignal(options.signal, controller)
   const timer = setTimeout(() => controller.abort(), timeout)
   let idleTimedOut = false
   let result = ''
@@ -121,11 +122,12 @@ export async function streamWithLocalAI(
   } catch (error: any) {
     const status = Number(error?.status) || 0
     const timedOut = controller.signal.aborted
-    const detail = status ? `HTTP ${status}` : idleTimedOut ? 'idle timeout' : timedOut ? 'timeout' : String(error?.code || error?.name || 'request failed').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40)
+    const detail = status ? `HTTP ${status}` : options.signal?.aborted ? 'cancelled' : idleTimedOut ? 'idle timeout' : timedOut ? 'timeout' : String(error?.code || error?.name || 'request failed').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40)
     console.error('[LocalLLM] Streaming inference failed:', detail)
     throw new Error(`Local LLM streaming failed (${detail}). External providers are disabled.`)
   } finally {
     clearTimeout(timer)
+    removeCallerAbortListener()
     if (reader) await reader.cancel().catch(() => undefined)
   }
 }
