@@ -258,8 +258,8 @@ async function handleFileUpload(req: NextRequest) {
       if (buffer.length > 10000) sourceTruncationWarnings.push('Text source exceeds the 10,000-character AI context limit; later content is not included in the preview.')
       console.log(`[AI-Import] Parsed text: ${buffer.length} bytes`)
     } else if (['pdf'].includes(ext)) {
-      // Extract embedded text first; scanned PDFs are sent as the original
-      // multi-page PDF to Gemini's document-capable inline_data endpoint.
+      // Extract embedded text locally. Scanned PDFs are rejected until a private
+      // page-rendering and OCR pipeline is installed and tested.
       try {
         const pdfParseModule: any = await import('pdf-parse')
         const pdfParse = pdfParseModule.default || pdfParseModule
@@ -289,14 +289,7 @@ async function handleFileUpload(req: NextRequest) {
           if (rejection) {
             return NextResponse.json({ error: rejection.message, code: rejection.code, pageCount }, { status: 422 })
           }
-          console.warn(`[AI-Import] Scanned PDF detected; submitting all ${pageCount} pages to Gemini document vision.`)
-          parsedData = {
-            content: `[Scanned PDF: all ${pageCount} pages are supplied to document vision analysis]`,
-            base64: `data:application/pdf;base64,${buffer.toString('base64')}`,
-            fileName: file.name,
-            numpages: pageCount,
-          }
-          sourceTruncationWarnings.push(`Scanned PDF: all ${pageCount} pages are sent for AI vision analysis. Verify every page in the preview before importing.`)
+          console.warn(`[AI-Import] Scanned PDF rejected; private page rendering/OCR is not configured.`)
         }
       } catch (pdfErr: any) {
         console.error('[AI-Import] PDF parsing failed:', pdfErr)
@@ -304,10 +297,9 @@ async function handleFileUpload(req: NextRequest) {
           error: 'BizBook Pro could not read this PDF. Confirm that it is a valid, non-password-protected PDF and try again.',
         }, { status: 422 })
       }
-    } else if (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(ext)) {
-      // v6.27.5: Image file — convert to base64 data URL for vision analysis.
-      // Pass the FULL data URL through to analyzeWithAI; multi-ai.ts now strips
-      // the prefix correctly per provider (see multi-ai.ts v6.27.5 fix).
+    } else if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+      // Convert supported image files to a data URL. The private vision adapter
+      // validates the MIME type and binary signature before sending to Ollama.
       const base64 = buffer.toString('base64')
       const mimeType = `image/${ext === 'jpg' ? 'jpeg' : ext}`
       parsedData = { base64: `data:${mimeType};base64,${base64}`, fileName: file.name, mimeType }
@@ -337,7 +329,7 @@ async function handleFileUpload(req: NextRequest) {
       }
     } else {
       return NextResponse.json({
-        error: `Unsupported file type: .${ext}. Supported: xlsx, xls, csv, tsv, json, txt, pdf, png, jpg, xml, docx`,
+        error: `Unsupported file type: .${ext}. Supported: xlsx, xls, csv, tsv, json, txt, pdf, png, jpg, jpeg, webp, xml, docx`,
       }, { status: 400 })
     }
   } catch (parseError: any) {
@@ -462,8 +454,8 @@ RULES:
 - Confidence is a number between 0 and 1 (e.g., 0.85 for 85% confident).
 - If you cannot determine the document type, use "unknown" and put data in the most likely module.
 - Do NOT wrap the JSON in markdown code fences. Return raw JSON only.`
-    } else if (dataType === 'image' || (dataType === 'pdf' && parsedData?.base64)) {
-      // Vision AI for images and scanned PDFs. Gemini receives the original PDF so it can inspect every page.
+    } else if (dataType === 'image') {
+      // Private Ollama vision model analyzes a validated image data URL.
       prompt = `Analyze every page of this business document/image and extract:
 1. Document type (invoice, receipt, purchase order, etc.)
 2. Key fields (invoice number, date, party name, items, amounts, tax)

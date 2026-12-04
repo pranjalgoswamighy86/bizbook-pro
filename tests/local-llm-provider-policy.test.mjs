@@ -45,9 +45,10 @@ test('external modes and fallback are rejected rather than silently routing to h
   }
 })
 
-test('image inputs fail closed with an explicit text-only capability message', () => {
-  assert.ok(source.includes('if (imageBase64)'))
-  assert.ok(source.includes('private Local LLM is text-only'))
+test('image inputs require validated payloads and an explicitly configured private vision model', () => {
+  assert.ok(source.includes('if (imageBase64 && !visionImage)'))
+  assert.ok(source.includes('LOCAL_LLM_VISION_MODEL'))
+  assert.ok(source.includes('getLocalLlmVisionImagePayload(imageBase64)'))
   assert.ok(source.includes('no external AI provider will receive this file'))
 })
 
