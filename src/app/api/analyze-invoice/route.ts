@@ -9,6 +9,7 @@ import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { execFile } from 'child_process'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
+import { MAX_LOCAL_VISION_IMAGE_BYTES } from '@/lib/ai-import-file-policy'
 
 const MAX_INVOICE_BYTES = 10 * 1024 * 1024
 const MAX_REQUEST_BYTES = 14 * 1024 * 1024
@@ -131,17 +132,26 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invoice file is invalid or exceeds the 10 MB size limit.' }, { status: 413 })
     }
 
-    if (invoiceMatch[1] !== 'application/pdf') {
-      return NextResponse.json({ error: 'Image invoice analysis is unavailable because the private Local LLM is text-only. No external AI provider was used. Upload a searchable PDF instead.' }, { status: 415 })
-    }
     let pdfText = ''
-    try { pdfText = await extractPdfText(invoiceMatch[2]) }
-    catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Unable to extract searchable PDF text.' }, { status: 415 }) }
-    if (!pdfText.trim()) return NextResponse.json({ error: 'This PDF contains no searchable text. Scanned PDFs require a private vision-capable model and cannot be sent to an external provider.' }, { status: 415 })
-    const prompt = `Extract invoice information from the supplied searchable PDF text. Return only valid JSON:
+    let prompt = ''
+    let imageDataUrl: string | undefined
+    if (invoiceMatch[1] !== 'application/pdf') {
+      if (invoiceBuffer.byteLength > MAX_LOCAL_VISION_IMAGE_BYTES) {
+        return NextResponse.json({ error: 'Invoice images must be 5 MB or smaller for private visual analysis.' }, { status: 413 })
+      }
+      imageDataUrl = invoiceImage
+      prompt = `Inspect this invoice image and extract only the visible printed information. Return only valid JSON:
+{"invoiceNumber":"","date":"YYYY-MM-DD","supplierName":"","supplierAddress":"","supplierGST":"","subtotal":0,"totalTax":0,"totalAmount":0,"items":[{"name":"","category":"","hsn":"","unit":"PCS","qty":0,"rate":0,"gstPercent":0,"taxAmount":0,"mrp":0,"discount":0}]}
+Read small text carefully. If a field is unreadable or absent, use an empty string or zero and do not guess. Copy printed totals exactly. Flag uncertainty in a concise field only if the schema permits; never invent values. JSON only.`
+    } else {
+      try { pdfText = await extractPdfText(invoiceMatch[2]) }
+      catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Unable to extract searchable PDF text.' }, { status: 415 }) }
+      if (!pdfText.trim()) return NextResponse.json({ error: 'This PDF contains no searchable text. Scanned PDFs require a private page-rendering and OCR pipeline and cannot be sent to a hosted provider.' }, { status: 415 })
+      prompt = `Extract invoice information from the supplied searchable PDF text. Return only valid JSON:
 {"invoiceNumber":"","date":"YYYY-MM-DD","supplierName":"","supplierAddress":"","supplierGST":"","subtotal":0,"totalTax":0,"totalAmount":0,"items":[{"name":"","category":"","hsn":"","unit":"PCS","qty":0,"rate":0,"gstPercent":0,"taxAmount":0,"mrp":0,"discount":0}]}
 Copy printed invoice totals exactly; do not invent missing values. Use empty strings or zero for unknown fields. Extract only values present in the document. JSON only.`
-    const aiResult = await analyzeWithAI(prompt, pdfText, undefined, { jsonMode: true, maxTokens: 4000 })
+    }
+    const aiResult = await analyzeWithAI(prompt, pdfText || undefined, imageDataUrl, { jsonMode: true, maxTokens: 4000 })
     const content = aiResult.result
     console.log('[analyze-invoice] Local LLM response length:', content.length)
 
