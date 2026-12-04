@@ -329,7 +329,7 @@ async function handleFileUpload(req: NextRequest) {
       }
     } else {
       return NextResponse.json({
-        error: `Unsupported file type: .${ext}. Supported: xlsx, xls, csv, tsv, json, txt, pdf, png, jpg, xml, docx`,
+        error: `Unsupported file type: .${ext}. Supported: xlsx, xls, csv, tsv, json, txt, pdf, png, jpg, jpeg, webp, xml, docx`,
       }, { status: 400 })
     }
   } catch (parseError: any) {
