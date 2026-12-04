@@ -17,3 +17,7 @@ test('AI-import sale deductions are conditional database updates, not stale read
   assert.match(route, /if \(changed\.count !== 1\)/)
   assert.doesNotMatch(route, /const newStock = existingItem\.currentStock - qty/)
 })
+
+test('AI-import fails closed when a BOM ingredient is missing, deleted, or outside the tenant', () => {
+  assert.match(route, /if \(!rawItem\) \{[\s\S]*BOM ingredient[\s\S]*aborted safely/)
+})

@@ -1008,6 +1008,9 @@ async function syncInventoryForImportedSale(tx: any, tenantId: string, items: an
             const rawItem = await tx.inventoryItem.findFirst({
               where: { id: ingredient.inventoryItemId, tenantId, isDeleted: false },
             })
+            if (!rawItem) {
+              throw new Error(`BOM ingredient "${ingredient.inventoryItemId}" is missing, deleted, or outside this tenant. The finished-product sale was aborted safely.`)
+            }
             if (rawItem) {
               const qtyNeeded = ingredient.quantity * qty
               const changed = await tx.inventoryItem.updateMany({
