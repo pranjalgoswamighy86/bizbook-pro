@@ -30,3 +30,12 @@ test('AI valuation route is implemented and uses soft-delete client and auth ten
   assert.match(route, /select: \{ amount: true \}/)
   assert.doesNotMatch(route, /No search query provided/)
 })
+
+test('help chat aborts inference and does not start ticket persistence after stream cancellation', () => {
+  const route = readRoute('src/app/api/help-chat/route.ts')
+  assert.match(route, /signal: abortController\.signal/)
+  assert.match(route, /cancel\(\)\s*\{\s*streamCancelled = true\s*abortController\.abort\(\)/)
+  assert.match(route, /start\(controller\)\s*\{[\s\S]*?void \(async \(\) =>/)
+  assert.match(route, /if \(streamCancelled \|\| abortController\.signal\.aborted\) return\s+await db\.helpSupportTicket\.create/)
+  assert.match(route, /removeRequestAbortListener\(\)/)
+})
