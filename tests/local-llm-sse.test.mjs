@@ -6,7 +6,33 @@ import { readFileSync } from 'node:fs'
 const helpChatRoute = readFileSync('src/app/api/help-chat/route.ts', 'utf8')
 
 test('normalizes CRLF and CR line endings', () => {
-  assert.equal(normalizeSseNewlines('data: one\r\n\r\ndata: two\r'), 'data: one\n\ndata: two\n')
+  assert.equal(normalizeSseNewlines('data: one\r\n\r\ndata: two\r', true), 'data: one\n\ndata: two\n')
+})
+
+test('preserves CRLF split across chunks while parsing multiline SSE data', () => {
+  let pending = ''
+  const frames = []
+
+  for (const chunk of ['data: {"x":\r', '\ndata: 1}\r', '\n\r', '\n']) {
+    pending += chunk
+    pending = normalizeSseNewlines(pending)
+    const result = splitSseFrames(pending)
+    frames.push(...result.frames)
+    pending = result.remainder
+  }
+
+  pending = normalizeSseNewlines(pending, true)
+  const final = splitSseFrames(pending)
+  frames.push(...final.frames)
+
+  assert.equal(frames.length, 1)
+  assert.equal(getSseData(frames[0]), '{"x":\n1}')
+  assert.equal(final.remainder, '')
+})
+
+test('normalizes a trailing CR when the SSE stream is finalized', () => {
+  assert.equal(normalizeSseNewlines('data: final\r'), 'data: final\r')
+  assert.equal(normalizeSseNewlines('data: final\r', true), 'data: final\n')
 })
 
 test('splits complete frames and preserves incomplete tail', () => {
