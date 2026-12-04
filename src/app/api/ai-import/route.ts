@@ -297,10 +297,9 @@ async function handleFileUpload(req: NextRequest) {
           error: 'BizBook Pro could not read this PDF. Confirm that it is a valid, non-password-protected PDF and try again.',
         }, { status: 422 })
       }
-    } else if (['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(ext)) {
-      // v6.27.5: Image file — convert to base64 data URL for vision analysis.
-      // Pass the FULL data URL through to analyzeWithAI; multi-ai.ts now strips
-      // the prefix correctly per provider (see multi-ai.ts v6.27.5 fix).
+    } else if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+      // Convert supported image files to a data URL. The private vision adapter
+      // validates the MIME type and binary signature before sending to Ollama.
       const base64 = buffer.toString('base64')
       const mimeType = `image/${ext === 'jpg' ? 'jpeg' : ext}`
       parsedData = { base64: `data:${mimeType};base64,${base64}`, fileName: file.name, mimeType }
