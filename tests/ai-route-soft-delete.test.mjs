@@ -39,3 +39,12 @@ test('help chat aborts inference and does not start ticket persistence after str
   assert.match(route, /if \(streamCancelled \|\| abortController\.signal\.aborted\) return\s+await db\.helpSupportTicket\.create/)
   assert.match(route, /removeRequestAbortListener\(\)/)
 })
+
+test('genuine Local LLM failures still save a support fallback ticket', () => {
+  const route = readRoute('src/app/api/help-chat/route.ts')
+  assert.match(route, /aiFailed = true/)
+  assert.match(route, /provider = 'Support fallback'/)
+  assert.match(route, /emit\('fallback', \{ response \}\)/)
+  assert.match(route, /needsHumanSupport = aiFailed \|\| escalationRequested \|\| humanReviewRequested/)
+  assert.match(route, /await db\.helpSupportTicket\.create\(/)
+})
