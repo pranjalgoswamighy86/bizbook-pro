@@ -94,10 +94,10 @@ jobs:
             src/components/modules/super-admin-subscriptions.tsx \
             src/lib/auto-backup.ts \
             src/lib/auth/workspace-resolver.ts \
-            src/lib/rbac/enforce-v2.ts \
+            src/lib/debug-guard.ts \
             src/lib/excel-backup.ts \
             src/lib/master-mobile.ts \
-            src/lib/otp/dispatcher.ts \\
+            src/lib/otp/dispatcher.ts \
             src/lib/rbac/enforce-v2.ts
 
       - name: Full repository lint (required)
