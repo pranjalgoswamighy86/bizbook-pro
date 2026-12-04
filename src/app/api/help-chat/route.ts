@@ -210,7 +210,7 @@ export async function POST(req: NextRequest) {
         let aiFailed = false
         const emit = (event: string, data: unknown) => controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
         try {
-          const result = await streamWithLocalAI(prompt, { maxTokens: 220, temperature: 0.1, systemPrompt: BIZBOOK_SYSTEM_PROMPT, timeoutMs: 45000, idleTimeoutMs: 15000 }, token => {
+          const result = await streamWithLocalAI(prompt, { maxTokens: 220, temperature: 0.1, systemPrompt: BIZBOOK_SYSTEM_PROMPT, timeoutMs: 120000, idleTimeoutMs: 30000 }, token => {
             response += token
             emit('token', { token })
           })
