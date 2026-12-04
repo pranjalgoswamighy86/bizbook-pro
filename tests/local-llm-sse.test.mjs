@@ -96,5 +96,5 @@ test('local LLM timeout helpers enforce safe total and idle bounds', () => {
 })
 
 test('help chat allows the full bounded local inference and idle window', () => {
-  assert.match(helpChatRoute, /timeoutMs: 120000, idleTimeoutMs: 30000/)
+  assert.match(helpChatRoute, /timeoutMs:\s*120000,\s*idleTimeoutMs:\s*30000/)
 })
