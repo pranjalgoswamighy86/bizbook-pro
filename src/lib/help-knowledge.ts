@@ -45,7 +45,7 @@ export const HELP_FAQS = [
   },
   {
     q: 'How does AI Smart Import work?',
-    a: 'Open AI Smart Import and upload a supported CSV, TSV, Excel, JSON, searchable PDF, text, XML or Word file. The private Local LLM is text-only: image files and scanned PDFs are not supported because OCR is unavailable. Review the detected records, warnings and confidence before selecting modules and importing. AI output is a draft: verify names, dates, quantities, GST rates and totals before committing it.',
+    a: 'Open AI Smart Import and upload a supported CSV, TSV, Excel, JSON, searchable PDF, PNG, JPEG, WebP, text, XML or Word file. PNG/JPEG/WebP images are analyzed by the private vision model when `LOCAL_LLM_VISION_MODEL` is installed and configured. Scanned PDFs remain unsupported until private page rendering and OCR are available. Review the detected records, warnings and confidence before selecting modules and importing. AI output is a draft: verify names, dates, quantities, GST rates and totals before committing it.',
     keywords: ['ai', 'smart import', 'import', 'csv', 'excel', 'pdf', 'upload'],
   },
   {
@@ -65,7 +65,7 @@ export const HELP_FAQS = [
   },
   {
     q: 'Can I import a scanned PDF with AI Smart Import?',
-    a: 'Only searchable PDFs with extractable embedded text are supported. Scanned or image-only PDFs are rejected because the private Local LLM is text-only and OCR is not available; image files are also unsupported. A searchable PDF may contain up to 20 pages and 30,000 characters of extracted text, and the upload limit is 1 MB. If the text is truncated, split the document or use a searchable export. Review the extracted text and every preview warning before importing.',
+    a: 'Searchable PDFs with extractable embedded text and PNG/JPEG/WebP images are supported. Scanned or image-only PDFs are still rejected because the private page-rendering and OCR pipeline is not yet available. The AI Smart Import upload limit is 1 MB; searchable PDFs may contain up to 20 pages and 30,000 characters of extracted text. If text is truncated, split the document or use a searchable export. Review the extracted text and every preview warning before importing.',
     keywords: ['scanned', 'pdf', 'ocr', 'image', 'pages', 'ai import'],
   },
   {
@@ -173,7 +173,7 @@ export const HELP_GUIDES = [
     icon: 'lightbulb',
     title: 'Use AI Smart Import safely',
     steps: [
-      'Open AI Smart Import and upload a supported CSV, TSV, Excel, JSON, searchable PDF, text, XML or Word file; image files and scanned PDFs are not supported',
+      'Open AI Smart Import and upload a supported CSV, TSV, Excel, JSON, searchable PDF, PNG, JPEG, WebP, text, XML or Word file; scanned PDFs are not supported',
       'Choose the closest document category, or leave auto-detect selected',
       'Wait for analysis and inspect the detected type, confidence and warnings',
       'Check every row shown in the preview, especially dates, quantities, GST and totals',
@@ -226,7 +226,7 @@ export const HELP_GUIDES = [
     steps: [
       'Open AI Smart Import and read every warning before confirming an import',
       'Keep the file within the 1 MB and 5,000-row limits; inspect row-level extracted, ignored, ambiguous and failed results instead of assuming a partial preview is complete',
-      'Use searchable PDFs only; scanned/image-only PDFs and image files are rejected because OCR is unavailable. Keep searchable PDFs within 20 pages, 30,000 extracted characters and the 1 MB upload limit; check the truncation warning and extracted text',
+      'Use searchable PDFs or PNG/JPEG/WebP images; scanned/image-only PDFs remain unsupported until private OCR is available. Keep searchable PDFs within 20 pages, 30,000 extracted characters and the 1 MB upload limit; check the truncation warning and extracted text',
       'Review failed-record messages and correct missing dates, party names, item descriptions, quantities, rates and totals in the source or preview',
       'Check duplicate and stock warnings before retrying so that successful records are not imported twice',
       'Create or confirm a recent backup before a large re-import',
