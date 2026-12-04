@@ -218,7 +218,7 @@ export async function POST(req: NextRequest) {
         const emit = (event: string, data: unknown): boolean => {
           if (streamCancelled || abortController.signal.aborted) return false
           try {
-            controller.enqueue(encoder.encode(`event: ${event}\\ndata: ${JSON.stringify(data)}\\n\\n`))
+            controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
             return true
           } catch {
             streamCancelled = true
