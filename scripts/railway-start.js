@@ -137,10 +137,10 @@ try {
     }
     await prisma.$disconnect();
     runTenantProtectionCheck();
-    runAutoRepair(); // v6.12: Auto-repair corrupted owner roles + consolidate wallets
+    runAutoRepairIfEnabled();
     runStartupBackup();
     cleanupLoginAttempts(); // v6.21.0: Clean old login attempts for rate limiting
-    runSubscriptionDedup(); // v6.24.0: One-time dedup of duplicate subscriptions
+    runSubscriptionDedupIfEnabled();
     startServer();
   }).catch((err) => {
     console.log('⚠️ Seed check failed:', err.message);
@@ -159,6 +159,24 @@ try {
   cleanupLoginAttempts();
   runSubscriptionDedup();
   startServer();
+}
+
+// Destructive subscription/role repairs are opt-in, never implicit at deploy time.
+// Enable only for a reviewed maintenance window with a verified backup.
+function runAutoRepairIfEnabled() {
+  if (process.env.ENABLE_STARTUP_DATA_REPAIR !== 'true') {
+    console.log('[AUTO-REPAIR] Skipped: ENABLE_STARTUP_DATA_REPAIR is not explicitly true.');
+    return;
+  }
+  runAutoRepair();
+}
+
+function runSubscriptionDedupIfEnabled() {
+  if (process.env.ENABLE_STARTUP_SUBSCRIPTION_DEDUP !== 'true') {
+    console.log('[DEDUP] Skipped: ENABLE_STARTUP_SUBSCRIPTION_DEDUP is not explicitly true.');
+    return;
+  }
+  runSubscriptionDedup();
 }
 
 // === v6.12: Auto-Repair Corrupted Data ===
