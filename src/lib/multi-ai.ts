@@ -17,7 +17,7 @@ export async function analyzeWithAI(prompt: string, context?: string, imageBase6
   if (getAIProviderMode() !== 'local-only') throw new Error('Only local-only AI mode is supported. External AI providers are disabled.')
   const endpoint = getLocalEndpoint(), model = (process.env.LOCAL_LLM_MODEL || '').trim()
   const visionImage = imageBase64 ? getLocalLlmVisionImagePayload(imageBase64) : null
-  if (imageBase64 && !visionImage) throw new Error('Unsupported or invalid image. Use a PNG, JPEG, or WebP image no larger than 1 MB.')
+  if (imageBase64 && !visionImage) throw new Error('Unsupported or invalid image. Use a PNG, JPEG, or WebP image no larger than 5 MB.')
   const visionModel = (process.env.LOCAL_LLM_VISION_MODEL || '').trim()
   if (visionImage && !visionModel) throw new Error('Private visual analysis is not configured. Set LOCAL_LLM_VISION_MODEL to an installed Ollama vision model; no external AI provider will receive this file.')
   const activeModel = visionImage ? visionModel : model
