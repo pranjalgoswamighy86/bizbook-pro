@@ -1082,10 +1082,18 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
       },
     })
     if (existingItem) {
+      // Optimistic stock guard: only apply this purchase if the stock snapshot
+      // is still current. Concurrent purchase/sale writes cause this record to
+      // fail and roll back instead of overwriting a newer stock quantity.
       const newStock = existingItem.currentStock + qty
       const effPrice = rate > 0 ? rate : existingItem.purchasePrice
-      await tx.inventoryItem.update({
-        where: { id: existingItem.id },
+      const changed = await tx.inventoryItem.updateMany({
+        where: {
+          id: existingItem.id,
+          tenantId,
+          isDeleted: false,
+          currentStock: existingItem.currentStock,
+        },
         data: {
           currentStock: newStock,
           value: roundTo2(newStock * effPrice),
@@ -1094,6 +1102,9 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
           ...(item.category && !existingItem.category ? { category: item.category } : {}),
         },
       })
+      if (changed.count !== 1) {
+        throw new Error(`PURCHASE_STOCK_CONFLICT: "${item.name}" changed during import. Refresh and retry this purchase.`)
+      }
     } else {
       await tx.inventoryItem.create({
         data: {

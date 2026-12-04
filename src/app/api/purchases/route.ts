@@ -110,7 +110,7 @@ export async function POST(req: NextRequest) {
         // Load tenant inventory once per purchase, not once per line item.
         // Keep this local snapshot in sync so repeated lines for the same item
         // accumulate stock and newly created items are reused by later lines.
-        const allItems = await tx.inventoryItem.findMany({ where: { tenantId } })
+        const allItems = await tx.inventoryItem.findMany({ where: { tenantId, isDeleted: false } })
         for (const item of items) {
           if (!item.name || !item.qty || item.qty <= 0) continue
 
@@ -126,8 +126,16 @@ export async function POST(req: NextRequest) {
             // BUG FIX: Inventory value should use purchase price (cost excluding GST,
             // since GST Input Credit is claimed separately in journal entry)
             const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
-            await tx.inventoryItem.update({
-              where: { id: existingItem.id },
+            // Optimistic stock guard: a concurrent inventory write invalidates
+            // this snapshot. Abort the whole purchase transaction rather than
+            // replacing a newer quantity with a stale calculated value.
+            const stockUpdate = await tx.inventoryItem.updateMany({
+              where: {
+                id: existingItem.id,
+                tenantId,
+                isDeleted: false,
+                currentStock: existingItem.currentStock,
+              },
               data: {
                 currentStock: newStock,
                 value: roundTo2(newStock * purchasePrice),
@@ -138,6 +146,9 @@ export async function POST(req: NextRequest) {
                 ...(item.mrp && (!existingItem.mrp || existingItem.mrp === 0) ? { mrp: item.mrp } : {}),
               }
             })
+            if (stockUpdate.count !== 1) {
+              throw new Error(`PURCHASE_STOCK_CONFLICT: "${item.name}" changed during purchase. Refresh and retry.`)
+            }
             // Reflect this line's values for duplicate lines in the same purchase.
             existingItem.currentStock = newStock
             existingItem.value = roundTo2(newStock * purchasePrice)
