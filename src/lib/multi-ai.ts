@@ -107,12 +107,14 @@ export async function streamWithLocalAI(
       let chunk: ReadableStreamReadResult<Uint8Array>
       try { chunk = await Promise.race([read, idleGuard]) } finally { if (idleTimer) clearTimeout(idleTimer) }
       if (chunk.done) break
-      pending += normalizeSseNewlines(decoder.decode(chunk.value, { stream: true }))
+      pending += decoder.decode(chunk.value, { stream: true })
+      pending = normalizeSseNewlines(pending)
       const { frames, remainder } = splitSseFrames(pending)
       pending = remainder
       for (const frame of frames) consumeFrame(frame)
     }
-    pending += decoder.decode().replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+    pending += decoder.decode()
+    pending = normalizeSseNewlines(pending, true)
     if (pending.trim()) consumeFrame(pending)
     if (!result.trim()) throw new Error('Local LLM returned an empty response')
     return { provider: 'Local LLM', result: result.trim() }
