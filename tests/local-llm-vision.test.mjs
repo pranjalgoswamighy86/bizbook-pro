@@ -53,6 +53,7 @@ test('vision requests use a dedicated private Ollama model and base64 image cont
   assert.match(multiAI, /LOCAL_LLM_VISION_MODEL/)
   assert.match(multiAI, /model: activeModel/)
   assert.match(multiAI, /type: 'image_url', image_url: visionImage\.dataUrl/)
+  assert.match(multiAI, /content: messageContent/)
   assert.match(multiAI, /getLocalLlmVisionImagePayload\(imageBase64\)/)
   assert.match(aiImport, /imageBase64 = parsedData\.base64/)
   assert.match(ui, /\.png,\.jpg,\.jpeg,\.webp/)
