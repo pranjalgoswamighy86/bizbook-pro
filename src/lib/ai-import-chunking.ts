@@ -80,21 +80,130 @@ export interface SourceRowResult extends SpreadsheetSourceRow {
 export function reconcileSourceRows(
   batches: SpreadsheetBatch[],
   outcomes: SourceRowResult[],
-): { expected: number; accounted: number; ambiguous: number; missing: SpreadsheetSourceRow[]; invalid: SourceRowResult[] } {
+): {
+  expected: number
+  accounted: number
+  ambiguous: number
+  missing: SpreadsheetSourceRow[]
+  invalid: SourceRowResult[]
+  duplicates: SourceRowResult[]
+  conflicts: SpreadsheetSourceRow[]
+} {
   const expected = new Set(batches.flatMap(batch => batch.sourceRows.map(row => `${row.sheet}\u0000${row.row}`)))
-  const accounted = new Set<string>()
+  const statuses = new Map<string, SourceRowStatus>()
   const invalid: SourceRowResult[] = []
+  const duplicates: SourceRowResult[] = []
+  const conflicts = new Map<string, SpreadsheetSourceRow>()
+
   for (const outcome of outcomes) {
     const key = `${outcome.sheet}\u0000${outcome.row}`
     if (!expected.has(key) || !['extracted', 'ignored', 'ambiguous'].includes(outcome.status)) {
       invalid.push(outcome)
       continue
     }
-    accounted.add(key)
+
+    const previous = statuses.get(key)
+    if (previous) {
+      duplicates.push(outcome)
+      if (previous !== outcome.status) conflicts.set(key, { sheet: outcome.sheet, row: outcome.row })
+      continue
+    }
+    statuses.set(key, outcome.status)
   }
-  const missing = batches.flatMap(batch => batch.sourceRows).filter(row => !accounted.has(`${row.sheet}\u0000${row.row}`))
-  const ambiguous = outcomes.filter(outcome => outcome.status === 'ambiguous' && expected.has(`${outcome.sheet}\u0000${outcome.row}`)).length
-  return { expected: expected.size, accounted: accounted.size, ambiguous, missing, invalid }
+
+  const missing = batches.flatMap(batch => batch.sourceRows).filter(row => !statuses.has(`${row.sheet}\u0000${row.row}`))
+  const ambiguous = Array.from(statuses.values()).filter(status => status === 'ambiguous').length
+  return {
+    expected: expected.size,
+    accounted: statuses.size,
+    ambiguous,
+    missing,
+    invalid,
+    duplicates,
+    conflicts: Array.from(conflicts.values()),
+  }
+}
+
+export interface ImportedRecordCoverage {
+  unrepresentedExtracted: SpreadsheetSourceRow[]
+  untrackedRecords: number
+  invalidRecordReferences: number
+  ignoredRowsWithRecords: SpreadsheetSourceRow[]
+}
+
+/**
+ * Cross-check the model's "extracted" row claims against the source identities
+ * attached to the actual import records. An outcome alone is not proof that a
+ * row's data made it into importData.
+ */
+export function reconcileImportedRecordSources(
+  batches: SpreadsheetBatch[],
+  outcomes: SourceRowResult[],
+  importData: Record<string, unknown[]>,
+  moduleKeys: string[],
+): ImportedRecordCoverage {
+  const expected = new Set(batches.flatMap(batch => batch.sourceRows.map(row => `${row.sheet}\u0000${row.row}`)))
+  const outcomeByKey = new Map<string, SourceRowStatus>()
+  for (const outcome of outcomes) {
+    const key = `${outcome.sheet}\u0000${outcome.row}`
+    if (expected.has(key) && ['extracted', 'ignored', 'ambiguous'].includes(outcome.status) && !outcomeByKey.has(key)) {
+      outcomeByKey.set(key, outcome.status)
+    }
+  }
+
+  const represented = new Set<string>()
+  const ignoredRowsWithRecords = new Map<string, SpreadsheetSourceRow>()
+  let untrackedRecords = 0
+  let invalidRecordReferences = 0
+
+  for (const moduleKey of moduleKeys) {
+    const records = Array.isArray(importData[moduleKey]) ? importData[moduleKey] : []
+    for (const record of records) {
+      if (!record || typeof record !== 'object' || Array.isArray(record)) {
+        untrackedRecords++
+        continue
+      }
+      const sourceRows = (record as Record<string, unknown>)._sourceRows
+      if (!Array.isArray(sourceRows) || sourceRows.length === 0) {
+        untrackedRecords++
+        continue
+      }
+
+      for (const source of sourceRows) {
+        if (!source || typeof source !== 'object' ||
+          typeof (source as any).sheet !== 'string' ||
+          !Number.isInteger((source as any).row)) {
+          invalidRecordReferences++
+          continue
+        }
+        const sheet = (source as any).sheet as string
+        const row = (source as any).row as number
+        const key = `${sheet}\u0000${row}`
+        if (!expected.has(key)) {
+          invalidRecordReferences++
+          continue
+        }
+        represented.add(key)
+        if (outcomeByKey.get(key) === 'ignored') {
+          ignoredRowsWithRecords.set(key, { sheet, row })
+        }
+      }
+    }
+  }
+
+  const unrepresentedExtracted = Array.from(outcomeByKey.entries())
+    .filter(([key, status]) => status === 'extracted' && !represented.has(key))
+    .map(([key]) => {
+      const [sheet, row] = key.split('\u0000')
+      return { sheet, row: Number(row) }
+    })
+
+  return {
+    unrepresentedExtracted,
+    untrackedRecords,
+    invalidRecordReferences,
+    ignoredRowsWithRecords: Array.from(ignoredRowsWithRecords.values()),
+  }
 }
 
 /** Merge model outputs, de-duplicating only when the model supplied source IDs. */

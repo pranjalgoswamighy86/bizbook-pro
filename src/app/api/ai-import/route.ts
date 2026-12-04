@@ -4,7 +4,7 @@ import { analyzeWithAI } from '@/lib/multi-ai'
 import { requireAuthAndTenant, requireAuthAndRole } from '@/lib/api-helpers'
 import { postSaleJE, postPurchaseJE, postExpenseJE } from '@/lib/gl-posting'
 import { roundTo2 } from '@/lib/gst-utils'
-import { chunkSpreadsheetRows, mergeSpreadsheetImportData, reconcileSourceRows, type SourceRowResult, type SpreadsheetBatch } from '@/lib/ai-import-chunking'
+import { chunkSpreadsheetRows, mergeSpreadsheetImportData, reconcileSourceRows, reconcileImportedRecordSources, type SourceRowResult, type SpreadsheetBatch } from '@/lib/ai-import-chunking'
 import { isLikelyScannedPdf, preparePdfText, MAX_PDF_IMPORT_PAGES, MAX_PDF_IMPORT_TEXT_CHARS } from '@/lib/pdf-import-policy'
 import { getLocalLlmImportFileRejection } from '@/lib/ai-import-file-policy'
 
@@ -544,6 +544,8 @@ ${content}`
     if (spreadsheetBatches.length > 0) {
       const moduleKeys = ['sales', 'purchases', 'expenses', 'products', 'parties', 'staff', 'bankTransactions']
       const successfulResults: Array<Record<string, unknown>> = []
+      const successfulBatchDefinitions: SpreadsheetBatch[] = []
+      const successfulBatchOutcomes: SourceRowResult[][] = []
       const batchOutcomes: SourceRowResult[] = []
       const batchWarnings: string[] = []
       const batchProviders: string[] = []
@@ -588,6 +590,8 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
           continue
         }
         successfulResults.push(parsedBatch)
+        successfulBatchDefinitions.push(batch)
+        const currentBatchOutcomes: SourceRowResult[] = []
         if (typeof parsedBatch.confidence === 'number' && Number.isFinite(parsedBatch.confidence)) {
           confidenceTotal += Math.max(0, Math.min(1, parsedBatch.confidence > 1 ? parsedBatch.confidence / 100 : parsedBatch.confidence))
           confidenceCount++
@@ -598,14 +602,36 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
           for (const outcome of parsedBatch.sourceRowResults) {
             if (outcome && typeof outcome.sheet === 'string' && Number.isInteger(outcome.row) &&
               ['extracted', 'ignored', 'ambiguous'].includes(outcome.status)) {
-              batchOutcomes.push(outcome as SourceRowResult)
+              const validatedOutcome = outcome as SourceRowResult
+              currentBatchOutcomes.push(validatedOutcome)
+              batchOutcomes.push(validatedOutcome)
             }
           }
         }
+        successfulBatchOutcomes.push(currentBatchOutcomes)
       }
 
       const reconciliation = reconcileSourceRows(spreadsheetBatches, batchOutcomes)
       const mergedImportData = mergeSpreadsheetImportData(successfulResults, moduleKeys)
+      // Keep each model response tied to the exact chunk it received. A source
+      // reference from another valid chunk is still invalid for this response.
+      const perBatchRecordCoverage = successfulResults.map((batchResult, index) => {
+        const batch = successfulBatchDefinitions[index]
+        const batchImportData = batchResult.importData && typeof batchResult.importData === 'object' && !Array.isArray(batchResult.importData)
+          ? batchResult.importData as Record<string, unknown[]>
+          : {}
+        return reconcileImportedRecordSources([batch], successfulBatchOutcomes[index] || [], batchImportData, moduleKeys)
+      })
+      const recordCoverage = {
+        unrepresentedExtracted: perBatchRecordCoverage.flatMap(coverage => coverage.unrepresentedExtracted),
+        untrackedRecords: perBatchRecordCoverage.reduce((total, coverage) => total + coverage.untrackedRecords, 0),
+        invalidRecordReferences: perBatchRecordCoverage.reduce((total, coverage) => total + coverage.invalidRecordReferences, 0),
+        ignoredRowsWithRecords: perBatchRecordCoverage.flatMap(coverage => coverage.ignoredRowsWithRecords),
+      }
+      const recordCoverageIncomplete = recordCoverage.unrepresentedExtracted.length > 0 ||
+        recordCoverage.untrackedRecords > 0 ||
+        recordCoverage.invalidRecordReferences > 0 ||
+        recordCoverage.ignoredRowsWithRecords.length > 0
       const reconciliationWarnings = [
         ...batchWarnings,
         ...(reconciliation.missing.length
@@ -615,7 +641,25 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
           ? [`${reconciliation.ambiguous} source row(s) were marked ambiguous by AI and need manual review.`]
           : []),
         ...(reconciliation.invalid.length
-          ? [`AI returned ${reconciliation.invalid.length} invalid or out-of-batch source row reference(s); these were not counted as reconciled.`]
+          ? [`AI returned ${reconciliation.invalid.length} invalid or out-of-batch source row outcome(s); these were not counted as reconciled.`]
+          : []),
+        ...(reconciliation.duplicates.length
+          ? [`AI returned ${reconciliation.duplicates.length} duplicate source-row outcome(s); verify the row accounting before importing.`]
+          : []),
+        ...(reconciliation.conflicts.length
+          ? [`AI returned conflicting statuses for ${reconciliation.conflicts.length} source row(s); those rows need manual review.`]
+          : []),
+        ...(recordCoverage.unrepresentedExtracted.length
+          ? [`${recordCoverage.unrepresentedExtracted.length} row(s) were marked extracted but are not linked to an imported record.`]
+          : []),
+        ...(recordCoverage.untrackedRecords
+          ? [`${recordCoverage.untrackedRecords} imported record(s) have no source-row identity and could not be reconciled.`]
+          : []),
+        ...(recordCoverage.invalidRecordReferences
+          ? [`${recordCoverage.invalidRecordReferences} imported record source reference(s) are invalid or outside the uploaded file.`]
+          : []),
+        ...(recordCoverage.ignoredRowsWithRecords.length
+          ? [`${recordCoverage.ignoredRowsWithRecords.length} row(s) marked ignored are also linked to imported records.`]
           : []),
       ]
       provider = Array.from(new Set(batchProviders)).join(', ') || 'Unavailable'
@@ -633,6 +677,13 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
           ambiguous: reconciliation.ambiguous,
           missing: reconciliation.missing,
           invalid: reconciliation.invalid.length,
+          duplicates: reconciliation.duplicates.length,
+          conflicts: reconciliation.conflicts.length,
+          unrepresentedExtracted: recordCoverage.unrepresentedExtracted.length,
+          untrackedRecords: recordCoverage.untrackedRecords,
+          invalidRecordReferences: recordCoverage.invalidRecordReferences,
+          ignoredRowsWithRecords: recordCoverage.ignoredRowsWithRecords.length,
+          recordCoverageIncomplete,
           batches: spreadsheetBatches.length,
           successfulBatches: successfulResults.length,
         },
@@ -682,7 +733,12 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
       analysis.warnings = Array.isArray(analysis.warnings) ? analysis.warnings.filter((item: unknown) => typeof item === 'string') : []
       analysis.suggestions = Array.isArray(analysis.suggestions) ? analysis.suggestions.filter((item: unknown) => typeof item === 'string') : []
       if (analysis.sourceReconciliation &&
-        (analysis.sourceReconciliation.accounted < analysis.sourceReconciliation.expected || analysis.sourceReconciliation.ambiguous > 0)) {
+        (analysis.sourceReconciliation.accounted < analysis.sourceReconciliation.expected ||
+          analysis.sourceReconciliation.ambiguous > 0 ||
+          analysis.sourceReconciliation.invalid > 0 ||
+          analysis.sourceReconciliation.duplicates > 0 ||
+          analysis.sourceReconciliation.conflicts > 0 ||
+          analysis.sourceReconciliation.recordCoverageIncomplete === true)) {
         analysis.partialExtraction = true
         analysis.sourceTruncated = true
       }
