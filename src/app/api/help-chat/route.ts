@@ -203,41 +203,103 @@ export async function POST(req: NextRequest) {
     const optimizedQuery = buildOptimizedQuery(message)
 
     const encoder = new TextEncoder()
+    const abortController = new AbortController()
+    let streamCancelled = false
+    const abortOnRequestSignal = () => abortController.abort()
+    const removeRequestAbortListener = () => req.signal.removeEventListener('abort', abortOnRequestSignal)
+    if (req.signal.aborted) abortController.abort()
+    else req.signal.addEventListener('abort', abortOnRequestSignal, { once: true })
+
     const stream = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        let response = ''
-        let provider = 'Local LLM'
-        let aiFailed = false
-        const emit = (event: string, data: unknown) => controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
-        try {
-          const result = await streamWithLocalAI(prompt, { maxTokens: 220, temperature: 0.1, systemPrompt: BIZBOOK_SYSTEM_PROMPT, timeoutMs: 120000, idleTimeoutMs: 30000 }, token => {
-            response += token
-            emit('token', { token })
-          })
-          provider = result.provider
-          response = result.result
-        } catch (aiError) {
-          aiFailed = true
-          provider = 'Support fallback'
-          response = 'The private Local LLM is currently unavailable. Your message has been saved for support review. Please do not share passwords or OTPs in chat.'
-          console.error('[HelpChat] Local LLM streaming failed:', aiError)
-          emit('fallback', { response })
+      // Do not return the async pump from start(): returning immediately lets
+      // the stream invoke cancel() while inference is still in progress.
+      start(controller) {
+        let streamClosed = false
+        const emit = (event: string, data: unknown): boolean => {
+          if (streamCancelled || abortController.signal.aborted) return false
+          try {
+            controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+            return true
+          } catch {
+            streamCancelled = true
+            abortController.abort()
+            return false
+          }
         }
-        const needsHumanSupport = aiFailed || escalationRequested || humanReviewRequested
-        try {
-          await db.helpSupportTicket.create({
-            data: {
-              userId: auth.userId, userEmail: auth.email, tenantName: tenant.name,
-              userQuery: message, optimizedQuery, aiResponse: response, category,
-              needsHumanSupport, status: needsHumanSupport ? 'OPEN' : 'AI_RESOLVED',
-              tenantId: auth.tenantId,
-            },
+        const closeSafely = () => {
+          if (streamCancelled || streamClosed) return
+          streamClosed = true
+          try { controller.close() } catch { /* The consumer may already be gone. */ }
+        }
+
+        void (async () => {
+          let response = ''
+          let provider = 'Local LLM'
+          let aiFailed = false
+          try {
+            const result = await streamWithLocalAI(
+              prompt,
+              {
+                maxTokens: 220,
+                temperature: 0.1,
+                systemPrompt: BIZBOOK_SYSTEM_PROMPT,
+                timeoutMs: 120000,
+                idleTimeoutMs: 30000,
+                signal: abortController.signal,
+              },
+              token => {
+                response += token
+                if (!emit('token', { token })) abortController.abort()
+              }
+            )
+            provider = result.provider
+            response = result.result
+          } catch (aiError) {
+            // A disconnected client is not an inference failure and must not
+            // create a fallback support ticket or enqueue to a closed stream.
+            if (streamCancelled || abortController.signal.aborted) return
+            aiFailed = true
+            provider = 'Support fallback'
+            response = 'The private Local LLM is currently unavailable. Your message has been saved for support review. Please do not share passwords or OTPs in chat.'
+            console.error('[HelpChat] Local LLM streaming failed:', aiError)
+            if (!emit('fallback', { response })) return
+          }
+
+          if (streamCancelled || abortController.signal.aborted) return
+
+          const needsHumanSupport = aiFailed || escalationRequested || humanReviewRequested
+          try {
+            if (streamCancelled || abortController.signal.aborted) return
+            await db.helpSupportTicket.create({
+              data: {
+                userId: auth.userId, userEmail: auth.email, tenantName: tenant.name,
+                userQuery: message, optimizedQuery, aiResponse: response, category,
+                needsHumanSupport, status: needsHumanSupport ? 'OPEN' : 'AI_RESOLVED',
+                tenantId: auth.tenantId,
+              },
+            })
+            if (streamCancelled || abortController.signal.aborted) return
+            emit('done', { success: true, provider, ticketCreated: true, aiFallback: aiFailed, category, needsHumanSupport, optimizedQuery })
+          } catch (persistError) {
+            if (streamCancelled || abortController.signal.aborted) return
+            console.error('[HelpChat] Ticket persistence failed after response:', persistError)
+            emit('error', { error: 'The response was generated, but ticket saving failed. Please contact support.' })
+          }
+        })()
+          .catch(error => {
+            if (!streamCancelled && !abortController.signal.aborted) {
+              console.error('[HelpChat] Stream pump failed:', error)
+            }
           })
-          emit('done', { success: true, provider, ticketCreated: true, aiFallback: aiFailed, category, needsHumanSupport, optimizedQuery })
-        } catch (persistError) {
-          console.error('[HelpChat] Ticket persistence failed after response:', persistError)
-          emit('error', { error: 'The response was generated, but ticket saving failed. Please contact support.' })
-        } finally { controller.close() }
+          .finally(() => {
+            removeRequestAbortListener()
+            closeSafely()
+          })
+      },
+      cancel() {
+        streamCancelled = true
+        abortController.abort()
+        removeRequestAbortListener()
       },
     })
     return new Response(stream, { headers: {

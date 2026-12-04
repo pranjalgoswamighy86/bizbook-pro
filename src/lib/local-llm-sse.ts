@@ -39,3 +39,21 @@ export function resolveLocalLLMIdleTimeoutMs(requested: number | undefined, fall
   const candidate = Number.isFinite(value) && value > 0 ? value : fallback
   return Math.min(Math.max(candidate, 5000), 30000)
 }
+
+/**
+ * Forward an optional caller cancellation to an inference AbortController.
+ * Returns a cleanup callback so completed requests do not retain listeners.
+ */
+export function relayAbortSignal(
+  source: AbortSignal | undefined,
+  target: AbortController,
+): () => void {
+  if (!source) return () => undefined
+  const abortTarget = () => target.abort()
+  if (source.aborted) {
+    abortTarget()
+  } else {
+    source.addEventListener('abort', abortTarget, { once: true })
+  }
+  return () => source.removeEventListener('abort', abortTarget)
+}

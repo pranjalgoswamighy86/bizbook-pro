@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeSseNewlines, splitSseFrames, getSseData, resolveLocalLLMTimeoutMs, resolveLocalLLMIdleTimeoutMs } from '../.test-build/local-llm-sse.js'
+import { normalizeSseNewlines, splitSseFrames, getSseData, resolveLocalLLMTimeoutMs, resolveLocalLLMIdleTimeoutMs, relayAbortSignal } from '../.test-build/local-llm-sse.js'
 import { readFileSync } from 'node:fs'
 
 const helpChatRoute = readFileSync('src/app/api/help-chat/route.ts', 'utf8')
+const multiAI = readFileSync('src/lib/multi-ai.ts', 'utf8')
 
 test('normalizes CRLF and CR line endings', () => {
   assert.equal(normalizeSseNewlines('data: one\r\n\r\ndata: two\r', true), 'data: one\n\ndata: two\n')
@@ -47,6 +48,44 @@ test('parses data lines, supports multiline SSE payload, ignores DONE', () => {
   assert.equal(getSseData('event: ping'), null)
 })
 
+test('streaming Local LLM connects caller cancellation and removes its listener', () => {
+  assert.match(multiAI, /relayAbortSignal\(options\.signal, controller\)/)
+  assert.match(multiAI, /removeCallerAbortListener\(\)/)
+})
+
+test('relays a caller abort to the Local LLM request controller', () => {
+  const caller = new AbortController()
+  const inference = new AbortController()
+  const removeListener = relayAbortSignal(caller.signal, inference)
+
+  caller.abort()
+
+  assert.equal(inference.signal.aborted, true)
+  removeListener()
+})
+
+test('immediately relays an already-aborted caller signal', () => {
+  const caller = new AbortController()
+  caller.abort()
+  const inference = new AbortController()
+
+  const removeListener = relayAbortSignal(caller.signal, inference)
+
+  assert.equal(inference.signal.aborted, true)
+  removeListener()
+})
+
+test('removes the caller abort listener when inference finishes', () => {
+  const caller = new AbortController()
+  const inference = new AbortController()
+  const removeListener = relayAbortSignal(caller.signal, inference)
+
+  removeListener()
+  caller.abort()
+
+  assert.equal(inference.signal.aborted, false)
+})
+
 test('local LLM timeout helpers enforce safe total and idle bounds', () => {
   assert.equal(resolveLocalLLMTimeoutMs(120000), 120000)
   assert.equal(resolveLocalLLMTimeoutMs(300000), 120000)
@@ -57,5 +96,5 @@ test('local LLM timeout helpers enforce safe total and idle bounds', () => {
 })
 
 test('help chat allows the full bounded local inference and idle window', () => {
-  assert.match(helpChatRoute, /timeoutMs: 120000, idleTimeoutMs: 30000/)
+  assert.match(helpChatRoute, /timeoutMs:\s*120000,\s*idleTimeoutMs:\s*30000/)
 })
