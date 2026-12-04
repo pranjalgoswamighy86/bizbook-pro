@@ -57,5 +57,8 @@ test('vision requests use a dedicated private Ollama model and base64 image cont
   assert.match(multiAI, /getLocalLlmVisionImagePayload\(imageBase64\)/)
   assert.match(aiImport, /imageBase64 = parsedData\.base64/)
   assert.match(ui, /\.png,\.jpg,\.jpeg,\.webp/)
+  const invoiceRoute = readFileSync(new URL('../src/app/api/analyze-invoice/route.ts', import.meta.url), 'utf8')
+  assert.match(invoiceRoute, /imageDataUrl = invoiceImage/)
+  assert.match(invoiceRoute, /analyzeWithAI\(prompt, pdfText \|\| undefined, imageDataUrl/)
   assert.match(multiAI, /External AI providers are disabled/)
 })
