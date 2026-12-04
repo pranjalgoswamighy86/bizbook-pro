@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeSseNewlines, splitSseFrames, getSseData, resolveLocalLLMTimeoutMs, resolveLocalLLMIdleTimeoutMs } from '../.test-build/local-llm-sse.js'
+import { normalizeSseNewlines, splitSseFrames, getSseData, resolveLocalLLMTimeoutMs, resolveLocalLLMIdleTimeoutMs, relayAbortSignal } from '../.test-build/local-llm-sse.js'
 import { readFileSync } from 'node:fs'
 
 const helpChatRoute = readFileSync('src/app/api/help-chat/route.ts', 'utf8')
@@ -45,6 +45,39 @@ test('parses data lines, supports multiline SSE payload, ignores DONE', () => {
   assert.equal(getSseData('event: token\ndata: {"x":\ndata: 1}'), '{"x":\n1}')
   assert.equal(getSseData('data: [DONE]'), null)
   assert.equal(getSseData('event: ping'), null)
+})
+
+test('relays a caller abort to the Local LLM request controller', () => {
+  const caller = new AbortController()
+  const inference = new AbortController()
+  const removeListener = relayAbortSignal(caller.signal, inference)
+
+  caller.abort()
+
+  assert.equal(inference.signal.aborted, true)
+  removeListener()
+})
+
+test('immediately relays an already-aborted caller signal', () => {
+  const caller = new AbortController()
+  caller.abort()
+  const inference = new AbortController()
+
+  const removeListener = relayAbortSignal(caller.signal, inference)
+
+  assert.equal(inference.signal.aborted, true)
+  removeListener()
+})
+
+test('removes the caller abort listener when inference finishes', () => {
+  const caller = new AbortController()
+  const inference = new AbortController()
+  const removeListener = relayAbortSignal(caller.signal, inference)
+
+  removeListener()
+  caller.abort()
+
+  assert.equal(inference.signal.aborted, false)
 })
 
 test('local LLM timeout helpers enforce safe total and idle bounds', () => {
