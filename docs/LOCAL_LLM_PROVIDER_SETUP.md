@@ -12,7 +12,7 @@ The endpoint must implement the OpenAI-compatible `POST /v1/chat/completions` co
 
 ## Vision and PDF limitations
 
-The Phase 1 local adapter is text-only. It does not claim vision capability. Image uploads are never silently converted into text-only prompts. In local-only mode, image import fails with an explicit capability error. In local-first mode, image/PDF requests may use hosted vision providers only when external fallback is explicitly enabled and the required provider is configured. Scanned PDF handling continues to require Gemini's document-capable path.
+The local adapter now supports PNG, JPEG and WebP image inputs through Ollama's OpenAI-compatible vision endpoint. Image requests require `LOCAL_LLM_VISION_MODEL` to name an installed vision-capable local model; text requests continue to use `LOCAL_LLM_MODEL`. There is no hosted-provider fallback and no public image URL fetching. Image MIME types, binary signatures and payload size are validated before inference. GIF/BMP remain unsupported. Scanned PDFs remain unsupported until a private page-rendering and OCR pipeline is implemented; do not send PDF bytes to the image endpoint.
 
 ## Safe staging sequence
 
