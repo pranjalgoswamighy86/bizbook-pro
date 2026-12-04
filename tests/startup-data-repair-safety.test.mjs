@@ -7,10 +7,10 @@ const startup = readFileSync(new URL('../scripts/railway-start.js', import.meta.
 test('destructive startup repair routines are opt-in and default to skipped', () => {
   assert.match(startup, /function runAutoRepairIfEnabled\(\)\s*\{\s*if \(process\.env\.ENABLE_STARTUP_DATA_REPAIR !== 'true'\)/);
   assert.match(startup, /function runSubscriptionDedupIfEnabled\(\)\s*\{\s*if \(process\.env\.ENABLE_STARTUP_SUBSCRIPTION_DEDUP !== 'true'\)/);
-  assert.match(startup, /runAutoRepairIfEnabled\(\);/);
-  assert.match(startup, /runSubscriptionDedupIfEnabled\(\);/);
-  assert.doesNotMatch(startup, /runAutoRepair\(\);\s*\/\/ v6\.12/);
-  assert.doesNotMatch(startup, /runSubscriptionDedup\(\);\s*\/\/ v6\.24/);
+  assert.equal((startup.match(/runAutoRepairIfEnabled\(\);/g) || []).length, 3);
+  assert.equal((startup.match(/runSubscriptionDedupIfEnabled\(\);/g) || []).length, 3);
+  assert.equal((startup.match(/runAutoRepair\(\);/g) || []).length, 1);
+  assert.equal((startup.match(/runSubscriptionDedup\(\);/g) || []).length, 1);
 });
 
 test('repair implementations remain available only behind their explicit wrappers', () => {
