@@ -31,3 +31,11 @@ test('AI-import subledger balances clamp overpayment and exclude cash counterpar
   assert.match(route, /Math\.max\(0, totalAmount - Math\.min\(Math\.max\(amountReceived, 0\), totalAmount\)\)/)
   assert.match(route, /const paid = Math\.min\(Math\.max\(amountPaid, 0\), totalAmount\)/)
 })
+
+test('AI-imported PAID and cash purchases are fully settled before persistence', () => {
+  assert.match(route, /const isCashPurchase = partyName\.trim\(\)\.toLowerCase\(\) === 'cash'/)
+  assert.match(route, /const normalizedPaymentStatus = isCashPurchase \? 'PAID' : paymentStatus/)
+  assert.match(route, /if \(normalizedPaymentStatus === 'PAID'\) amountPaid = totalAmount/)
+  assert.match(route, /paymentStatus: normalizedPaymentStatus/)
+  assert.ok(route.indexOf('if (amountPaid > totalAmount)') < route.indexOf("if (normalizedPaymentStatus === 'PAID') amountPaid = totalAmount"))
+})
