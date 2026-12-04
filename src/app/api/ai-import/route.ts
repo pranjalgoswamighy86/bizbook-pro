@@ -1003,33 +1003,48 @@ async function syncInventoryForImportedSale(tx: any, tenantId: string, items: an
         })
         if (product && product.ingredients.length > 0) {
           for (const ingredient of product.ingredients) {
-            const rawItem = await tx.inventoryItem.findUnique({ where: { id: ingredient.inventoryItemId } })
+            // Resolve the ingredient within this tenant, then use a conditional
+            // decrement so concurrent sales cannot oversell a stale stock snapshot.
+            const rawItem = await tx.inventoryItem.findFirst({
+              where: { id: ingredient.inventoryItemId, tenantId, isDeleted: false },
+            })
             if (rawItem) {
               const qtyNeeded = ingredient.quantity * qty
-              if (rawItem.currentStock < qtyNeeded) {
-                throw new Error(`INSUFFICIENT_STOCK: BOM ingredient "${rawItem.name}". Required: ${qtyNeeded}, Available: ${rawItem.currentStock}. Record aborted — stock cannot go negative.`)
-              }
-              const newRawStock = rawItem.currentStock - qtyNeeded
-              await tx.inventoryItem.update({
-                where: { id: rawItem.id },
-                data: { currentStock: newRawStock, value: roundTo2(newRawStock * rawItem.purchasePrice) },
+              const changed = await tx.inventoryItem.updateMany({
+                where: { id: rawItem.id, tenantId, isDeleted: false, currentStock: { gte: qtyNeeded } },
+                data: {
+                  currentStock: { decrement: qtyNeeded },
+                  value: { decrement: roundTo2(qtyNeeded * rawItem.purchasePrice) },
+                },
               })
+              if (changed.count !== 1) {
+                const latest = await tx.inventoryItem.findFirst({
+                  where: { id: rawItem.id, tenantId, isDeleted: false },
+                  select: { name: true, currentStock: true },
+                })
+                throw new Error(`INSUFFICIENT_STOCK: BOM ingredient "${rawItem.name}". Required: ${qtyNeeded}, Available: ${latest?.currentStock ?? 0}. Stock changed during import; record aborted safely.`)
+              }
             }
           }
         }
       }
-      if (existingItem.currentStock < qty) {
-        throw new Error(`INSUFFICIENT_STOCK: "${existingItem.name}". Required: ${qty}, Available: ${existingItem.currentStock}. Record aborted — stock cannot go negative. Increase stock via Purchase/Adjust first.`)
-      }
-      const newStock = existingItem.currentStock - qty
-      await tx.inventoryItem.update({
-        where: { id: existingItem.id },
+      // Atomic conditional decrement: the earlier read is for a helpful message
+      // only; the database predicate is the authoritative no-negative-stock guard.
+      const changed = await tx.inventoryItem.updateMany({
+        where: { id: existingItem.id, tenantId, isDeleted: false, currentStock: { gte: qty } },
         data: {
-          currentStock: newStock,
-          value: roundTo2(newStock * existingItem.purchasePrice),
+          currentStock: { decrement: qty },
+          value: { decrement: roundTo2(qty * existingItem.purchasePrice) },
           ...(item.rate && Number(item.rate) > 0 ? { salePrice: roundTo2(Number(item.rate)) } : {}),
         },
       })
+      if (changed.count !== 1) {
+        const latest = await tx.inventoryItem.findFirst({
+          where: { id: existingItem.id, tenantId, isDeleted: false },
+          select: { name: true, currentStock: true },
+        })
+        throw new Error(`INSUFFICIENT_STOCK: "${existingItem.name}". Required: ${qty}, Available: ${latest?.currentStock ?? 0}. Stock changed during import; record aborted safely.`)
+      }
       adjusted++
     } else {
       // Unknown item — auto-create at 0 stock (matches the live sales route;
