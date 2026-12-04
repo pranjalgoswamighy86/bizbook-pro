@@ -15,7 +15,7 @@ test('regular purchase creation rejects rounded payments above the invoice total
 })
 
 test('AI Smart Import rejects purchase overpayments before creating purchase records', () => {
-  const amountPaid = importRoute.indexOf("const amountPaid = requireImportNumber(p.amountPaid")
+  const amountPaid = importRoute.search(/(?:const|let) amountPaid = requireImportNumber\\(p\\.amountPaid/)
   const validation = importRoute.indexOf('if (amountPaid > totalAmount)', amountPaid)
   const create = importRoute.indexOf('tx.purchase.create', validation)
   assert.ok(amountPaid >= 0, 'AI-import amountPaid must be parsed')
