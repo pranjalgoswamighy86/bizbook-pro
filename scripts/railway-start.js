@@ -145,19 +145,19 @@ try {
   }).catch((err) => {
     console.log('⚠️ Seed check failed:', err.message);
     runTenantProtectionCheck();
-    runAutoRepair();
+    runAutoRepairIfEnabled();
     runStartupBackup();
     cleanupLoginAttempts();
-    runSubscriptionDedup();
+    runSubscriptionDedupIfEnabled();
     startServer();
   });
 } catch (e) {
   console.log('⚠️ Prisma error:', e.message);
   runTenantProtectionCheck();
-  runAutoRepair();
+  runAutoRepairIfEnabled();
   runStartupBackup();
   cleanupLoginAttempts();
-  runSubscriptionDedup();
+  runSubscriptionDedupIfEnabled();
   startServer();
 }
 
