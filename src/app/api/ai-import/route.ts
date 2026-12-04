@@ -1342,10 +1342,16 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
           const rawPaymentStatus = String(p.paymentStatus || 'UNPAID').toUpperCase()
           const paymentStatus = rawPaymentStatus === 'RECEIVED' ? 'PAID' : rawPaymentStatus
           if (!['UNPAID', 'PARTIAL', 'PAID'].includes(paymentStatus)) throw new Error('Purchase payment status is invalid.')
-          const amountPaid = requireImportNumber(p.amountPaid ?? (paymentStatus === 'PAID' ? totalAmount : 0), 'Purchase amount paid')
+          let amountPaid = requireImportNumber(p.amountPaid ?? (paymentStatus === 'PAID' ? totalAmount : 0), 'Purchase amount paid')
           if (amountPaid > totalAmount) {
             throw new Error('Purchase amount paid cannot exceed the purchase total.')
           }
+          // Match regular Purchase creation: cash purchases and PAID purchases
+          // must settle the full invoice. Otherwise the GL can be unbalanced
+          // for cash purchases or AP can be hidden by a misleading PAID status.
+          const isCashPurchase = partyName.trim().toLowerCase() === 'cash'
+          const normalizedPaymentStatus = isCashPurchase ? 'PAID' : paymentStatus
+          if (normalizedPaymentStatus === 'PAID') amountPaid = totalAmount
           const existing = await db.purchase.findFirst({
             where: { tenantId: tid, invoiceNumber, isDeleted: false },
             select: { id: true },
@@ -1369,7 +1375,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
                 gstAmount,
                 totalAmount,
                 amountPaid,
-                paymentStatus,
+                paymentStatus: normalizedPaymentStatus,
                 paymentMode: p.paymentMode || null,
                 tenantId: tid,
                 createdBy: uid,
