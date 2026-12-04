@@ -43,7 +43,7 @@ export function getLocalLlmImportFileRejection(extension: string, scannedPdf = f
   if (ext === 'pdf' && scannedPdf) {
     return {
       code: 'LOCAL_LLM_SCANNED_PDF_UNSUPPORTED',
-      message: 'This PDF appears to contain scanned pages without extractable text. Scanned-PDF OCR is not yet enabled in the private Local LLM workflow; upload individual PNG, JPEG, or WebP page images, or use a searchable PDF.',
+      message: 'This PDF appears to contain scanned pages without extractable text. Scanned-PDF OCR is not yet enabled because the private page-rendering and OCR pipeline is not installed; upload individual PNG, JPEG, or WebP page images, or use a searchable PDF.',
     }
   }
   return null
