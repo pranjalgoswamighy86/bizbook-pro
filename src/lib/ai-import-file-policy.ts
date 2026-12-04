@@ -2,7 +2,7 @@ export type LocalLlmImportFileRejection = { code: 'LOCAL_LLM_IMAGE_UNSUPPORTED' 
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'])
 const VISION_IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp'])
-export const MAX_LOCAL_VISION_IMAGE_BYTES = 1024 * 1024
+export const MAX_LOCAL_VISION_IMAGE_BYTES = 5 * 1024 * 1024
 
 /**
  * Validate a bounded inline image before it reaches the private Ollama vision
