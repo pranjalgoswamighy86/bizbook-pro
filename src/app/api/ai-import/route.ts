@@ -544,6 +544,7 @@ ${content}`
     if (spreadsheetBatches.length > 0) {
       const moduleKeys = ['sales', 'purchases', 'expenses', 'products', 'parties', 'staff', 'bankTransactions']
       const successfulResults: Array<Record<string, unknown>> = []
+      const successfulBatchDefinitions: SpreadsheetBatch[] = []
       const batchOutcomes: SourceRowResult[] = []
       const batchWarnings: string[] = []
       const batchProviders: string[] = []
@@ -588,6 +589,7 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
           continue
         }
         successfulResults.push(parsedBatch)
+        successfulBatchDefinitions.push(batch)
         if (typeof parsedBatch.confidence === 'number' && Number.isFinite(parsedBatch.confidence)) {
           confidenceTotal += Math.max(0, Math.min(1, parsedBatch.confidence > 1 ? parsedBatch.confidence / 100 : parsedBatch.confidence))
           confidenceCount++
@@ -606,12 +608,25 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
 
       const reconciliation = reconcileSourceRows(spreadsheetBatches, batchOutcomes)
       const mergedImportData = mergeSpreadsheetImportData(successfulResults, moduleKeys)
-      const recordCoverage = reconcileImportedRecordSources(
-        spreadsheetBatches,
-        batchOutcomes,
-        mergedImportData,
-        moduleKeys,
-      )
+      // Keep each model response tied to the exact chunk it received. A source
+      // reference from another valid chunk is still invalid for this response.
+      const perBatchRecordCoverage = successfulResults.map((batchResult, index) => {
+        const batch = successfulBatchDefinitions[index]
+        const batchRowKeys = new Set(batch.sourceRows.map(row => `${row.sheet}\\u0000${row.row}`))
+        const batchOutcomesForRecords = batchOutcomes.filter(outcome =>
+          batchRowKeys.has(`${outcome.sheet}\\u0000${outcome.row}`)
+        )
+        const batchImportData = batchResult.importData && typeof batchResult.importData === 'object' && !Array.isArray(batchResult.importData)
+          ? batchResult.importData as Record<string, unknown[]>
+          : {}
+        return reconcileImportedRecordSources([batch], batchOutcomesForRecords, batchImportData, moduleKeys)
+      })
+      const recordCoverage = {
+        unrepresentedExtracted: perBatchRecordCoverage.flatMap(coverage => coverage.unrepresentedExtracted),
+        untrackedRecords: perBatchRecordCoverage.reduce((total, coverage) => total + coverage.untrackedRecords, 0),
+        invalidRecordReferences: perBatchRecordCoverage.reduce((total, coverage) => total + coverage.invalidRecordReferences, 0),
+        ignoredRowsWithRecords: perBatchRecordCoverage.flatMap(coverage => coverage.ignoredRowsWithRecords),
+      }
       const recordCoverageIncomplete = recordCoverage.unrepresentedExtracted.length > 0 ||
         recordCoverage.untrackedRecords > 0 ||
         recordCoverage.invalidRecordReferences > 0 ||
