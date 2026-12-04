@@ -91,8 +91,15 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // BUG FIX: Round amountPaid
+      // BUG FIX: Round amountPaid and reject payments above the invoice total.
+      // Otherwise the register can show a negative due while the GL records a clamped amount.
       data.amountPaid = roundTo2(data.amountPaid)
+      if (data.amountPaid > data.totalAmount) {
+        return NextResponse.json({
+          error: 'Amount paid cannot exceed the purchase total.',
+          code: 'PAYMENT_EXCEEDS_TOTAL',
+        }, { status: 422 })
+      }
 
       const { purchase, inventoryUpdates } = await db.$transaction(async (tx) => {
         const purchase = await tx.purchase.create({ data })
