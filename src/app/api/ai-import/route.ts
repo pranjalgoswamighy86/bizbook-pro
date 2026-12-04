@@ -612,9 +612,9 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
       // reference from another valid chunk is still invalid for this response.
       const perBatchRecordCoverage = successfulResults.map((batchResult, index) => {
         const batch = successfulBatchDefinitions[index]
-        const batchRowKeys = new Set(batch.sourceRows.map(row => `${row.sheet}\\u0000${row.row}`))
+        const batchRowKeys = new Set(batch.sourceRows.map(row => `${row.sheet}\u0000${row.row}`))
         const batchOutcomesForRecords = batchOutcomes.filter(outcome =>
-          batchRowKeys.has(`${outcome.sheet}\\u0000${outcome.row}`)
+          batchRowKeys.has(`${outcome.sheet}\u0000${outcome.row}`)
         )
         const batchImportData = batchResult.importData && typeof batchResult.importData === 'object' && !Array.isArray(batchResult.importData)
           ? batchResult.importData as Record<string, unknown[]>
