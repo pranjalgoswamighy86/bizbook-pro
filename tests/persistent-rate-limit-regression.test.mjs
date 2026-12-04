@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:node'
+import { readFileSync } from 'node:fs'
 
 const limiter = readFileSync(new URL('../src/lib/rate-limit-persistent.ts', import.meta.url), 'utf8')
 const helpChat = readFileSync(new URL('../src/app/api/help-chat/route.ts', import.meta.url), 'utf8')
