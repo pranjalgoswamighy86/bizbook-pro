@@ -137,3 +137,19 @@ test('record coverage flags missing identities, invalid references and ignored-r
   assert.deepEqual(coverage.ignoredRowsWithRecords, [{ sheet: 'Data', row: 3 }])
   assert.deepEqual(coverage.unrepresentedExtracted, [{ sheet: 'Data', row: 4 }])
 })
+
+
+test('record coverage rejects source references that belong to another batch', () => {
+  const batches = chunkSpreadsheetRows({
+    Data: [{ value: 'one' }, { value: 'two' }],
+  }, { maxRows: 1 })
+  const firstBatch = batches[0]
+  const coverage = reconcileImportedRecordSources(firstBatch ? [firstBatch] : [], [
+    { sheet: 'Data', row: 2, status: 'extracted' },
+  ], {
+    sales: [{ invoiceNumber: 'WRONG-CHUNK', _sourceRows: [{ sheet: 'Data', row: 3 }] }],
+  }, ['sales'])
+
+  assert.deepEqual(coverage.unrepresentedExtracted, [{ sheet: 'Data', row: 2 }])
+  assert.equal(coverage.invalidRecordReferences, 1)
+})
