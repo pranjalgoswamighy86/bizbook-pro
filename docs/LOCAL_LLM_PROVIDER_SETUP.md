@@ -8,7 +8,7 @@ Status: Phase 1 application adapter. This does not provision or deploy a model s
 
 Local mode requires both `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_MODEL`. The adapter accepts only localhost during development or a Railway private hostname ending in `.railway.internal`. It rejects public hosts, URL-embedded credentials, query strings and fragments. The optional `LOCAL_LLM_API_KEY` is sent as a bearer token and must be stored as a Railway secret, never committed.
 
-The endpoint must implement the OpenAI-compatible `POST /v1/chat/completions` contract. If the base URL already ends in `/v1`, the adapter appends only `/chat/completions`. The application timeout defaults to 300 seconds (maximum 300 seconds), because cold model loading can exceed typical web-request limits. The help-chat route uses a smaller output budget and reduced conversation history for faster response.
+The endpoint must implement the OpenAI-compatible `POST /v1/chat/completions` contract. If the base URL already ends in `/v1`, the adapter appends only `/chat/completions`. The application timeout defaults to 90 seconds and is capped at 120 seconds by the adapter. Streaming requests also have a separate idle timeout, capped at 30 seconds; the Help & Support chat route currently uses the 120-second total and 30-second idle limits. These bounds prevent callers from disabling the watchdog while allowing more time for cold model loading.
 
 ## Vision and PDF limitations
 
