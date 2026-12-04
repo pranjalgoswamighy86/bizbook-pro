@@ -1,6 +1,16 @@
 /** Helpers for parsing OpenAI-compatible server-sent event streams. */
-export function normalizeSseNewlines(chunk: string): string {
-  return chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+
+/**
+ * Normalize SSE line endings without consuming a trailing CR that may be the
+ * first half of a CRLF pair split across network chunks. Pass final=true when
+ * the stream has ended and no additional chunk can complete the pair.
+ */
+export function normalizeSseNewlines(chunk: string, final = false): string {
+  const normalized = chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  if (!final && chunk.endsWith('\r')) {
+    return `${normalized.slice(0, -1)}\r`
+  }
+  return normalized
 }
 
 export function splitSseFrames(buffer: string): { frames: string[]; remainder: string } {
