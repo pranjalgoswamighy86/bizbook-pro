@@ -4,6 +4,7 @@ import { normalizeSseNewlines, splitSseFrames, getSseData, resolveLocalLLMTimeou
 import { readFileSync } from 'node:fs'
 
 const helpChatRoute = readFileSync('src/app/api/help-chat/route.ts', 'utf8')
+const multiAI = readFileSync('src/lib/multi-ai.ts', 'utf8')
 
 test('normalizes CRLF and CR line endings', () => {
   assert.equal(normalizeSseNewlines('data: one\r\n\r\ndata: two\r', true), 'data: one\n\ndata: two\n')
@@ -45,6 +46,11 @@ test('parses data lines, supports multiline SSE payload, ignores DONE', () => {
   assert.equal(getSseData('event: token\ndata: {"x":\ndata: 1}'), '{"x":\n1}')
   assert.equal(getSseData('data: [DONE]'), null)
   assert.equal(getSseData('event: ping'), null)
+})
+
+test('streaming Local LLM connects caller cancellation and removes its listener', () => {
+  assert.match(multiAI, /relayAbortSignal\(options\.signal, controller\)/)
+  assert.match(multiAI, /removeCallerAbortListener\(\)/)
 })
 
 test('relays a caller abort to the Local LLM request controller', () => {
