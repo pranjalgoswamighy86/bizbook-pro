@@ -5,7 +5,7 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [fix/ai-support-einvoice-security-nov-2026]
+    branches: [main, fix/ai-support-einvoice-security-nov-2026]
 
 permissions:
   contents: read
@@ -94,11 +94,10 @@ jobs:
             src/components/modules/super-admin-subscriptions.tsx \
             src/lib/auto-backup.ts \
             src/lib/auth/workspace-resolver.ts \
-            src/lib/debug-guard.ts \
+            src/lib/rbac/enforce-v2.ts \
             src/lib/excel-backup.ts \
             src/lib/master-mobile.ts \
-            src/lib/otp/dispatcher.ts \
-            src/lib/rbac/enforce-v2.ts
+            src/lib/otp/dispatcher.ts
 
       - name: Full repository lint (required)
         run: npm run lint
