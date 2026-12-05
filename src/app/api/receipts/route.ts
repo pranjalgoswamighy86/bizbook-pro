@@ -104,31 +104,52 @@ async function postReceiptJE(
 
 // Find and reverse the original auto-posted JE for a receipt.
 async function reverseOriginalReceiptJE(tx: any, tenantId: string, userId: string | null, receiptId: string) {
-  const originalJE = await tx.journalEntry.findFirst({
+  // A receipt should have exactly one active auto-posted journal entry.
+  // Older versions left prior entries marked RECEIPT after reversal, so
+  // multiple matches are ambiguous and must be reconciled manually rather
+  // than guessing which historical entry is still active.
+  const originalJEs = await tx.journalEntry.findMany({
     where: { sourceType: 'RECEIPT', sourceId: receiptId, tenantId },
     include: { lines: true },
+    orderBy: { createdAt: 'asc' },
   })
-  if (originalJE) {
-    await tx.journalEntry.create({
-      data: {
-        entryDate: new Date(),
-        reference: `REVERSAL-${originalJE.reference || receiptId.slice(0, 8)}`,
-        description: `Reversal of receipt (edited or deleted)`,
-        sourceType: 'MANUAL',
-        isPosted: true,
-        tenantId,
-        createdBy: userId,
-        lines: {
-          create: originalJE.lines.map((l: any) => ({
-            accountId: l.accountId,
-            debit: l.credit,
-            credit: l.debit,
-            description: `Reversal: ${l.description || ''}`,
-          })),
-        },
-      },
-    })
+
+  if (originalJEs.length > 1) {
+    throw new Error('RECEIPT_JOURNAL_AMBIGUOUS')
   }
+
+  const originalJE = originalJEs[0]
+  if (!originalJE) return
+
+  // Claim the active entry before writing its reversal. The conditional
+  // update prevents concurrent edits/deletes from reversing it twice.
+  const claimed = await tx.journalEntry.updateMany({
+    where: { id: originalJE.id, sourceType: 'RECEIPT', sourceId: receiptId, tenantId },
+    data: { sourceType: 'RECEIPT_REVERSED' },
+  })
+  if (claimed.count !== 1) {
+    throw new Error('RECEIPT_JOURNAL_ALREADY_REVERSED')
+  }
+
+  await tx.journalEntry.create({
+    data: {
+      entryDate: new Date(),
+      reference: `REVERSAL-${originalJE.reference || receiptId.slice(0, 8)}`,
+      description: `Reversal of receipt (edited or deleted)`,
+      sourceType: 'MANUAL',
+      isPosted: true,
+      tenantId,
+      createdBy: userId,
+      lines: {
+        create: originalJE.lines.map((l: any) => ({
+          accountId: l.accountId,
+          debit: l.credit,
+          credit: l.debit,
+          description: `Reversal: ${l.description || ''}`,
+        })),
+      },
+    },
+  })
 }
 
 // Reduce Debtor.currentBalance and update the linked Sale if invoiceRef matches.
@@ -289,8 +310,20 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
-  } catch (error) {
+  } catch (error: any) {
     console.error('Receipts error:', error)
+    if (error?.message === 'RECEIPT_JOURNAL_AMBIGUOUS') {
+      return NextResponse.json({
+        error: 'This receipt has multiple unreconciled journal entries. Editing or deleting is blocked to protect accounting balances; please reconcile the receipt first.',
+        code: 'RECEIPT_JOURNAL_AMBIGUOUS',
+      }, { status: 409 })
+    }
+    if (error?.message === 'RECEIPT_JOURNAL_ALREADY_REVERSED') {
+      return NextResponse.json({
+        error: 'This receipt journal entry was already changed by another request. Reload the receipt and try again.',
+        code: 'RECEIPT_JOURNAL_CONFLICT',
+      }, { status: 409 })
+    }
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
