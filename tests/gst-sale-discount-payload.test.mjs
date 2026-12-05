@@ -32,3 +32,14 @@ test('direct E-Way Bill taxable values include sale-level discounts and GST spli
   assert.match(ewayBill, /Math\.abs\(calculatedItemTax - roundTo2\(sale\.gstAmount \|\| 0\)\) > 0\.5/)
   assert.match(ewayBill, /Calculated item GST does not reconcile/)
 })
+
+test('direct live IRP submission applies the same invoice-level discount allocation as manual payload generation', () => {
+  const submitBlock = einvoice.slice(einvoice.indexOf("if (action === 'submit-to-irp')"))
+  assert.match(submitBlock, /allocateInvoiceDiscountToItems\\(/)
+  assert.match(submitBlock, /Number\\(sale\\.discountPercent \\|\\| 0\\)/)
+  assert.match(submitBlock, /sale\\.subtotal/)
+  assert.match(submitBlock, /const discount = discountAllocation\\.lineDiscounts\\[i\\]/)
+  assert.match(submitBlock, /getItemGstRate\\(item\\),\\s*discount,\\s*interState/)
+  assert.match(submitBlock, /Discount: roundTo2\\(discount\\)/)
+  assert.match(submitBlock, /status: 422/)
+})
