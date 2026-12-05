@@ -498,12 +498,30 @@ export async function POST(req: NextRequest) {
       }
 
       const interState = isInterStateSupply(tenant.gstNumber, buyerGstin)
+      let discountAllocation: ReturnType<typeof allocateInvoiceDiscountToItems>
+      try {
+        discountAllocation = allocateInvoiceDiscountToItems(
+          items.map(item => ({
+            qty: Number(item.qty) || 0,
+            rate: Number(item.rate) || 0,
+            discount: Number(item.discount || 0),
+          })),
+          Number(sale.discountPercent || 0),
+          sale.subtotal,
+        )
+      } catch (error: any) {
+        return NextResponse.json({
+          error: error.message || 'Sale discount/taxable value does not reconcile. Correct the invoice before submitting it to the IRP.',
+        }, { status: 422 })
+      }
+
       const itemDetails = items.map((item: any, i: number) => {
+        const discount = discountAllocation.lineDiscounts[i]
         const gst = calculateItemGST(
           Number(item.qty || 0),
           Number(item.rate || 0),
           getItemGstRate(item),
-          Number(item.discount || 0),
+          discount,
           interState
         )
         return {
@@ -515,7 +533,7 @@ export async function POST(req: NextRequest) {
           Qty: Number(item.qty || 0),
           UnitPrice: roundTo2(Number(item.rate || 0)),
           TotAmt: gst.totAmt,
-          Discount: roundTo2(Number(item.discount || 0)),
+          Discount: roundTo2(discount),
           AssAmt: gst.assAmt,
           GstRt: getItemGstRate(item),
           IgstAmt: gst.igstAmt,
