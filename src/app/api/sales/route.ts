@@ -124,6 +124,16 @@ export async function POST(req: NextRequest) {
       data.amountReceived = roundTo2(data.amountReceived)
       data.amountPaid = roundTo2(data.amountPaid)
 
+      // Customer advances must be recorded through an explicit advance workflow.
+      // Do not let an invoice payment exceed the invoice total: the sale JE only
+      // allocates the invoice amount between Cash and Accounts Receivable.
+      if (!isCashSale && data.amountReceived > data.totalAmount) {
+        return NextResponse.json({
+          error: 'Amount received cannot exceed the sale total. Record any customer advance separately.',
+          code: 'PAYMENT_EXCEEDS_TOTAL',
+        }, { status: 422 })
+      }
+
       // ---- SECURITY PATCH v1: wrap ALL side-effects in a transaction ----
       // Either the sale, inventory, debtors, party, and journal entry all
       // commit together, or none of them do. No more silent partial failures.
