@@ -39,7 +39,6 @@ const AuditLog = lazy(() => import('@/components/modules/audit-log').then(m => (
 const BatchExpiry = lazy(() => import('@/components/modules/batch-expiry').then(m => ({ default: m.BatchExpiry })))
 const PriceLists = lazy(() => import('@/components/modules/price-lists').then(m => ({ default: m.PriceLists })))
 const GstReports = lazy(() => import('@/components/modules/gst-reports').then(m => ({ default: m.GstReports })))
-const TDSRegister = lazy(() => import('@/components/modules/tds-register').then(m => ({ default: m.TDSRegister })))
 const BackupPage = lazy(() => import('@/components/modules/backup').then(m => ({ default: m.BackupPage })))
 const ChartOfAccounts = lazy(() => import('@/components/modules/chart-of-accounts').then(m => ({ default: m.ChartOfAccounts })))
 const GeneralLedger = lazy(() => import('@/components/modules/general-ledger').then(m => ({ default: m.GeneralLedger })))
@@ -80,7 +79,6 @@ function ModuleRouter() {
       case 'batch-expiry': return <BatchExpiry />
       case 'price-lists': return <PriceLists />
       case 'gst-reports': return <GstReports />
-      case 'tds-register': return <TDSRegister />
       case 'credit-debit-notes': return <CreditDebitNotes />
       case 'backup': return <BackupPage />
       case 'chart-of-accounts': return <ChartOfAccounts />
