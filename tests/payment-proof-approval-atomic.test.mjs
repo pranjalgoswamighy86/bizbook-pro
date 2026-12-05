@@ -89,3 +89,8 @@ test('payment proof uploads use persistent volume storage on Railway and preserv
   assert.ok(route.includes('Gracefully serve proofs saved by older deployments before volume-backed storage'), 'download path should attempt legacy files when persistent file is missing')
   assert.ok(route.includes('fileBuffer = await readFile(legacyPath)'), 'legacy fallback must read the previous upload directory')
 })
+
+test('payment proof download converts Node Buffer to a Web-compatible Uint8Array response body', () => {
+  const route = readFileSync('src/app/api/payment-proof/route.ts', 'utf8')
+  assert.ok(route.includes('new NextResponse(new Uint8Array(fileBuffer), {'), 'NextResponse body must use a Web-compatible Uint8Array')
+})
