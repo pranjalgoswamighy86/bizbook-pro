@@ -1256,6 +1256,9 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
           const paymentStatus = rawPaymentStatus === 'PAID' ? 'RECEIVED' : rawPaymentStatus === 'UNPAID' ? 'PENDING' : rawPaymentStatus
           if (!['PENDING', 'PARTIAL', 'RECEIVED'].includes(paymentStatus)) throw new Error('Sale payment status is invalid.')
           const amountReceived = requireImportNumber(s.amountReceived ?? s.amountPaid ?? (paymentStatus === 'RECEIVED' ? totalAmount : 0), 'Sale amount received')
+          if (roundTo2(amountReceived) > roundTo2(totalAmount)) {
+            throw new Error('Sale amount received cannot exceed the sale total. Record customer advances separately.')
+          }
           // v6.29.0: dedup — skip if (tenantId, invoiceNumber) already exists
           const existing = await db.sale.findFirst({
             where: { tenantId: tid, invoiceNumber, isDeleted: false },

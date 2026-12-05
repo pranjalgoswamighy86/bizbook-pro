@@ -39,3 +39,16 @@ test('AI-imported PAID and cash purchases are fully settled before persistence',
   assert.match(route, /paymentStatus: normalizedPaymentStatus/)
   assert.ok(route.indexOf('if (amountPaid > totalAmount)') < route.indexOf("if (normalizedPaymentStatus === 'PAID') amountPaid = totalAmount"))
 })
+
+test('AI-imported sales reject overpayments before persistence while allowing exact settlement', () => {
+  const amountValidation = route.indexOf("if (roundTo2(amountReceived) > roundTo2(totalAmount))")
+  const saleTransaction = route.indexOf("const sale = await db.$transaction", amountValidation)
+  const saleCreate = route.indexOf("const created = await tx.sale.create", amountValidation)
+  assert.ok(amountValidation >= 0, 'sale overpayment guard must exist')
+  assert.ok(saleTransaction > amountValidation, 'overpayment guard must run before transaction')
+  assert.ok(saleCreate > amountValidation, 'overpayment guard must run before sale persistence')
+  assert.match(route.slice(amountValidation, saleTransaction), /throw new Error\('Sale amount received cannot exceed the sale total/)
+  assert.match(route.slice(amountValidation, saleTransaction), /roundTo2\(amountReceived\) > roundTo2\(totalAmount\)/)
+  // Strict greater-than preserves the valid exact-payment boundary.
+  assert.doesNotMatch(route.slice(amountValidation, saleTransaction), /roundTo2\(amountReceived\) >= roundTo2\(totalAmount\)/)
+})
