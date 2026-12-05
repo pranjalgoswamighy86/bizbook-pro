@@ -102,31 +102,50 @@ async function postPaymentJE(
 }
 
 async function reverseOriginalPaymentJE(tx: any, tenantId: string, userId: string | null, paymentId: string) {
-  const originalJE = await tx.journalEntry.findFirst({
+  // A payment should have exactly one active auto-posted journal entry.
+  // Legacy duplicates are ambiguous; never guess which entry is still active.
+  const originalJEs = await tx.journalEntry.findMany({
     where: { sourceType: 'PAYMENT', sourceId: paymentId, tenantId },
     include: { lines: true },
+    orderBy: { createdAt: 'asc' },
   })
-  if (originalJE) {
-    await tx.journalEntry.create({
-      data: {
-        entryDate: new Date(),
-        reference: `REVERSAL-${originalJE.reference || paymentId.slice(0, 8)}`,
-        description: `Reversal of payment (edited or deleted)`,
-        sourceType: 'MANUAL',
-        isPosted: true,
-        tenantId,
-        createdBy: userId,
-        lines: {
-          create: originalJE.lines.map((l: any) => ({
-            accountId: l.accountId,
-            debit: l.credit,
-            credit: l.debit,
-            description: `Reversal: ${l.description || ''}`,
-          })),
-        },
-      },
-    })
+
+  if (originalJEs.length > 1) {
+    throw new Error('PAYMENT_JOURNAL_AMBIGUOUS')
   }
+
+  const originalJE = originalJEs[0]
+  if (!originalJE) return
+
+  // Claim the active entry before writing its reversal. This prevents
+  // concurrent edits/deletes from reversing the same payment twice.
+  const claimed = await tx.journalEntry.updateMany({
+    where: { id: originalJE.id, sourceType: 'PAYMENT', sourceId: paymentId, tenantId },
+    data: { sourceType: 'PAYMENT_REVERSED' },
+  })
+  if (claimed.count !== 1) {
+    throw new Error('PAYMENT_JOURNAL_ALREADY_REVERSED')
+  }
+
+  await tx.journalEntry.create({
+    data: {
+      entryDate: new Date(),
+      reference: `REVERSAL-${originalJE.reference || paymentId.slice(0, 8)}`,
+      description: `Reversal of payment (edited or deleted)`,
+      sourceType: 'MANUAL',
+      isPosted: true,
+      tenantId,
+      createdBy: userId,
+      lines: {
+        create: originalJE.lines.map((l: any) => ({
+          accountId: l.accountId,
+          debit: l.credit,
+          credit: l.debit,
+          description: `Reversal: ${l.description || ''}`,
+        })),
+      },
+    },
+  })
 }
 
 async function applyPaymentToCreditorAndPurchase(
@@ -271,8 +290,14 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
-  } catch (error) {
+  } catch (error: any) {
     console.error('Payments error:', error)
+    if (error?.message === 'PAYMENT_JOURNAL_AMBIGUOUS') {
+      return NextResponse.json({ error: 'This payment has multiple legacy journal entries and needs manual reconciliation before it can be edited or archived.', code: 'PAYMENT_JOURNAL_AMBIGUOUS' }, { status: 409 })
+    }
+    if (error?.message === 'PAYMENT_JOURNAL_ALREADY_REVERSED') {
+      return NextResponse.json({ error: 'This payment journal was already reversed by another operation. Refresh and retry.', code: 'PAYMENT_JOURNAL_CONFLICT' }, { status: 409 })
+    }
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
