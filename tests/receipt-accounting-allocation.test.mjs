@@ -28,8 +28,8 @@ test('invoice balance updates use optimistic version checks and serializable tra
 })
 
 test('unlinked advances do not change invoice or debtor sub-ledgers', () => {
-  assert.match(route, /if \(!ref\) return/)
-  assert.match(route, /if \(String\(receipt.invoiceRef \|\| ''\)\.trim\(\)\)/)
+  assert.match(accounting, /if \(!ref\) return/)
+  assert.match(accounting, /if \(String\(receipt.invoiceRef \|\| ''\)\.trim\(\)\)/)
   assert.match(accounting, /Customer Advances/)
 })
 
