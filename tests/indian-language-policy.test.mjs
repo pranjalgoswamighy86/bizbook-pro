@@ -28,7 +28,7 @@ test('language instruction preserves native script, product terms and structured
   assert.match(hindi, /native script/)
   assert.match(hindi, /GSTINs/)
   assert.match(hindi, /preserve the exact requested keys/)
-  assert.match(buildResponseLanguageInstruction('auto'), /same language as the latest customer message/)
+  assert.match(buildResponseLanguageInstruction('auto'), /reply in that same language/)
   assert.match(buildResponseLanguageInstruction('en'), /complete response in English/)
 })
 
