@@ -54,14 +54,20 @@ export function Receipts() {
     const payload = { ...form, date: new Date(form.date).toISOString(), createdBy: user?.id }
     const res = await authFetch('/api/receipts', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(editingId ? { action: 'update', id: editingId, data: payload } : { action: 'create', tenantId: tenant.id, data: payload }),
+      body: JSON.stringify(editingId ? { action: 'update', id: editingId, tenantId: tenant.id, data: payload } : { action: 'create', tenantId: tenant.id, data: payload }),
     })
-    if (res.ok) { toast({ title: editingId ? 'Updated' : 'Created' }); setShowForm(false); resetForm(); fetchData() }
+    if (res.ok) {
+      toast({ title: editingId ? 'Updated' : 'Created' })
+      setShowForm(false); resetForm(); fetchData()
+    } else {
+      const error = await res.json().catch(() => ({}))
+      toast({ title: 'Receipt not saved', description: error.error || 'Please review the receipt details and try again.', variant: 'destructive' })
+    }
   }
 
   const handleDelete = async (id: string) => {
     if (!confirm('Archive?')) return
-    await authFetch('/api/receipts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', id }) })
+    await authFetch('/api/receipts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', id, tenantId: tenant?.id }) })
     toast({ title: 'Archived' }); fetchData()
   }
 
@@ -112,6 +118,11 @@ export function Receipts() {
                 />
               <div><Label>Amount</Label><Input type="number" value={form.amount || ''} onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })} /></div>
               <div><Label>Purpose</Label><Input value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} /></div>
+              <div>
+                <Label>Invoice Reference (optional)</Label>
+                <Input value={form.invoiceRef} onChange={(e) => setForm({ ...form, invoiceRef: e.target.value })} placeholder="Enter confirmed invoice number to settle it" />
+                <p className="text-xs text-muted-foreground">Leave blank to record this receipt as a customer advance. An entered invoice must belong to this customer and have sufficient outstanding balance.</p>
+              </div>
               <div><Label>Reference</Label><Input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} /></div>
             </div>
             <DialogFooter><Button variant="outline" onClick={() => setShowForm(false)}>Cancel</Button><Button className="bg-emerald-600 hover:bg-emerald-700" onClick={handleSave}>{editingId ? 'Update' : 'Save'}</Button></DialogFooter>
