@@ -96,6 +96,20 @@ async function postReceiptJE(
   })
 }
 
+// Legacy unlinked receipts were historically posted to AR and reduced
+// debtor/party balances. Without a stored allocation classification, changing
+// those records could silently reclassify old balances. Require reconciliation.
+async function guardLegacyUnlinkedReceiptEdit(tx: any, tenantId: string, receipt: any) {
+  if (String(receipt.invoiceRef || '').trim()) return
+  const entries = await tx.journalEntry.findMany({
+    where: { sourceType: 'RECEIPT', sourceId: receipt.id, tenantId },
+    include: { lines: { include: { account: { select: { accountCode: true } } } } },
+  })
+  if (entries.length > 1) throw new Error('RECEIPT_JOURNAL_AMBIGUOUS')
+  const legacyArCredit = entries[0]?.lines?.some((line: any) => line.credit > 0 && line.account?.accountCode === '10300')
+  if (legacyArCredit) throw new Error('RECEIPT_LEGACY_UNLINKED_REQUIRES_RECONCILIATION')
+}
+
 // Find and reverse the original auto-posted JE for a receipt.
 async function reverseOriginalReceiptJE(tx: any, tenantId: string, userId: string | null, receiptId: string) {
   // A receipt should have exactly one active auto-posted journal entry.
@@ -231,6 +245,7 @@ export async function POST(req: NextRequest) {
       const receipt = await db.$transaction(async (tx) => {
         const existing = await tx.receipt.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
         if (!existing) throw new Error('RECEIPT_NOT_FOUND')
+        await guardLegacyUnlinkedReceiptEdit(tx, access.tenantId, existing)
         await reverseOriginalReceiptJE(tx, access.tenantId, access.userId, id)
         await applyReceiptToDebtorAndSale(tx, access.tenantId, existing.partyName, existing.amount, existing.invoiceRef, true)
         const updateResult = await tx.receipt.updateMany({
@@ -296,6 +311,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error: any) {
     console.error('Receipts error:', error)
+    if (error?.message === 'RECEIPT_LEGACY_UNLINKED_REQUIRES_RECONCILIATION') return NextResponse.json({ error: 'This historical unlinked receipt was posted to Accounts Receivable by the older accounting workflow. It is preserved and cannot be edited or archived automatically; reconcile its original customer-balance impact first.', code: 'RECEIPT_LEGACY_UNLINKED_REQUIRES_RECONCILIATION' }, { status: 409 })
     if (error?.message === 'RECEIPT_INVOICE_NOT_FOUND') return NextResponse.json({ error: 'The selected invoice was not found in this company.' , code: 'RECEIPT_INVOICE_NOT_FOUND' }, { status: 400 })
     if (error?.message === 'RECEIPT_INVOICE_PARTY_MISMATCH') return NextResponse.json({ error: 'The invoice belongs to a different customer. Select the correct customer or invoice.', code: 'RECEIPT_INVOICE_PARTY_MISMATCH' }, { status: 400 })
     if (error?.message === 'RECEIPT_INVOICE_NOT_CONFIRMED') return NextResponse.json({ error: 'Receipts cannot be allocated to quotations. Confirm the invoice first.', code: 'RECEIPT_INVOICE_NOT_CONFIRMED' }, { status: 400 })
