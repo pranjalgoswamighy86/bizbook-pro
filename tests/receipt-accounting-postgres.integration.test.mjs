@@ -25,10 +25,12 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
   const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } })
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   let tenantId
+  let otherTenantId
   try {
     const tenant = await prisma.tenant.create({ data: { name: `Receipt integration ${suffix}` } })
     tenantId = tenant.id
     const otherTenant = await prisma.tenant.create({ data: { name: `Other tenant ${suffix}` } })
+    otherTenantId = otherTenant.id
 
     const sale = await prisma.sale.create({ data: {
       invoiceNumber: `INV-${suffix}`, date: new Date(), partyName: 'Acme Customer',
@@ -97,10 +99,10 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
     assert.equal((await prisma.sale.findUniqueOrThrow({ where: { id: sale.id } })).amountReceived, 0)
     assert.equal((await prisma.debtor.findUniqueOrThrow({ where: { id: debtor.id } })).currentBalance, 100)
     assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: party.id } })).currentBalance, 100)
-    await assert.rejects(
-      prisma.$transaction(tx => reverseOriginalReceiptJE(tx, tenantId, null, linkedJournal.sourceId)),
-      /RECEIPT_JOURNAL_AMBIGUOUS|RECEIPT_JOURNAL_ALREADY_REVERSED/,
-    )
+    const reversalCountBeforeRetry = await prisma.journalEntry.count({ where: { tenantId, sourceType: 'MANUAL', reference: `REVERSAL-${linkedJournal.reference}` } })
+    await prisma.$transaction(tx => reverseOriginalReceiptJE(tx, tenantId, null, linkedJournal.sourceId))
+    const reversalCountAfterRetry = await prisma.journalEntry.count({ where: { tenantId, sourceType: 'MANUAL', reference: `REVERSAL-${linkedJournal.reference}` } })
+    assert.equal(reversalCountAfterRetry, reversalCountBeforeRetry)
 
     // Overpayment and wrong-party allocations are rejected before posting.
     await assert.rejects(
@@ -112,7 +114,8 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
       /RECEIPT_INVOICE_PARTY_MISMATCH/,
     )
   } finally {
-    if (tenantId) await prisma.tenant.deleteMany({ where: { id: { in: [tenantId] } } })
+    const cleanupIds = [tenantId, otherTenantId].filter(Boolean)
+    if (cleanupIds.length) await prisma.tenant.deleteMany({ where: { id: { in: cleanupIds } } })
     await prisma.$disconnect()
   }
 })
