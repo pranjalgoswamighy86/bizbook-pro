@@ -48,3 +48,16 @@ test('receipt edit and delete requests include tenant scope required by API auth
   assert.match(ui, /action: 'update', id: editingId, tenantId: tenant\.id/)
   assert.match(ui, /action: 'delete', id, tenantId: tenant\?\.id/)
 })
+
+test('receipt allocations resolve case-insensitive customer ledgers and reject duplicates', () => {
+  assert.match(route, /canonicalPartyName = String\(sale\.partyName \|\| ''\)\.trim\(\)/)
+  assert.match(route, /name: \{ equals: canonicalPartyName, mode: 'insensitive' \}/)
+  assert.match(route, /debtors\.length > 1/)
+  assert.match(route, /parties\.length > 1/)
+  assert.match(route, /RECEIPT_PARTY_LEDGER_AMBIGUOUS/)
+})
+
+test('receipt updates normalize changed party and invoice references', () => {
+  assert.match(route, /if \(data\.partyName !== undefined\) data\.partyName = String\(data\.partyName\)\.trim\(\)/)
+  assert.match(route, /if \(data\.invoiceRef !== undefined\) data\.invoiceRef = String\(data\.invoiceRef \|\| ''\)\.trim\(\) \|\| null/)
+})
