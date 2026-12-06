@@ -21,6 +21,7 @@ import { Input } from '@/components/ui/input'
 import { Loader2, Send, Sparkles, MessageCircle, ChevronDown, ChevronRight, HelpCircle, Mail, Phone, BookOpen, Lightbulb } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { authFetch } from '@/lib/auth-fetch'
+import { RESPONSE_LANGUAGE_OPTIONS, type ResponseLanguage } from '@/lib/indian-language-policy'
 
 interface ChatMessage {
   role: 'user' | 'ai'
@@ -39,6 +40,7 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
     },
   ])
   const [input, setInput] = useState('')
+  const [responseLanguage, setResponseLanguage] = useState<ResponseLanguage>('en')
   const [loading, setLoading] = useState(false)
   const chatContainerRef = useRef<HTMLDivElement>(null)
   const shouldAutoScrollRef = useRef(true)
@@ -76,6 +78,7 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
         body: JSON.stringify({
           tenantId,
           message: submittedText,
+          responseLanguage,
           history: messages.slice(-8).map(({ role, content }) => ({ role, content })),
         }),
       })
@@ -225,6 +228,23 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
             </div>
           </div>
         )}
+      </div>
+
+      {/* Response language: English is the default; all 22 scheduled Indian languages are available. */}
+      <div className="flex items-center gap-2 mt-2">
+        <label htmlFor="help-chat-response-language" className="text-xs text-muted-foreground whitespace-nowrap">Response language</label>
+        <select
+          id="help-chat-response-language"
+          aria-label="AI response language"
+          value={responseLanguage}
+          onChange={(event) => setResponseLanguage(event.target.value as ResponseLanguage)}
+          disabled={loading}
+          className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs"
+        >
+          {RESPONSE_LANGUAGE_OPTIONS.map(language => (
+            <option key={language.code} value={language.code}>{language.label}</option>
+          ))}
+        </select>
       </div>
 
       {/* Input */}
