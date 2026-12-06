@@ -64,12 +64,12 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
     assert.equal(linkedJournal.lines.find(line => line.credit > 0)?.account.accountCode, '10300')
 
     // A tenant cannot resolve another tenant's invoice reference.
+    const foreignSale = await prisma.sale.create({ data: {
+      invoiceNumber: `OTHER-${suffix}`, date: new Date(), partyName: 'Acme Customer',
+      items: '[]', subtotal: 10, totalAmount: 10, tenantId: otherTenant.id,
+    } })
     await assert.rejects(
-      prisma.$transaction(tx => resolveReceiptSale(tx, tenantId, 'Acme Customer', 1,
-        (async () => (await tx.sale.create({ data: {
-          invoiceNumber: `OTHER-${suffix}`, date: new Date(), partyName: 'Other',
-          items: '[]', subtotal: 10, totalAmount: 10, tenantId: otherTenant.id,
-        } })).invoiceNumber)())),
+      prisma.$transaction(tx => resolveReceiptSale(tx, tenantId, 'Acme Customer', 1, foreignSale.invoiceNumber)),
       /RECEIPT_INVOICE_NOT_FOUND/,
     )
 
