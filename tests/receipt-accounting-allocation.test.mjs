@@ -13,7 +13,7 @@ test('unlinked receipts post to Customer Advances, not Accounts Receivable', () 
 })
 
 test('invoice-linked receipts require a tenant-owned confirmed invoice and matching party', () => {
-  assert.match(route, /where: \{ invoiceNumber: ref, tenantId, isDeleted: false \}/)
+  assert.match(accounting, /where: \{ invoiceNumber: ref, tenantId, isDeleted: false \}/)
   assert.match(accounting, /RECEIPT_INVOICE_NOT_FOUND/)
   assert.match(accounting, /RECEIPT_INVOICE_PARTY_MISMATCH/)
   assert.match(accounting, /RECEIPT_INVOICE_NOT_CONFIRMED/)
@@ -21,7 +21,7 @@ test('invoice-linked receipts require a tenant-owned confirmed invoice and match
 })
 
 test('invoice balance updates use optimistic version checks and serializable transactions', () => {
-  assert.match(route, /where: \{ id: sale.id, tenantId, version: sale.version \}/)
+  assert.match(accounting, /where: \{ id: sale.id, tenantId, version: sale.version \}/)
   assert.match(route, /version: \{ increment: 1 \}/)
   assert.equal((route.match(/isolationLevel: 'Serializable'/g) || []).length, 3)
   assert.match(accounting, /RECEIPT_ALLOCATION_CONFLICT/)
