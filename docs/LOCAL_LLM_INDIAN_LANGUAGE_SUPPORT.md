@@ -11,7 +11,13 @@ Language instructions never authorize the model to change accounting, tax, GST, 
 All inference continues through the private local endpoint. Hosted AI providers and automatic external fallback remain disabled.
 
 ## Model quality gate
-A language selector and prompt policy do not prove that the currently installed model can produce reliable output in every language. Before claiming full language-quality support, benchmark the deployed local model with native-speaker-reviewed prompts and expected answers for each of the 22 languages, including:
+A language selector and prompt policy do not prove that the currently installed model can produce reliable output in every language. Qwen3 advertises broad multilingual coverage, but the live small model has not been identified or benchmarked across the full set of 22 languages.
+
+For dependable coverage of all 22 scheduled languages, evaluate a separate private Indic translation component alongside the reasoning model. AI4Bharat's IndicTrans2 documents translation support for all 22 languages and multiple scripts; its project also documents weaker generalization for some low-resource language/script combinations, including Manipuri, Santali and Sindhi in Devanagari. Its current model cards point users to Indic-Translate as a newer alternative. Treat these as candidates for an isolated benchmark, not an already installed or approved production dependency. See https://github.com/AI4Bharat/IndicTrans2 and https://models.ai4bharat.org/.
+
+Recommended architecture: keep BizBook reasoning and retrieval in the private Local LLM; for Help & Support, optionally translate the user's natural-language question into the model's strongest reasoning language and translate the answer back through a separate private translation service. Preserve the original user message, and never translate or alter numeric values, GSTINs, HSN/SAC codes, account codes, invoice references, JSON keys, enums or machine-readable data. Structured imports must remain schema-driven rather than being blindly translated.
+
+Before claiming full language-quality support, benchmark the deployed local model and any translation layer with native-speaker-reviewed prompts and expected answers for each of the 22 languages, including:
 - Native-script output and language consistency.
 - BizBook navigation, GST/accounting terminology and safe troubleshooting.
 - Mixed-language and transliterated input.
