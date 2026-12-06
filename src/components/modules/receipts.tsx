@@ -54,7 +54,7 @@ export function Receipts() {
     const payload = { ...form, date: new Date(form.date).toISOString(), createdBy: user?.id }
     const res = await authFetch('/api/receipts', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(editingId ? { action: 'update', id: editingId, data: payload } : { action: 'create', tenantId: tenant.id, data: payload }),
+      body: JSON.stringify(editingId ? { action: 'update', id: editingId, tenantId: tenant.id, data: payload } : { action: 'create', tenantId: tenant.id, data: payload }),
     })
     if (res.ok) {
       toast({ title: editingId ? 'Updated' : 'Created' })
@@ -67,7 +67,7 @@ export function Receipts() {
 
   const handleDelete = async (id: string) => {
     if (!confirm('Archive?')) return
-    await authFetch('/api/receipts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', id }) })
+    await authFetch('/api/receipts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', id, tenantId: tenant?.id }) })
     toast({ title: 'Archived' }); fetchData()
   }
 
