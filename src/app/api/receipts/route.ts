@@ -41,6 +41,8 @@ async function ensureAccount(tx: any, tenantId: string, code: string, name: stri
   let acc = await tx.account.findFirst({ where: { accountCode: code, tenantId } })
   if (!acc) {
     acc = await tx.account.create({ data: { accountCode: code, name, type, tenantId, isActive: true } })
+  } else if (acc.type !== type || !acc.isActive) {
+    throw new Error('RECEIPT_ACCOUNT_CONFIGURATION_INVALID')
   }
   return acc
 }
@@ -213,6 +215,11 @@ export async function POST(req: NextRequest) {
       if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
       if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
       if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
+      if (data.partyName !== undefined) data.partyName = String(data.partyName).trim()
+      if (data.invoiceRef !== undefined) data.invoiceRef = String(data.invoiceRef || '').trim() || null
+      if (!data.date || !data.partyName || !Number.isFinite(data.amount) || data.amount <= 0) {
+        return NextResponse.json({ error: 'Date, customer, and a positive receipt amount are required.' }, { status: 400 })
+      }
 
       const receipt = await db.$transaction(async (tx) => {
         await resolveReceiptSale(tx, access.tenantId, data.partyName, data.amount, data.invoiceRef)
