@@ -222,9 +222,9 @@ export async function POST(req: NextRequest) {
       }
 
       const receipt = await db.$transaction(async (tx) => {
-        await resolveReceiptSale(tx, access.tenantId, data.partyName, data.amount, data.invoiceRef)
+        const linkedSale = await resolveReceiptSale(tx, access.tenantId, data.partyName, data.amount, data.invoiceRef)
         const created = await tx.receipt.create({ data: {
-          date: data.date, partyName: String(data.partyName).trim(), amount: data.amount,
+          date: data.date, partyName: linkedSale?.partyName || String(data.partyName).trim(), amount: data.amount,
           paymentMode: data.paymentMode || 'CASH', reference: data.reference,
           purpose: data.purpose, invoiceRef: String(data.invoiceRef || '').trim() || null,
           notes: data.notes, tenantId: access.tenantId,
@@ -255,6 +255,12 @@ export async function POST(req: NextRequest) {
         await guardLegacyUnlinkedReceiptEdit(tx, access.tenantId, existing)
         await reverseOriginalReceiptJE(tx, access.tenantId, access.userId, id)
         await applyReceiptToDebtorAndSale(tx, access.tenantId, existing.partyName, existing.amount, existing.invoiceRef, true)
+        const nextPartyName = String(data.partyName ?? existing.partyName).trim()
+        const nextInvoiceRef = String(data.invoiceRef !== undefined ? data.invoiceRef || '' : existing.invoiceRef || '').trim() || null
+        const nextAmount = data.amount !== undefined ? data.amount : existing.amount
+        const linkedSale = await resolveReceiptSale(tx, access.tenantId, nextPartyName, nextAmount, nextInvoiceRef)
+        data.partyName = linkedSale?.partyName || nextPartyName
+        data.invoiceRef = nextInvoiceRef
         const updateResult = await tx.receipt.updateMany({
           where: { id, tenantId: access.tenantId, isDeleted: false, version: existing.version },
           data: { ...data, version: { increment: 1 } },
