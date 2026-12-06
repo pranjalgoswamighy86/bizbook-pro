@@ -7,6 +7,7 @@ import { APP_VERSION } from '@/lib/version'
 import { HELP_FAQS, HELP_GUIDES } from '@/lib/help-knowledge'
 import sourceIndex from '@/lib/bizbook-source-index.json'
 import { BIZBOOK_SYSTEM_PROMPT } from '@/lib/bizbook-system-knowledge'
+import { resolveResponseLanguage } from '@/lib/indian-language-policy'
 import { retrieveKnowledge, formatKnowledgeHits, type KnowledgeChunk } from '@/lib/bizbook-source-retrieval'
 
 type ChatHistoryMessage = {
@@ -126,10 +127,11 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const tenantId = typeof body?.tenantId === 'string' ? body.tenantId : ''
     const message = typeof body?.message === 'string' ? body.message.trim() : ''
+    const responseLanguage = resolveResponseLanguage(body?.responseLanguage)
 
-    if (!message || message.length > 4000) {
+    if (!message || message.length > 4000 || responseLanguage === null) {
       return NextResponse.json(
-        { error: 'Message is required and must be 4,000 characters or fewer' },
+        { error: 'Message must be 1–4,000 characters and responseLanguage must be a supported language code' },
         { status: 400 }
       )
     }
@@ -243,6 +245,7 @@ export async function POST(req: NextRequest) {
                 maxTokens: 220,
                 temperature: 0.1,
                 systemPrompt: BIZBOOK_SYSTEM_PROMPT,
+                responseLanguage,
                 timeoutMs: 120000,
                 idleTimeoutMs: 30000,
                 signal: abortController.signal,
