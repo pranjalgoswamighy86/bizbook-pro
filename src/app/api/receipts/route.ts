@@ -54,9 +54,12 @@ async function resolveReceiptSale(
 ) {
   const ref = String(invoiceRef || '').trim()
   if (!ref) return null
-  const sale = await tx.sale.findFirst({
+  const matchingSales = await tx.sale.findMany({
     where: { invoiceNumber: ref, tenantId, isDeleted: false },
+    take: 2,
   })
+  if (matchingSales.length > 1) throw new Error('RECEIPT_INVOICE_AMBIGUOUS')
+  const sale = matchingSales[0]
   if (!sale) throw new Error('RECEIPT_INVOICE_NOT_FOUND')
   if (String(sale.partyName || '').trim().toLowerCase() !== String(partyName || '').trim().toLowerCase()) {
     throw new Error('RECEIPT_INVOICE_PARTY_MISMATCH')
@@ -170,7 +173,12 @@ async function applyReceiptToDebtorAndSale(
 ) {
   const ref = String(invoiceRef || '').trim()
   if (!ref) return
-  const sale = await tx.sale.findFirst({ where: { invoiceNumber: ref, tenantId, isDeleted: false } })
+  const matchingSales = await tx.sale.findMany({
+    where: { invoiceNumber: ref, tenantId, isDeleted: false },
+    take: 2,
+  })
+  if (matchingSales.length > 1) throw new Error('RECEIPT_INVOICE_AMBIGUOUS')
+  const sale = matchingSales[0]
   if (!sale || String(sale.partyName || '').trim().toLowerCase() !== String(partyName || '').trim().toLowerCase()) {
     throw new Error('RECEIPT_INVOICE_ALLOCATION_MISSING')
   }
@@ -334,6 +342,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Receipts error:', error)
     if (error?.message === 'RECEIPT_LEGACY_UNLINKED_REQUIRES_RECONCILIATION') return NextResponse.json({ error: 'This historical unlinked receipt was posted to Accounts Receivable by the older accounting workflow. It is preserved and cannot be edited or archived automatically; reconcile its original customer-balance impact first.', code: 'RECEIPT_LEGACY_UNLINKED_REQUIRES_RECONCILIATION' }, { status: 409 })
+    if (error?.message === 'RECEIPT_INVOICE_AMBIGUOUS') return NextResponse.json({ error: 'More than one active invoice has this reference in this company. Reconcile the duplicate invoice references before allocating a receipt.', code: 'RECEIPT_INVOICE_AMBIGUOUS' }, { status: 409 })
     if (error?.message === 'RECEIPT_INVOICE_NOT_FOUND') return NextResponse.json({ error: 'The selected invoice was not found in this company.' , code: 'RECEIPT_INVOICE_NOT_FOUND' }, { status: 400 })
     if (error?.message === 'RECEIPT_INVOICE_PARTY_MISMATCH') return NextResponse.json({ error: 'The invoice belongs to a different customer. Select the correct customer or invoice.', code: 'RECEIPT_INVOICE_PARTY_MISMATCH' }, { status: 400 })
     if (error?.message === 'RECEIPT_INVOICE_NOT_CONFIRMED') return NextResponse.json({ error: 'Receipts cannot be allocated to quotations. Confirm the invoice first.', code: 'RECEIPT_INVOICE_NOT_CONFIRMED' }, { status: 400 })

@@ -61,3 +61,9 @@ test('receipt updates normalize changed party and invoice references', () => {
   assert.match(route, /if \(data\.partyName !== undefined\) data\.partyName = String\(data\.partyName\)\.trim\(\)/)
   assert.match(route, /if \(data\.invoiceRef !== undefined\) data\.invoiceRef = String\(data\.invoiceRef \|\| ''\)\.trim\(\) \|\| null/)
 })
+
+test('invoice-linked receipts reject duplicate active invoice references instead of selecting an arbitrary sale', () => {
+  assert.equal((route.match(/const matchingSales = await tx\.sale\.findMany\(/g) || []).length, 2)
+  assert.match(route, /matchingSales\.length > 1\) throw new Error\('RECEIPT_INVOICE_AMBIGUOUS'\)/)
+  assert.match(route, /code: 'RECEIPT_INVOICE_AMBIGUOUS'/)
+})
