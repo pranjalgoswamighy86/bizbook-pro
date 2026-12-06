@@ -24,13 +24,13 @@ test('invoice balance updates use optimistic version checks and serializable tra
   assert.match(route, /where: \{ id: sale.id, tenantId, version: sale.version \}/)
   assert.match(route, /version: \{ increment: 1 \}/)
   assert.equal((route.match(/isolationLevel: 'Serializable'/g) || []).length, 3)
-  assert.match(route, /RECEIPT_ALLOCATION_CONFLICT/)
+  assert.match(accounting, /RECEIPT_ALLOCATION_CONFLICT/)
 })
 
 test('unlinked advances do not change invoice or debtor sub-ledgers', () => {
   assert.match(route, /if \(!ref\) return/)
   assert.match(route, /if \(String\(receipt.invoiceRef \|\| ''\)\.trim\(\)\)/)
-  assert.match(route, /Customer Advances/)
+  assert.match(accounting, /Customer Advances/)
 })
 
 test('historical unlinked receipts already credited to AR are protected from silent reclassification', () => {
