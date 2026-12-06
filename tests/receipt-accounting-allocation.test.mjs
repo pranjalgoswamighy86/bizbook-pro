@@ -3,39 +3,42 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const route = readFileSync('src/app/api/receipts/route.ts', 'utf8')
+const accounting = readFileSync('src/lib/receipt-accounting.ts', 'utf8')
 const ui = readFileSync('src/components/modules/receipts.tsx', 'utf8')
 
 test('unlinked receipts post to Customer Advances, not Accounts Receivable', () => {
-  assert.match(route, /await ensureAccount\(tx, tenantId, '20150', 'Advances from Customers', 'Liability'\)/)
-  assert.match(route, /Unallocated customer advance/)
-  assert.match(route, /Customer advance liability/)
+  assert.match(accounting, /await ensureAccount\(tx, tenantId, '20150', 'Advances from Customers', 'Liability'\)/)
+  assert.match(accounting, /Unallocated customer advance/)
+  assert.match(accounting, /Customer advance liability/)
 })
 
 test('invoice-linked receipts require a tenant-owned confirmed invoice and matching party', () => {
-  assert.match(route, /where: \{ invoiceNumber: ref, tenantId, isDeleted: false \}/)
-  assert.match(route, /RECEIPT_INVOICE_NOT_FOUND/)
-  assert.match(route, /RECEIPT_INVOICE_PARTY_MISMATCH/)
-  assert.match(route, /RECEIPT_INVOICE_NOT_CONFIRMED/)
-  assert.match(route, /RECEIPT_EXCEEDS_OUTSTANDING/)
+  assert.match(accounting, /where: \{ invoiceNumber: ref, tenantId, isDeleted: false \}/)
+  assert.match(accounting, /RECEIPT_INVOICE_NOT_FOUND/)
+  assert.match(accounting, /RECEIPT_INVOICE_PARTY_MISMATCH/)
+  assert.match(accounting, /RECEIPT_INVOICE_NOT_CONFIRMED/)
+  assert.match(accounting, /RECEIPT_EXCEEDS_OUTSTANDING/)
 })
 
 test('invoice balance updates use optimistic version checks and serializable transactions', () => {
-  assert.match(route, /where: \{ id: sale.id, tenantId, version: sale.version \}/)
-  assert.match(route, /version: \{ increment: 1 \}/)
+  assert.match(accounting, /where: \{ id: sale.id, tenantId, version: sale.version \}/)
+  assert.match(accounting, /version: \{ increment: 1 \}/)
   assert.equal((route.match(/isolationLevel: 'Serializable'/g) || []).length, 3)
-  assert.match(route, /RECEIPT_ALLOCATION_CONFLICT/)
+  assert.match(accounting, /RECEIPT_ALLOCATION_CONFLICT/)
 })
 
 test('unlinked advances do not change invoice or debtor sub-ledgers', () => {
-  assert.match(route, /if \(!ref\) return/)
-  assert.match(route, /if \(String\(receipt.invoiceRef \|\| ''\)\.trim\(\)\)/)
-  assert.match(route, /Customer Advances/)
+  assert.match(accounting, /if \(!ref\) return/)
+  assert.match(accounting, /if \(String\(receipt.invoiceRef \|\| ''\)\.trim\(\)\)/)
+  assert.match(accounting, /Customer Advances/)
 })
 
 test('historical unlinked receipts already credited to AR are protected from silent reclassification', () => {
   assert.match(route, /guardLegacyUnlinkedReceiptEdit/)
-  assert.match(route, /line\.account\?\.accountCode === '10300'/)
-  assert.match(route, /RECEIPT_LEGACY_UNLINKED_REQUIRES_RECONCILIATION/)
+  assert.match(accounting, /export async function guardLegacyUnlinkedReceiptEdit/)
+  assert.match(accounting, /if \(String\(receipt\.invoiceRef \|\| ''\)\.trim\(\)\) return/)
+  assert.match(accounting, /line\.account\?\.accountCode === '10300'/)
+  assert.match(accounting, /RECEIPT_LEGACY_UNLINKED_REQUIRES_RECONCILIATION/)
 })
 
 test('receipt UI exposes invoice reference and explains unlinked advances', () => {
@@ -50,11 +53,11 @@ test('receipt edit and delete requests include tenant scope required by API auth
 })
 
 test('receipt allocations resolve case-insensitive customer ledgers and reject duplicates', () => {
-  assert.match(route, /canonicalPartyName = String\(sale\.partyName \|\| ''\)\.trim\(\)/)
-  assert.match(route, /name: \{ equals: canonicalPartyName, mode: 'insensitive' \}/)
-  assert.match(route, /debtors\.length > 1/)
-  assert.match(route, /parties\.length > 1/)
-  assert.match(route, /RECEIPT_PARTY_LEDGER_AMBIGUOUS/)
+  assert.match(accounting, /canonicalPartyName = String\(sale\.partyName \|\| ''\)\.trim\(\)/)
+  assert.match(accounting, /name: \{ equals: canonicalPartyName, mode: 'insensitive' \}/)
+  assert.match(accounting, /debtors\.length > 1/)
+  assert.match(accounting, /parties\.length > 1/)
+  assert.match(accounting, /RECEIPT_PARTY_LEDGER_AMBIGUOUS/)
 })
 
 test('receipt updates normalize changed party and invoice references', () => {
@@ -63,7 +66,7 @@ test('receipt updates normalize changed party and invoice references', () => {
 })
 
 test('invoice-linked receipts reject duplicate active invoice references instead of selecting an arbitrary sale', () => {
-  assert.equal((route.match(/const matchingSales = await tx\.sale\.findMany\(/g) || []).length, 2)
-  assert.match(route, /matchingSales\.length > 1\) throw new Error\('RECEIPT_INVOICE_AMBIGUOUS'\)/)
+  assert.equal((accounting.match(/const matchingSales = await tx\.sale\.findMany\(/g) || []).length, 2)
+  assert.match(accounting, /matchingSales\.length > 1\) throw new Error\('RECEIPT_INVOICE_AMBIGUOUS'\)/)
   assert.match(route, /code: 'RECEIPT_INVOICE_AMBIGUOUS'/)
 })

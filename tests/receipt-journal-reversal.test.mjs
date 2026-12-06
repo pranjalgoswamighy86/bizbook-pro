@@ -3,9 +3,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const route = readFileSync('src/app/api/receipts/route.ts', 'utf8')
-const reversalStart = route.indexOf('async function reverseOriginalReceiptJE')
-const reversalEnd = route.indexOf('// Reduce Debtor.currentBalance', reversalStart)
-const reversal = route.slice(reversalStart, reversalEnd)
+const accounting = readFileSync('src/lib/receipt-accounting.ts', 'utf8')
+const reversalStart = accounting.indexOf('export async function reverseOriginalReceiptJE')
+const reversalEnd = accounting.indexOf('export async function applyReceiptToDebtorAndSale', reversalStart)
+const reversal = accounting.slice(reversalStart, reversalEnd)
 const catchBlock = route.slice(route.lastIndexOf('} catch (error: any)'))
 
 test('receipt reversal detects ambiguous legacy journal entries instead of guessing', () => {
