@@ -185,7 +185,15 @@ async function applyReceiptToDebtorAndSale(
   })
   if (saleUpdate.count !== 1) throw new Error('RECEIPT_ALLOCATION_CONFLICT')
 
-  const debtor = await tx.debtor.findFirst({ where: { name: partyName, tenantId, isDeleted: false } })
+  // Resolve sub-ledger names case-insensitively, matching the invoice-party
+  // comparison above. Multiple matching rows are ambiguous and must not be
+  // updated arbitrarily; require reconciliation instead.
+  const canonicalPartyName = String(sale.partyName || '').trim()
+  const debtors = await tx.debtor.findMany({
+    where: { name: { equals: canonicalPartyName, mode: 'insensitive' }, tenantId, isDeleted: false },
+  })
+  if (debtors.length > 1) throw new Error('RECEIPT_PARTY_LEDGER_AMBIGUOUS')
+  const debtor = debtors[0]
   if (debtor) {
     const debtorUpdate = await tx.debtor.updateMany({
       where: { id: debtor.id, tenantId, version: debtor.version },
@@ -193,7 +201,11 @@ async function applyReceiptToDebtorAndSale(
     })
     if (debtorUpdate.count !== 1) throw new Error('RECEIPT_ALLOCATION_CONFLICT')
   }
-  const party = await tx.party.findFirst({ where: { name: partyName, tenantId, isDeleted: false } })
+  const parties = await tx.party.findMany({
+    where: { name: { equals: canonicalPartyName, mode: 'insensitive' }, tenantId, isDeleted: false },
+  })
+  if (parties.length > 1) throw new Error('RECEIPT_PARTY_LEDGER_AMBIGUOUS')
+  const party = parties[0]
   if (party) {
     await tx.party.update({ where: { id: party.id }, data: { currentBalance: { decrement: delta } } })
   }
@@ -248,6 +260,8 @@ export async function POST(req: NextRequest) {
       if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
       if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
       if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
+      if (data.partyName !== undefined) data.partyName = String(data.partyName).trim()
+      if (data.invoiceRef !== undefined) data.invoiceRef = String(data.invoiceRef || '').trim() || null
 
       const receipt = await db.$transaction(async (tx) => {
         const existing = await tx.receipt.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
