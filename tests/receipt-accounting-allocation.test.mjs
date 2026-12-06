@@ -1,0 +1,45 @@
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const route = readFileSync('src/app/api/receipts/route.ts', 'utf8')
+const ui = readFileSync('src/components/modules/receipts.tsx', 'utf8')
+
+test('unlinked receipts post to Customer Advances, not Accounts Receivable', () => {
+  assert.match(route, /await ensureAccount\(tx, tenantId, '20150', 'Advances from Customers', 'Liability'\)/)
+  assert.match(route, /Unallocated customer advance/)
+  assert.match(route, /Customer advance liability/)
+})
+
+test('invoice-linked receipts require a tenant-owned confirmed invoice and matching party', () => {
+  assert.match(route, /where: \{ invoiceNumber: ref, tenantId, isDeleted: false \}/)
+  assert.match(route, /RECEIPT_INVOICE_NOT_FOUND/)
+  assert.match(route, /RECEIPT_INVOICE_PARTY_MISMATCH/)
+  assert.match(route, /RECEIPT_INVOICE_NOT_CONFIRMED/)
+  assert.match(route, /RECEIPT_EXCEEDS_OUTSTANDING/)
+})
+
+test('invoice balance updates use optimistic version checks and serializable transactions', () => {
+  assert.match(route, /where: \{ id: sale.id, tenantId, version: sale.version \}/)
+  assert.match(route, /version: \{ increment: 1 \}/)
+  assert.equal((route.match(/isolationLevel: 'Serializable'/g) || []).length, 3)
+  assert.match(route, /RECEIPT_ALLOCATION_CONFLICT/)
+})
+
+test('unlinked advances do not change invoice or debtor sub-ledgers', () => {
+  assert.match(route, /if \(!ref\) return/)
+  assert.match(route, /if \(String\(receipt.invoiceRef \|\| ''\)\.trim\(\)\)/)
+  assert.match(route, /Customer Advances/)
+})
+
+test('historical unlinked receipts already credited to AR are protected from silent reclassification', () => {
+  assert.match(route, /guardLegacyUnlinkedReceiptEdit/)
+  assert.match(route, /line\.account\?\.accountCode === '10300'/)
+  assert.match(route, /RECEIPT_LEGACY_UNLINKED_REQUIRES_RECONCILIATION/)
+})
+
+test('receipt UI exposes invoice reference and explains unlinked advances', () => {
+  assert.match(ui, /Invoice Reference \(optional\)/)
+  assert.match(ui, /record this receipt as a customer advance/)
+  assert.match(ui, /Receipt not saved/)
+})
