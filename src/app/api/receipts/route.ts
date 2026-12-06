@@ -272,6 +272,7 @@ export async function POST(req: NextRequest) {
       await db.$transaction(async (tx) => {
         const existing = await tx.receipt.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
         if (!existing) throw new Error('RECEIPT_NOT_FOUND')
+        await guardLegacyUnlinkedReceiptEdit(tx, access.tenantId, existing)
         await reverseOriginalReceiptJE(tx, access.tenantId, access.userId, id)
         await applyReceiptToDebtorAndSale(tx, access.tenantId, existing.partyName, existing.amount, existing.invoiceRef, true)
         const archived = await tx.receipt.updateMany({
