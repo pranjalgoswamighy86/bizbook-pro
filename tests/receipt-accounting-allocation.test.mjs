@@ -35,6 +35,8 @@ test('unlinked advances do not change invoice or debtor sub-ledgers', () => {
 
 test('historical unlinked receipts already credited to AR are protected from silent reclassification', () => {
   assert.match(route, /guardLegacyUnlinkedReceiptEdit/)
+  assert.match(accounting, /export async function guardLegacyUnlinkedReceiptEdit/)
+  assert.match(accounting, /if \(String\(receipt\.invoiceRef \|\| ''\)\.trim\(\)\) return/)
   assert.match(accounting, /line\.account\?\.accountCode === '10300'/)
   assert.match(accounting, /RECEIPT_LEGACY_UNLINKED_REQUIRES_RECONCILIATION/)
 })
