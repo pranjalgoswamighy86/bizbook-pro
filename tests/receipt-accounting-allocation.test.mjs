@@ -22,7 +22,7 @@ test('invoice-linked receipts require a tenant-owned confirmed invoice and match
 
 test('invoice balance updates use optimistic version checks and serializable transactions', () => {
   assert.match(accounting, /where: \{ id: sale.id, tenantId, version: sale.version \}/)
-  assert.match(route, /version: \{ increment: 1 \}/)
+  assert.match(accounting, /version: \{ increment: 1 \}/)
   assert.equal((route.match(/isolationLevel: 'Serializable'/g) || []).length, 3)
   assert.match(accounting, /RECEIPT_ALLOCATION_CONFLICT/)
 })
@@ -53,8 +53,8 @@ test('receipt edit and delete requests include tenant scope required by API auth
 test('receipt allocations resolve case-insensitive customer ledgers and reject duplicates', () => {
   assert.match(accounting, /canonicalPartyName = String\(sale\.partyName \|\| ''\)\.trim\(\)/)
   assert.match(accounting, /name: \{ equals: canonicalPartyName, mode: 'insensitive' \}/)
-  assert.match(route, /debtors\.length > 1/)
-  assert.match(route, /parties\.length > 1/)
+  assert.match(accounting, /debtors\.length > 1/)
+  assert.match(accounting, /parties\.length > 1/)
   assert.match(accounting, /RECEIPT_PARTY_LEDGER_AMBIGUOUS/)
 })
 
