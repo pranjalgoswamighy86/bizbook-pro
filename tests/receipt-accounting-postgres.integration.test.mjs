@@ -115,7 +115,10 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
     )
   } finally {
     const cleanupIds = [tenantId, otherTenantId].filter(Boolean)
-    if (cleanupIds.length) await prisma.tenant.deleteMany({ where: { id: { in: cleanupIds } } })
+    if (cleanupIds.length) {
+      await prisma.journalEntry.deleteMany({ where: { tenantId: { in: cleanupIds } } })
+      await prisma.tenant.deleteMany({ where: { id: { in: cleanupIds } } })
+    }
     await prisma.$disconnect()
   }
 })
