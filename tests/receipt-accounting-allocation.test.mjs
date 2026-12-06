@@ -43,3 +43,8 @@ test('receipt UI exposes invoice reference and explains unlinked advances', () =
   assert.match(ui, /record this receipt as a customer advance/)
   assert.match(ui, /Receipt not saved/)
 })
+
+test('receipt edit and delete requests include tenant scope required by API authorization', () => {
+  assert.match(ui, /action: 'update', id: editingId, tenantId: tenant\.id/)
+  assert.match(ui, /action: 'delete', id, tenantId: tenant\?\.id/)
+})
