@@ -12,7 +12,21 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: bizbook_test
+          POSTGRES_PASSWORD: bizbook_test
+          POSTGRES_DB: bizbook_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bizbook_test -d bizbook_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,8 +36,13 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npx prisma generate
         env:
-          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+          DATABASE_URL: postgresql://bizbook_test:bizbook_test@localhost:5432/bizbook_test
+      - run: npx prisma db push --skip-generate
+        env:
+          DATABASE_URL: postgresql://bizbook_test:bizbook_test@localhost:5432/bizbook_test
       - run: npm test
+        env:
+          BIZBOOK_TEST_DATABASE_URL: postgresql://bizbook_test:bizbook_test@localhost:5432/bizbook_test
       - run: npm run build
         env:
           DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
