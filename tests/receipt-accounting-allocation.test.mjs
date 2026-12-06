@@ -48,3 +48,9 @@ test('receipt edit and delete requests include tenant scope required by API auth
   assert.match(ui, /action: 'update', id: editingId, tenantId: tenant\.id/)
   assert.match(ui, /action: 'delete', id, tenantId: tenant\?\.id/)
 })
+test('invoice-linked receipts persist the canonical invoice customer name for exact sub-ledger lookups', () => {
+  assert.match(route, /const linkedSale = await resolveReceiptSale\(tx, access\.tenantId, data\.partyName, data\.amount, data\.invoiceRef\)/)
+  assert.match(route, /partyName: linkedSale\?\.partyName \|\| String\(data\.partyName\)\.trim\(\)/)
+  assert.match(route, /const nextPartyName = String\(data\.partyName \?\? existing\.partyName\)\.trim\(\)/)
+  assert.match(route, /data\.partyName = linkedSale\?\.partyName \|\| nextPartyName/)
+})
