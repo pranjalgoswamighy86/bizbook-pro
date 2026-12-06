@@ -1,4 +1,4 @@
-import { roundTo2 } from '@/lib/gst-utils'
+import { roundTo2 } from './gst-utils'
 
 export function paymentModeToDebitAccountCode(paymentMode: string | undefined): string {
   const m = (paymentMode || '').toUpperCase()
