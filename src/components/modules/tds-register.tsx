@@ -29,6 +29,7 @@ interface TDSRecord {
   status: string // DEDUCTED, PAID, FILED
   challanNumber: string | null
   notes: string | null
+  legacy?: boolean
 }
 
 const TDS_SECTIONS = [
@@ -39,7 +40,6 @@ const TDS_SECTIONS = [
   { code: '194A', label: '194A - Interest', rate: 10, threshold: 5000 },
   { code: '194Q', label: '194Q - Purchase of Goods', rate: 0.1, threshold: 5000000 },
   { code: '194O', label: '194O - E-commerce Operator', rate: 1, threshold: 500000 },
-  { code: '206CR', label: '206CR - TCS on Sale', rate: 1, threshold: 5000000 },
 ]
 
 export function TDSRegister() {
@@ -177,7 +177,7 @@ export function TDSRegister() {
     'Challan #': r.challanNumber || '',
   }))
 
-  if (loading) return <div><AppHeader title="TDS / TCS Register" /><div className="p-6"><p className="text-muted-foreground">Loading...</p></div></div>
+  if (loading) return <div><AppHeader title="TDS Register" /><div className="p-6"><p className="text-muted-foreground">Loading...</p></div></div>
 
   return (
     <div>
@@ -249,7 +249,7 @@ export function TDSRegister() {
                       </TableCell>
                       <TableCell className="text-right px-4 py-3">
                         <div className="flex justify-end items-center gap-1 flex-nowrap">
-                          {canCorrect(user?.role || 'VIEW_ONLY') && (
+                          {canCorrect(user?.role || 'VIEW_ONLY') && !r.legacy && (
                             <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0 hover:bg-amber-50" title="Edit" onClick={() => {
                               setEditingId(r.id)
                               setForm({
@@ -268,7 +268,7 @@ export function TDSRegister() {
                               <Pencil className="h-5 w-5 text-amber-600" />
                             </Button>
                           )}
-                          {canCorrect(user?.role || 'VIEW_ONLY') && (
+                          {canCorrect(user?.role || 'VIEW_ONLY') && !r.legacy && (
                             <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0 hover:bg-rose-50 text-destructive" title="Delete" onClick={() => handleDelete(r.id)}>
                               <Trash2 className="h-5 w-5" />
                             </Button>
