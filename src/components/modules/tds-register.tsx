@@ -181,7 +181,7 @@ export function TDSRegister() {
 
   return (
     <div>
-      <AppHeader title="TDS / TCS Register" data={exportData} exportFileName="tds-register" exportSheetName="TDS" />
+      <AppHeader title="TDS Register" data={exportData} exportFileName="tds-register" exportSheetName="TDS" />
       <div className="p-4 sm:p-6 pb-8 space-y-4">
         {/* Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
