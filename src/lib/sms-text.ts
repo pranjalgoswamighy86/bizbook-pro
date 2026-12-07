@@ -28,7 +28,7 @@ function normalizeIndianPhone(input: string): string | null {
   if (digits.length === 10) return `91${digits}`;
   if (digits.length === 11 && digits.startsWith('0')) return `91${digits.slice(1)}`;
   if (digits.length === 12 && digits.startsWith('91')) return digits;
-  if (digits.length === 13 && digits.startsWith('0091')) return `91${digits.slice(3)}`;
+  if (digits.length === 14 && digits.startsWith('0091')) return digits.slice(2);
   return null;
 }
 
