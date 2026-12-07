@@ -74,6 +74,7 @@ model Tenant {
   autocompleteIndexes AutocompleteIndex[]
   supportTickets HelpSupportTicket[]
   notifications Notification[]
+  tdsRecords TDSRecord[]
 }
 
 model User {
@@ -572,6 +573,39 @@ model Creditor {
   updatedAt       DateTime @updatedAt
   @@index([tenantId, name])
   @@index([tenantId, isDeleted])
+}
+
+
+
+// Durable tenant-scoped TDS register. Legacy journal-only TDS entries are not backfilled.
+model TDSRecord {
+  id                String   @id @default(cuid())
+  date              DateTime
+  partyName         String
+  partyPan          String?
+  section           String
+  natureOfPayment   String
+  amount            Float
+  tdsRate           Float
+  tdsAmount         Float
+  status            String   @default("DEDUCTED")
+  challanNumber     String?
+  notes             String?
+  paymentMode       String   @default("BANK")
+  creditorId        String?
+  currentJournalEntryId String?
+  tenantId          String
+  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy         String?
+  isDeleted         Boolean  @default(false)
+  deletedAt         DateTime?
+  version           Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([tenantId, date])
+  @@index([tenantId, isDeleted])
+  @@index([tenantId, creditorId])
 }
 
 model PasswordReset {
