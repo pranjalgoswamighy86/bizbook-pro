@@ -32,6 +32,11 @@ function collectRelevant(value: unknown, terms: string[], output: string[], dept
   }
   if (typeof value === 'number' || typeof value === 'boolean') { output.push(String(value)); return }
   if (Array.isArray(value)) {
+    if (value.every(item => item == null || ['string', 'number', 'boolean'].includes(typeof item))) {
+      output.push(...value.slice(0, 40).map(item => String(item)))
+      if (value.length > 40) output.push('[' + (value.length - 40) + ' additional simple values omitted.]')
+      return
+    }
     const rows = value.filter(item => item && typeof item === 'object')
     const scored = rows.map((item, index) => {
       const lower = JSON.stringify(item).toLowerCase()
@@ -78,6 +83,7 @@ export async function POST(req: NextRequest) {
     const requestBytes = Number(req.headers.get('content-length') || 0)
     if (requestBytes > 1500000) return NextResponse.json({ error: 'Chat context is too large. Ask about fewer files at a time.' }, { status: 413 })
     const body = await req.json()
+    if (JSON.stringify(body).length > 1500000) return NextResponse.json({ error: 'Chat context is too large. Ask about fewer files at a time.' }, { status: 413 })
     const tenantId = typeof body?.tenantId === 'string' ? body.tenantId.trim() : ''
     const question = typeof body?.question === 'string' ? body.question.trim() : ''
     if (!tenantId || !question) return NextResponse.json({ error: 'Company and question are required.' }, { status: 400 })
@@ -98,6 +104,7 @@ export async function POST(req: NextRequest) {
       }, { status: 402 })
     }
 
+    if (Array.isArray(body?.files) && body.files.length > 5) return NextResponse.json({ error: 'Ask about a maximum of five uploaded files at a time.' }, { status: 413 })
     const files = Array.isArray(body?.files) ? body.files.filter((file: unknown) => file && typeof file === 'object' && !Array.isArray(file)).slice(0, 5) as ChatFile[] : []
     if (!files.length) return NextResponse.json({ error: 'Upload and analyze at least one file before asking questions.' }, { status: 400 })
     const history = (Array.isArray(body?.history) ? body.history.slice(-8) : []).filter((item: any) =>
