@@ -57,3 +57,21 @@ test('party delete atomically scopes Party, Debtor and Creditor soft-delete writ
   assert.ok(block.includes('where: { id, tenantId: access.tenantId, isDeleted: false }'))
   assert.ok(block.includes("throw new Error('PARTY_DELETE_CONFLICT')"), 'any failed conditional write must roll back the transaction')
 })
+
+
+test('party balance update uses one serializable transaction for atomic linked-ledger writes', () => {
+  const route = readFileSync('src/app/api/parties/route.ts', 'utf8')
+  const start = route.indexOf("if (action === 'update-balance')")
+  const end = route.indexOf("return NextResponse.json({ error: 'Invalid action'", start)
+  assert.ok(start >= 0 && end > start)
+  const block = route.slice(start, end)
+
+  assert.ok(block.includes('db.$transaction(async (tx: any) =>'), 'Party and linked ledger writes must share one transaction')
+  assert.ok(block.includes("{ isolationLevel: 'Serializable' }"), 'balance adjustments must be serializable')
+  assert.ok(block.includes('data: { currentBalance: balanceChange }'), 'balances must use atomic increment/decrement operations')
+  assert.ok(block.includes('tx.party.updateMany('), 'Party balance write must be conditional and tenant-scoped')
+  assert.ok(block.includes('tx.debtor.updateMany('), 'Debtor balance write must be conditional and tenant-scoped')
+  assert.ok(block.includes('tx.creditor.updateMany('), 'Creditor balance write must be conditional and tenant-scoped')
+  assert.ok((block.match(/PARTY_BALANCE_CONFLICT/g) || []).length >= 4, 'any lost conditional write must abort the transaction')
+  assert.ok(block.includes("status: 409"), 'concurrent balance conflicts must return HTTP 409')
+})
