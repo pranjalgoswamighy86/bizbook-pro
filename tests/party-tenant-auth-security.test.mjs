@@ -24,3 +24,36 @@ test('linked debtor and creditor sync writes enforce tenant and active-record sc
   assert.ok(route.includes('where: { id: existingDebtor.id, tenantId, isDeleted: false }'))
   assert.ok(route.includes('where: { id: existingCreditor.id, tenantId, isDeleted: false }'))
 })
+
+test('party update allowlists editable fields and rechecks tenant ownership at write time', () => {
+  const route = readFileSync('src/app/api/parties/route.ts', 'utf8')
+  const start = route.indexOf("if (action === 'update')")
+  const end = route.indexOf("if (action === 'delete')", start)
+  assert.ok(start >= 0 && end > start)
+  const block = route.slice(start, end)
+
+  const fieldMatch = block.match(/const mutableFields = \[([^\]]+)\] as const/)
+  assert.ok(fieldMatch, 'update must use an explicit editable-field allowlist')
+  const fields = [...fieldMatch[1].matchAll(/'([^']+)'/g)].map(match => match[1])
+  assert.ok(fields.includes('name') && fields.includes('openingBalance'))
+  for (const protectedField of ['tenantId', 'currentBalance', 'isDeleted', 'deletedAt', 'id']) {
+    assert.ok(!fields.includes(protectedField), `update must not accept protected field: ${protectedField}`)
+  }
+  assert.ok(!block.includes('{ ...data }'), 'request data must not be spread into a database update')
+  assert.ok(block.includes('where: { id, tenantId: access.tenantId, isDeleted: false }'), 'final party update must repeat tenant and active-state scope')
+  assert.ok(block.includes('partyWrite.count !== 1'), 'a lost write-time ownership check must fail closed')
+})
+
+test('party delete atomically scopes Party, Debtor and Creditor soft-delete writes', () => {
+  const route = readFileSync('src/app/api/parties/route.ts', 'utf8')
+  const start = route.indexOf("if (action === 'delete')")
+  const end = route.indexOf("if (action === 'list')", start)
+  assert.ok(start >= 0 && end > start)
+  const block = route.slice(start, end)
+
+  assert.ok(block.includes('db.$transaction(async (tx: any) =>'), 'related soft-deletes must share one transaction')
+  assert.ok(block.includes('where: { id: debtor.id, tenantId: access.tenantId, isDeleted: false }'))
+  assert.ok(block.includes('where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false }'))
+  assert.ok(block.includes('where: { id, tenantId: access.tenantId, isDeleted: false }'))
+  assert.ok(block.includes("throw new Error('PARTY_DELETE_CONFLICT')"), 'any failed conditional write must roll back the transaction')
+})
