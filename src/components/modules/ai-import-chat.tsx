@@ -14,6 +14,32 @@ type ChatFileContext = {
 }
 type ChatMessage = { role: 'user' | 'assistant'; content: string }
 
+function compactForQuestion(value: any, question: string, depth = 0): any {
+  if (depth > 7 || value == null || typeof value === 'number' || typeof value === 'boolean') return value
+  const terms = Array.from(new Set(question.toLowerCase().match(/[\\p{L}\\p{N}]{2,}/gu) || [])).slice(0, 15)
+  if (typeof value === 'string') {
+    if (value.length <= 6000) return value
+    const lower = value.toLowerCase()
+    const starts = Array.from(new Set(terms.flatMap(term => {
+      const found: number[] = []
+      let at = lower.indexOf(term)
+      while (at >= 0 && found.length < 8) { found.push(Math.max(0, at - 300)); at = lower.indexOf(term, at + term.length) }
+      return found
+    }))).slice(0, 8)
+    return starts.length ? starts.map(start => value.slice(start, start + 750)).join('\\n[…]\\n') : value.slice(0, 5500) + '\\n[Additional source text omitted.]'
+  }
+  if (Array.isArray(value)) {
+    const rows = value.map((item, index) => ({ item, index, text: JSON.stringify(item).toLowerCase() }))
+    const selected = terms.length ? rows.filter(row => terms.some(term => row.text.includes(term))).slice(0, 24) : rows.slice(0, 16)
+    const chosen = selected.length ? selected : rows.slice(0, 8)
+    return chosen.map(row => ({ __sourceIndex: row.index, value: compactForQuestion(row.item, question, depth + 1) }))
+  }
+  if (typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).filter(([key]) => !['base64', 'dataUrl', 'password', 'token', '_rawResponse'].includes(key)).slice(0, 80).map(([key, child]) => [key, compactForQuestion(child, question, depth + 1)]))
+  }
+  return String(value)
+}
+
 export function AIImportChat({ tenantId, files }: { tenantId: string; files: ChatFileContext[] }) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [question, setQuestion] = useState('')
@@ -32,7 +58,22 @@ export function AIImportChat({ tenantId, files }: { tenantId: string; files: Cha
       const response = await fetch('/api/ai-import/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tenantId, question: content, history: messages.slice(-8), files: readyFiles }),
+        body: JSON.stringify({
+          tenantId,
+          question: content,
+          history: messages.slice(-8),
+          files: readyFiles.map(file => ({
+            fileName: file.fileName,
+            fileType: file.fileType,
+            parsedData: compactForQuestion(file.parsedData, content),
+            analysis: file.analysis ? {
+              summary: file.analysis.summary,
+              detectedDocumentType: file.analysis.detectedDocumentType,
+              warnings: (file.analysis.warnings || []).slice(0, 12),
+              importData: compactForQuestion(file.analysis.importData, content),
+            } : undefined,
+          })),
+        }),
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok || !data.success) throw new Error(data.error || 'Local assistant request failed.')
