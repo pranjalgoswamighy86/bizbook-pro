@@ -18,3 +18,9 @@ test('party get-or-create and balance update require authenticated tenant access
   assert.ok(balance.includes('where: { id: party.id, tenantId: access.tenantId, isDeleted: false }'), 'party balance write must be tenant scoped')
   assert.ok(balance.includes('tenantId: access.tenantId, isDeleted: false'), 'linked debtor and creditor lookups must tenant and active scope')
 })
+
+test('linked debtor and creditor sync writes enforce tenant and active-record scope', () => {
+  const route = readFileSync('src/app/api/parties/route.ts', 'utf8')
+  assert.ok(route.includes('where: { id: existingDebtor.id, tenantId, isDeleted: false }'))
+  assert.ok(route.includes('where: { id: existingCreditor.id, tenantId, isDeleted: false }'))
+})
