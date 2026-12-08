@@ -76,6 +76,7 @@ test('Super Admin tenant list exposes each database Tenant ID with a copy action
   const panel = readFileSync('src/components/modules/super-admin-subscriptions.tsx', 'utf8')
   const route = readFileSync('src/app/api/subscription/route.ts', 'utf8')
   assert.ok(route.includes('tenantId: t.id'))
-  assert.ok(panel.includes('Tenant ID: {sub.tenantId}'))
+  assert.ok(panel.includes('<span className="text-xs font-semibold text-foreground">Tenant ID</span>'))
+  assert.ok(panel.includes('break-all font-mono text-xs font-medium text-foreground'))
   assert.ok(panel.includes('navigator.clipboard.writeText(sub.tenantId)'))
 })
