@@ -1,7 +1,7 @@
 'use client'
 
-import { FormEvent, useMemo, useState } from 'react'
-import { Bot, Loader2, MessageCircle, Send, User } from 'lucide-react'
+import { FormEvent, useMemo, useRef, useState } from 'react'
+import { Bot, Loader2, MessageCircle, Send, User, Upload } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -41,10 +41,11 @@ function compactForQuestion(value: any, question: string, depth = 0): any {
   return String(value)
 }
 
-export function AIImportChat({ tenantId, files, onApplyInstructions }: { tenantId: string; files: ChatFileContext[]; onApplyInstructions?: (instructions: string) => void }) {
+export function AIImportChat({ tenantId, files, onAddFiles, onApplyInstructions }: { tenantId: string; files: ChatFileContext[]; onAddFiles?: (files: FileList | File[]) => void; onApplyInstructions?: (instructions: string) => void }) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [question, setQuestion] = useState('')
   const [sending, setSending] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const readyFiles = useMemo(() => files.slice(0, 5), [files])
 
   async function sendMessage(event?: FormEvent) {
@@ -93,9 +94,28 @@ export function AIImportChat({ tenantId, files, onApplyInstructions }: { tenantI
         <p className="text-xs text-muted-foreground">Ask questions and clarify entries before importing. This chat is read-only; it does not change accounting records.</p>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="flex flex-wrap gap-2">
-          {suggestions.map(item => <Button key={item} type="button" size="sm" variant="outline" className="h-auto whitespace-normal text-xs" disabled={sending} onClick={() => setQuestion(item)}>{item}</Button>)}
+        <div className="flex flex-wrap items-center gap-2">
+          {onAddFiles && <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".csv,.json,.xlsx,.xls,.pdf,.txt,.tsv,.xml,.docx,.png,.jpg,.jpeg,.webp"
+              className="hidden"
+              onChange={event => {
+                const selected = event.target.files
+                if (selected?.length) onAddFiles(selected)
+                event.target.value = ''
+              }}
+            />
+            <Button type="button" size="sm" variant="outline" disabled={sending} onClick={() => fileInputRef.current?.click()}>
+              <Upload className="mr-2 h-4 w-4" /> Add files
+            </Button>
+          </>}
+          {suggestions.map(item => <Button key={item} type="button" size="sm" variant="outline" className="h-auto whitespace-normal text-xs" disabled={sending || !readyFiles.length} onClick={() => setQuestion(item)}>{item}</Button>)}
         </div>
+        {!readyFiles.length && <p className="text-xs text-muted-foreground">Add files here or use the main upload area. After AI analysis finishes, you can ask questions about them in this chat.</p>}
+        {readyFiles.length > 0 && <p className="text-xs text-muted-foreground">Chat context: {readyFiles.length} analyzed file(s). You can add more files at any time.</p>}
         {messages.length > 0 && <div className="max-h-80 space-y-3 overflow-y-auto rounded-lg border bg-muted/20 p-3">
           {messages.map((message, index) => <div key={index} className={'flex gap-2 ' + (message.role === 'user' ? 'justify-end' : 'justify-start')}>
             {message.role === 'assistant' && <Bot className="mt-1 h-4 w-4 shrink-0 text-violet-600" />}

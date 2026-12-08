@@ -32,3 +32,11 @@ test('chat handoff applies user messages, not model replies, then re-analyzes th
   assert.match(importUi, /onApplyInstructions=\{applyChatClarifications\}/)
   assert.match(importUi, /Review the updated files and merge them again before importing/)
 })
+
+test('AI file chat is visible before merge and can add files directly', () => {
+  assert.match(importUi, /\{!importResults && tenant && \(/)
+  assert.match(importUi, /onAddFiles=\{addFiles\}/)
+  assert.match(chatUi, /type="file"[\s\S]*multiple[\s\S]*accept="\.csv,\.json,\.xlsx/)
+  assert.match(chatUi, /onAddFiles\(selected\)/)
+  assert.match(chatUi, /Add files/)
+})

@@ -1005,7 +1005,7 @@ export function AIImportPage() {
           </>
         )}
 
-        {mergedAnalysis && !importResults && tenant && (
+        {!importResults && tenant && (
           <AIImportChat
             tenantId={tenant.id}
             files={fileQueue.filter(entry => entry.status === 'done' && entry.analysis).map(entry => ({
@@ -1014,6 +1014,7 @@ export function AIImportPage() {
               parsedData: entry.parsedData,
               analysis: entry.analysis,
             }))}
+            onAddFiles={addFiles}
             onApplyInstructions={applyChatClarifications}
           />
         )}
