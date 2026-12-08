@@ -70,3 +70,12 @@ test('account deletion authorizes and protects every configured system-admin ide
   assert.ok(route.includes('isSystemAdminEmail(targetEmail)'))
   assert.ok(!route.includes('const SUPER_ADMIN_EMAILS'))
 })
+
+
+test('Super Admin tenant list exposes each database Tenant ID with a copy action', () => {
+  const panel = readFileSync('src/components/modules/super-admin-subscriptions.tsx', 'utf8')
+  const route = readFileSync('src/app/api/subscription/route.ts', 'utf8')
+  assert.ok(route.includes('tenantId: t.id'))
+  assert.ok(panel.includes('Tenant ID: {sub.tenantId}'))
+  assert.ok(panel.includes('navigator.clipboard.writeText(sub.tenantId)'))
+})
