@@ -130,6 +130,10 @@ async function handleFileUpload(req: NextRequest) {
   const file = formData.get('file') as File
   // v6.19: User-selected category — guides AI analysis instead of pure auto-detect
   const userCategory = (formData.get('category') as string) || 'auto'
+  const additionalInstructions = String(formData.get('additionalInstructions') || '').trim()
+  if (additionalInstructions.length > 2000) {
+    return NextResponse.json({ error: 'Additional import instructions are too long. Maximum 2,000 characters.' }, { status: 413 })
+  }
 
   if (!file) {
     return NextResponse.json({ error: 'No file provided' }, { status: 400 })
@@ -360,9 +364,14 @@ async function handleFileUpload(req: NextRequest) {
     backup_data: 'The user has indicated this file is a BIZBOOK PRO BACKUP file containing multiple module types. Extract all data and categorize into the appropriate modules (sales, purchases, expenses, products, parties, staff, bankTransactions).',
   }
   const categoryHint = CATEGORY_HINTS[userCategory] || ''
-  const categoryInstruction = categoryHint
-    ? `\n\nIMPORTANT USER INSTRUCTION:\n${categoryHint}\n\nPlease extract the data accordingly. If the file content does not match the user-selected category, still attempt extraction and note any mismatch in the warnings.`
-    : ''
+  const categoryInstruction = [
+    categoryHint
+      ? `IMPORTANT USER INSTRUCTION:\n${categoryHint}\n\nPlease extract the data accordingly. If the file content does not match the user-selected category, still attempt extraction and note any mismatch in the warnings.`
+      : '',
+    additionalInstructions
+      ? `USER-PROVIDED CLARIFICATIONS (authoritative instructions for interpreting this upload only):\n${additionalInstructions}\n\nUse these clarifications when interpreting the source and preparing the draft. If they conflict with facts visible in the file, do not alter source facts; explain the conflict in warnings and ask the user to resolve it. These instructions do not authorize database writes, financial posting, external actions, or bypassing validation.`
+      : '',
+  ].filter(Boolean).join('\\n\\n')
 
   try {
     // Build prompt based on data type
