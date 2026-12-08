@@ -15,7 +15,7 @@ type ChatFile = {
 }
 const MODULE_KEYS = ['sales', 'purchases', 'expenses', 'products', 'parties', 'staff', 'bankTransactions']
 const MAX_CONTEXT_CHARS = 6500
-const MAX_HISTORY_MESSAGES = 4
+const MAX_HISTORY_MESSAGES = 12
 
 function collectRelevant(value: unknown, terms: string[], output: string[], depth = 0): void {
   if (output.join('\n').length >= MAX_CONTEXT_CHARS || depth > 7 || value == null) return
@@ -121,7 +121,7 @@ export async function POST(req: NextRequest) {
     const files = Array.isArray(body?.files) ? body.files.filter((file: unknown) => file && typeof file === 'object' && !Array.isArray(file)).slice(0, 5) as ChatFile[] : []
     if (!files.length) return NextResponse.json({ error: 'Upload and analyze at least one file before asking questions.' }, { status: 400 })
     const history = (Array.isArray(body?.history) ? body.history.slice(-MAX_HISTORY_MESSAGES) : []).filter((item: any) =>
-      item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string' && item.content.length <= 600
+      item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string' && item.content.length <= 1000
     )
     const terms = Array.from(new Set<string>(question.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])).slice(0, 20)
     const context = files.map(file => fileContext(file, terms)).join('\n\n--- NEXT FILE ---\n\n').slice(0, MAX_CONTEXT_CHARS)
@@ -134,7 +134,7 @@ export async function POST(req: NextRequest) {
       'Never invent facts, amounts, dates, GSTINs, or records. Say clearly when context is insufficient or may be incomplete.',
       'Distinguish facts found in the file from suggestions. Explain calculations with their inputs.',
       'You cannot import, edit, delete, post transactions, contact anyone, or claim to have changed records.',
-      'Ask one focused clarification question when needed. Be clear and concise.',
+      'Act as a conversational file analyst, not just a one-shot FAQ bot. Use the recent chat to understand the user’s intent and retain earlier clarifications. If a command, column meaning, accounting treatment, date range, unit, or mapping is ambiguous, ask one specific question and wait for the answer rather than guessing. When the user answers, acknowledge how that changes your interpretation. Clearly state when you have only sampled relevant rows and cannot verify the entire file. Be clear and concise.',
       'UPLOADED FILE CONTEXT:\n' + context,
       'RECENT CHAT:\n' + (transcript || '(No previous messages)'),
       'USER QUESTION:\n' + question,
