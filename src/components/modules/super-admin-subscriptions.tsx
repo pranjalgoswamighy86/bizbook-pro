@@ -313,6 +313,24 @@ export function SuperAdminSubscriptionPanel() {
                       {sub.isDeleted && <span className="text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded">DELETED</span>}
                     </div>
                     <div className="text-xs text-muted-foreground">{sub.tenantEmail}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                      <span className="font-mono break-all" title={sub.tenantId}>Tenant ID: {sub.tenantId}</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-2 text-[10px]"
+                        onClick={() => {
+                          navigator.clipboard.writeText(sub.tenantId).then(() => {
+                            toast({ title: 'Tenant ID copied' })
+                          }).catch(() => {
+                            toast({ title: 'Unable to copy Tenant ID', variant: 'destructive' })
+                          })
+                        }}
+                      >
+                        Copy ID
+                      </Button>
+                    </div>
                     {sub.tenantPhone && (
                       <div className="text-xs text-muted-foreground">📞 {sub.tenantPhone}</div>
                     )}
