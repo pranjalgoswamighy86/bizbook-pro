@@ -3,6 +3,7 @@ import { db } from '@/lib/db-soft-delete'
 import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 import { allocateWalletUsage, sumWalletRemainingSeconds } from '@/lib/subscription-wallet'
 import { isSystemAdminEmail } from '@/lib/system-admin'
+import { createFreeTierGrant, isSubscriptionUsable } from '@/lib/free-tier-policy'
 
 // ============================================================
 // Subscription Plans (from the pricing sheet)
@@ -64,16 +65,6 @@ export const DEFAULT_NON_VIEW_ONLY_USERS = 3
 export const EXTRA_USER_ONE_TIME_FEE = 149
 export const EXTRA_USER_RECHARGE_SURCHARGE_PERCENT = 15
 
-// Free tier hours based on user registration number
-// First 500 users: 100Hrs free
-// Users 501-10000: 50Hrs free
-// After 10000: 20Hrs free
-function getFreeTierHours(userCount: number): number {
-  if (userCount <= 500) return 100
-  if (userCount <= 10000) return 50
-  return 20
-}
-
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
@@ -105,56 +96,60 @@ export async function POST(req: NextRequest) {
       })
       let subscription = walletSubscriptions[0] || null
 
-      // If no subscription exists, create ONE for this tenant (the wallet)
+      // If no subscription exists, create ONE free wallet for this tenant.
+      // Serialize the global registration count and allocation so simultaneous
+      // first-time status requests cannot both receive the same threshold tier.
       if (!subscription) {
-        const totalUsers = await db.user.count()
-        const freeHours = getFreeTierHours(totalUsers)
-        const plan = PLANS.find(p => p.hours === freeHours) || PLANS[0]
+        const allocation = await db.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(684219735)`
+          const existing = await tx.subscription.findUnique({ where: { tenantId } })
+          if (existing) return existing
 
-        // v6.23.0: Use upsert instead of create to prevent duplicate subscriptions.
-        // The tenantId field has @unique constraint, so upsert is safe.
-        // If a subscription somehow already exists (race condition), update it
-        // instead of creating a duplicate.
-        subscription = await db.subscription.upsert({
-          where: { tenantId },
-          create: {
-            tenantId, // Create on current company, but all companies read from it
-            planHours: freeHours,
-            planName: `${freeHours}Hrs Free Plan`,
-            mrp: 0,
-            discountPercent: 100,
-            discountAmount: 0,
-            totalSeconds: freeHours * 3600,
-            remainingSeconds: freeHours * 3600,
-            status: 'ACTIVE',
-            isFreeTier: true,
-            freeTierHours: freeHours,
-            mainAdminHours: plan.roleAllocation.MAIN_ADMIN,
-            juniorAdminHours: plan.roleAllocation.JUNIOR_ADMIN,
-            dataEntryHours: plan.roleAllocation.DATA_ENTRY,
-            viewOnlyHours: 0,
-          },
-          update: {
-            // If it already exists, don't overwrite the wallet balance
-            // Just ensure the plan metadata is current
-            planHours: freeHours,
-            planName: `${freeHours}Hrs Free Plan`,
-            isFreeTier: true,
-            freeTierHours: freeHours,
-          },
-          include: { recharges: true },
+          const registrationNumber = await tx.user.count()
+          const grant = createFreeTierGrant(registrationNumber, new Date())
+          const plan = PLANS.find(p => p.hours === grant.hours) || PLANS[0]
+          return tx.subscription.create({
+            data: {
+              tenantId, // Create on current company, but all companies read from it
+              planHours: grant.hours,
+              planName: grant.planName,
+              mrp: 0,
+              discountPercent: 100,
+              discountAmount: 0,
+              totalSeconds: grant.totalSeconds,
+              remainingSeconds: grant.totalSeconds,
+              status: 'ACTIVE',
+              startDate: grant.startDate,
+              endDate: grant.endDate,
+              isFreeTier: true,
+              freeTierHours: grant.hours,
+              mainAdminHours: plan.roleAllocation.MAIN_ADMIN,
+              juniorAdminHours: plan.roleAllocation.JUNIOR_ADMIN,
+              dataEntryHours: plan.roleAllocation.DATA_ENTRY,
+              viewOnlyHours: 0,
+            },
+            include: { recharges: true },
+          })
         })
 
+        subscription = allocation
         walletSubscriptions = [subscription]
-        console.log(`[SUBSCRIPTION] Created/updated free tier (${freeHours}Hrs) — TENANT WALLET for tenant ${tenantId}`)
+        console.log(`[SUBSCRIPTION] Created free tier (${subscription.freeTierHours}Hrs, expires ${subscription.endDate?.toISOString()}) — TENANT WALLET for tenant ${tenantId}`)
       }
 
-      // Pool every legacy company wallet row. New accounts still have one row;
-      // migrated multi-company accounts now show the true combined balance.
-      const walletRemainingSeconds = sumWalletRemainingSeconds(walletSubscriptions)
+      // Expired free-tier balances remain in the ledger for auditability but
+      // are excluded from the spendable wallet. Paid and legacy no-expiry
+      // subscriptions retain their existing behavior.
+      const now = new Date()
+      const usableWalletSubscriptions = walletSubscriptions.filter(s => isSubscriptionUsable(s, now))
+      const walletRemainingSeconds = sumWalletRemainingSeconds(usableWalletSubscriptions)
+      const hasExpiredFreeTier = walletSubscriptions.some(s =>
+        s.isFreeTier && s.endDate && s.endDate.getTime() <= now.getTime()
+      )
       const walletStatus = walletRemainingSeconds > 0
         ? 'ACTIVE'
-        : walletSubscriptions.some(s => s.status === 'EXPIRED') ? 'EXPIRED' : 'CONVERTED_TO_VIEW_ONLY'
+        : hasExpiredFreeTier ? 'EXPIRED'
+          : walletSubscriptions.some(s => s.status === 'EXPIRED') ? 'EXPIRED' : 'CONVERTED_TO_VIEW_ONLY'
       const walletRecharges = walletSubscriptions.flatMap(s => s.recharges)
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
         .slice(0, 10)
@@ -274,12 +269,30 @@ export async function POST(req: NextRequest) {
         select: { tenantId: true },
       })
       const walletTenantIds = walletOwnerTenants.map(ut => ut.tenantId)
+      const walletTenantFilter = { tenantId: { in: walletTenantIds.length > 0 ? walletTenantIds : [tenantId] } }
+      const now = new Date()
       const walletSubscriptions = await db.subscription.findMany({
-        where: { tenantId: { in: walletTenantIds.length > 0 ? walletTenantIds : [tenantId] } },
+        where: {
+          ...walletTenantFilter,
+          OR: [
+            { isFreeTier: false },
+            { isFreeTier: true, endDate: null },
+            { isFreeTier: true, endDate: { gt: now } },
+          ],
+        },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       })
 
       if (walletSubscriptions.length === 0) {
+        const expiredFreeTierCount = await db.subscription.count({
+          where: { ...walletTenantFilter, isFreeTier: true, endDate: { lte: now } },
+        })
+        if (expiredFreeTierCount > 0) {
+          return NextResponse.json({
+            error: 'Your free hours have expired. Recharge to continue using paid features.',
+            code: 'FREE_TIER_EXPIRED',
+          }, { status: 403 })
+        }
         return NextResponse.json({ error: 'No subscription found' }, { status: 404 })
       }
 
@@ -295,7 +308,7 @@ export async function POST(req: NextRequest) {
           // Re-read balances after each debit so a concurrent usage request
           // cannot make this request rely on a stale allocation.
           const currentWallets = await tx.subscription.findMany({
-            where: { tenantId: { in: walletTenantIds.length > 0 ? walletTenantIds : [tenantId] } },
+            where: { ...walletTenantFilter, OR: [{ isFreeTier: false }, { isFreeTier: true, endDate: null }, { isFreeTier: true, endDate: { gt: now } }] },
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             select: { id: true, remainingSeconds: true },
           })
@@ -349,13 +362,13 @@ export async function POST(req: NextRequest) {
         }
 
         const refreshed = await tx.subscription.findMany({
-          where: { tenantId: { in: walletTenantIds.length > 0 ? walletTenantIds : [tenantId] } },
+          where: { ...walletTenantFilter, OR: [{ isFreeTier: false }, { isFreeTier: true, endDate: null }, { isFreeTier: true, endDate: { gt: now } }] },
           select: { remainingSeconds: true },
         })
         const combinedRemaining = sumWalletRemainingSeconds(refreshed)
         if (combinedRemaining === 0) {
           await tx.subscription.updateMany({
-            where: { tenantId: { in: walletTenantIds.length > 0 ? walletTenantIds : [tenantId] } },
+            where: { ...walletTenantFilter, OR: [{ isFreeTier: false }, { isFreeTier: true, endDate: null }, { isFreeTier: true, endDate: { gt: now } }] },
             data: { status: 'CONVERTED_TO_VIEW_ONLY' },
           })
         }
