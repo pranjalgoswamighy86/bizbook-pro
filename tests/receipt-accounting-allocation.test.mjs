@@ -70,3 +70,9 @@ test('invoice-linked receipts reject duplicate active invoice references instead
   assert.match(accounting, /matchingSales\.length > 1\) throw new Error\('RECEIPT_INVOICE_AMBIGUOUS'\)/)
   assert.match(route, /code: 'RECEIPT_INVOICE_AMBIGUOUS'/)
 })
+
+test('party ledger write rechecks tenant ownership and active-record state', () => {
+  assert.match(accounting, /const partyUpdate = await tx\\.party\\.updateMany\\(\\{/)
+  assert.match(accounting, /where: \\{ id: party\\.id, tenantId, isDeleted: false \\}/)
+  assert.match(accounting, /if \\(partyUpdate\\.count !== 1\\) throw new Error\\('RECEIPT_ALLOCATION_CONFLICT'\\)/)
+})
