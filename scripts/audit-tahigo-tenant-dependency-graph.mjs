@@ -11,9 +11,11 @@
  *   node scripts/audit-tahigo-tenant-dependency-graph.mjs
  */
 import { PrismaClient } from '@prisma/client'
+import { buildTenantAttributionSql, describeForeignKeyPath, enumerateForeignKeyPaths, groupForeignKeyRows } from './tahigo-tenant-attribution.mjs'
 
 const TARGET = process.env.BIZBOOK_TAHIGO_AUDIT_TARGET
 const databaseUrl = process.env.DATABASE_URL || ''
+const expectedHost = (process.env.BIZBOOK_TAHIGO_AUDIT_EXPECTED_HOST || '').trim().toLowerCase()
 const CANONICAL_ID = 'cmqo61ixf0000pl01qjwq7tz8'
 const DUPLICATE_ID = 'cmqo65a7w0008pl01awxi050c'
 
@@ -26,6 +28,9 @@ function assertSafeTarget() {
     throw new Error('Refusing to run: DATABASE_URL is missing or invalid.')
   }
   const host = parsed.hostname.toLowerCase()
+  if (!expectedHost || host !== expectedHost) {
+    throw new Error('Refusing to run: set BIZBOOK_TAHIGO_AUDIT_EXPECTED_HOST to the exact isolated database hostname; it must match DATABASE_URL.')
+  }
   if (
     host.endsWith('.railway.internal') ||
     host.endsWith('.proxy.rlwy.net') ||
@@ -93,13 +98,13 @@ async function main() {
       })
     }
 
-    // Full FK graph rooted at Tenant. This exposes indirect children such as
-    // Recharge/UsageLog -> Subscription -> Tenant and reply -> support ticket.
-    const foreignKeys = await tx.$queryRaw`
-      SELECT tc.table_name AS child_table,
-             kcu.column_name AS child_column,
-             ccu.table_name AS parent_table,
-             ccu.column_name AS parent_column,
+    // Collect complete FK constraints (including composite keys) and attribute
+    // every indirect descendant row to each exact Tenant via joined FK paths.
+    const foreignKeyRows = await tx.$queryRaw`
+      SELECT tc.table_schema AS child_schema, tc.table_name AS child_table,
+             kcu.column_name AS child_column, kcu.ordinal_position,
+             tc.constraint_name, ccu.table_schema AS parent_schema,
+             ccu.table_name AS parent_table, ccu.column_name AS parent_column,
              rc.delete_rule
       FROM information_schema.table_constraints tc
       JOIN information_schema.key_column_usage kcu
@@ -110,32 +115,78 @@ async function main() {
         ON rc.constraint_name = tc.constraint_name AND rc.constraint_schema = tc.table_schema
       WHERE tc.constraint_type = 'FOREIGN KEY'
         AND tc.table_schema = 'public' AND ccu.table_schema = 'public'
-      ORDER BY ccu.table_name, tc.table_name, kcu.ordinal_position
+      ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position
     `
-    const descendants = new Set(['Tenant'])
-    const graph = []
-    let changed = true
-    while (changed) {
-      changed = false
-      for (const fk of foreignKeys) {
-        if (descendants.has(fk.parent_table) && !descendants.has(fk.child_table)) {
-          descendants.add(fk.child_table)
-          changed = true
-        }
-      }
-    }
-    for (const fk of foreignKeys) {
-      if (descendants.has(fk.parent_table) || descendants.has(fk.child_table)) {
-        graph.push(fk)
-      }
-    }
-    const indirectTableCounts = []
-    for (const tableName of [...descendants].filter(name => name !== 'Tenant').sort()) {
-      const countRows = await tx.$queryRawUnsafe(
-        `SELECT COUNT(*)::bigint AS count FROM public.${quoteIdent(tableName)}`)
-      indirectTableCounts.push({ table: tableName, totalRowsInSnapshot: Number(countRows[0]?.count ?? 0) })
+    const foreignKeys = groupForeignKeyRows(foreignKeyRows)
+    const { pathsByTable, truncatedTables, totalPaths } = enumerateForeignKeyPaths(foreignKeys, 'Tenant')
+    const descendants = new Set(['Tenant', ...pathsByTable.keys()])
+    const graph = foreignKeys.filter(fk => descendants.has(fk.parentTable) || descendants.has(fk.childTable))
+
+    const primaryKeyRows = await tx.$queryRaw`
+      SELECT tc.table_name, kcu.column_name, kcu.ordinal_position
+      FROM information_schema.table_constraints tc
+      JOIN information_schema.key_column_usage kcu
+        ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+      WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = 'public'
+      ORDER BY tc.table_name, kcu.ordinal_position
+    `
+    const primaryKeysByTable = new Map()
+    for (const row of primaryKeyRows) {
+      const columns = primaryKeysByTable.get(row.table_name) || []
+      columns.push(row.column_name)
+      primaryKeysByTable.set(row.table_name, columns)
     }
 
+    const tenantAttributedDescendantCounts = []
+    for (const tableName of [...pathsByTable.keys()].sort()) {
+      const paths = pathsByTable.get(tableName) || []
+      const primaryKeyColumns = primaryKeysByTable.get(tableName) || []
+      const attributionSql = buildTenantAttributionSql(tableName, primaryKeyColumns, paths)
+      const rows = await tx.$queryRawUnsafe(attributionSql, CANONICAL_ID, DUPLICATE_ID)
+      const counts = new Map(rows.map(row => [row.tenant_id, Number(row.count ?? 0)]))
+      const totalRows = await tx.$queryRawUnsafe(`SELECT COUNT(*)::bigint AS count FROM public.${quoteIdent(tableName)}`)
+      tenantAttributedDescendantCounts.push({
+        table: tableName, primaryKeyColumns,
+        totalRowsInSnapshot: Number(totalRows[0]?.count ?? 0),
+        canonicalCount: counts.get(CANONICAL_ID) || 0,
+        duplicateCount: counts.get(DUPLICATE_ID) || 0,
+        paths: paths.map(describeForeignKeyPath),
+        pathCoverageTruncated: truncatedTables.includes(tableName),
+      })
+    }
+    // Subscription balances are pooled across all owner companies for a user.
+    // Report each target identity's owner memberships and ledger separately;
+    // this inventory never consolidates, copies, or changes balances.
+    const walletOwnerMemberships = await tx.$queryRaw`
+      SELECT ut.id AS "membershipId", ut."userId", lower(u.email) AS email,
+             ut."tenantId", t.name AS "tenantName", ut.role, ut."isOwner",
+             s.id AS "subscriptionId", s."planName", s."planHours",
+             s."totalSeconds", s."remainingSeconds", s.status AS "subscriptionStatus",
+             s."isFreeTier", s."freeTierHours", s."startDate", s."endDate",
+             s."createdAt" AS "subscriptionCreatedAt",
+             (SELECT COUNT(*)::int FROM "Recharge" r WHERE r."subscriptionId" = s.id) AS "rechargeCount",
+             (SELECT COALESCE(SUM(r."totalSeconds"), 0)::bigint FROM "Recharge" r
+               WHERE r."subscriptionId" = s.id AND r.status = 'COMPLETED') AS "completedRechargeSeconds",
+             (SELECT COUNT(*)::int FROM "UsageLog" ul WHERE ul."subscriptionId" = s.id) AS "usageLogCount",
+             (SELECT COALESCE(SUM(ul."secondsUsed"), 0)::bigint FROM "UsageLog" ul
+               WHERE ul."subscriptionId" = s.id) AS "secondsUsed"
+      FROM "UserTenant" ut
+      JOIN "User" u ON u.id = ut."userId"
+      LEFT JOIN "Tenant" t ON t.id = ut."tenantId"
+      LEFT JOIN "Subscription" s ON s."tenantId" = ut."tenantId"
+      WHERE lower(u.email) IN ('admin@bizbook.pro', 'pranjalgoswamighy86@gmail.com')
+        AND ut.role = 'MAIN_ADMIN' AND ut."isOwner" = true
+      ORDER BY lower(u.email), ut."tenantId"
+    `
+    const walletLedgerInventory = walletOwnerMemberships.map(row => ({
+      ...row,
+      totalSeconds: row.totalSeconds == null ? null : Number(row.totalSeconds),
+      remainingSeconds: row.remainingSeconds == null ? null : Number(row.remainingSeconds),
+      rechargeCount: Number(row.rechargeCount ?? 0),
+      completedRechargeSeconds: Number(row.completedRechargeSeconds ?? 0),
+      usageLogCount: Number(row.usageLogCount ?? 0),
+      secondsUsed: Number(row.secondsUsed ?? 0),
+    }))
     // Locate likely uploaded-file/object-storage references for manual review.
     const storageColumns = await tx.$queryRaw`
       SELECT table_name, column_name
@@ -161,6 +212,7 @@ async function main() {
     return {
       mode: 'READ_ONLY_DEPENDENCY_INVENTORY',
       target: 'isolated-restored-copy',
+      databaseHost: expectedHost,
       mutationPerformed: false,
       canonicalTenantId: CANONICAL_ID,
       duplicateTenantId: DUPLICATE_ID,
@@ -168,11 +220,14 @@ async function main() {
       tenants, users, memberships,
       directTenantIdCounts: directCounts,
       foreignKeyDependencyGraph: graph,
-      descendantTableInventory: indirectTableCounts,
+      tenantAttributedDescendantCounts,
+      fkPathCoverage: { totalPaths, truncatedTables },
+      walletLedgerInventory,
       possibleFileAndObjectStorageColumns: storageColumns,
       limitations: [
-        'Indirect descendant counts are whole-table counts, not rows attributed to either tenant.',
-        'Review FK paths and join predicates to attribute indirect rows to each tenant before any cleanup.',
+        'Indirect descendant rows are attributed through discovered FK paths; UNION removes duplicate hits across alternate paths.',
+        'If fkPathCoverage.truncatedTables is non-empty, those tables have incomplete path coverage and must not be considered cleared.',
+        'Tables without declared primary keys are counted by ctid within the read-only transaction.',
         'Object-storage columns are candidates only; verify bucket/object ownership and external references.',
         'Inspect unmodeled references in JSON/text fields, logs, payment provider records, and external services.',
         'This inventory does not authorize reassignment, soft-delete, hard-delete, or tenant cleanup.',
