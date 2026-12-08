@@ -17,6 +17,7 @@ import {
   CircleDot, FileDigit, Download
 } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
+import { AIImportChat } from '@/components/modules/ai-import-chat'
 
 type DetectedDocumentType = 'sale_invoice' | 'purchase_invoice' | 'bank_statement' | 'inventory_data' | 'expense_data' | 'staff_data' | 'party_data' | 'backup_data' | 'mixed_data' | 'manual_select' | 'unknown'
 
@@ -48,6 +49,7 @@ interface FileEntry {
   file: File
   status: 'pending' | 'analyzing' | 'done' | 'error'
   analysis?: AnalysisResult
+  parsedData?: unknown
   error?: string
 }
 
@@ -295,7 +297,7 @@ export function AIImportPage() {
         const res = await fetchWithRetry('/api/ai-import', { method: 'POST', body: formData })
         const data = await safeParseJson(res)
         if (res.ok && data.success) {
-          setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'done', analysis: data.analysis } : f))
+          setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'done', analysis: data.analysis, parsedData: data.parsedData } : f))
         } else {
           setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'error', error: data.error || 'Analysis failed' } : f))
         }
@@ -330,7 +332,7 @@ export function AIImportPage() {
       const res = await fetchWithRetry('/api/ai-import', { method: 'POST', body: formData })
       const data = await safeParseJson(res)
       if (res.ok && data.success) {
-        setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'done', analysis: data.analysis } : f))
+        setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'done', analysis: data.analysis, parsedData: data.parsedData } : f))
       } else {
         setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'error', error: data.error || 'Analysis failed' } : f))
       }
@@ -965,6 +967,18 @@ export function AIImportPage() {
               </CardContent>
             </Card>
           </>
+        )}
+
+        {mergedAnalysis && !importResults && tenant && (
+          <AIImportChat
+            tenantId={tenant.id}
+            files={fileQueue.filter(entry => entry.status === 'done' && entry.analysis).map(entry => ({
+              fileName: entry.file.name,
+              fileType: entry.file.name.split('.').pop() || 'unknown',
+              parsedData: entry.parsedData,
+              analysis: entry.analysis,
+            }))}
+          />
         )}
 
         {/* Import Results */}
