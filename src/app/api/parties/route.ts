@@ -129,39 +129,22 @@ export async function POST(req: NextRequest) {
 
     // ── UPDATE ──────────────────────────────────────────────
     if (action === 'update') {
-      // v6.30.0: FIX — `tenantId` was not destructured from body in this
-      // block (only the create/search/autocomplete blocks destructured it).
-      // The variable was block-scoped to the `create` if-block, so here it
-      // was undefined → requireAuthAndTenant(req, undefined) → 400 "No
-      // business selected" on EVERY party update. Parties could be created
-      // but never edited. Caught by tsc --noEmit (TS2304: Cannot find name
-      // 'tenantId'); runtime failed safe (requireTenantAccess rejects
-      // !tenantId) so this was a functional bug, not a security hole.
       const { tenantId, id, data } = body
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
-      // Fetch current party to compute balance adjustment
-      // v6.30.3: SECURITY FIX — was findUnique({ where: { id } }) with no
-      // tenantId filter → cross-tenant mutation hole. A caller from tenant A
-      // could pass tenant B's party id and mutate it (and its linked
-      // Debtor/Creditor via syncToDebtorCreditor). Now scopes by tenantId +
-      // isDeleted so you can only edit your own tenant's parties.
       const current = await db.party.findFirst({
         where: { id, tenantId: access.tenantId, isDeleted: false },
       })
       if (!current) {
         return NextResponse.json({ error: 'Party not found' }, { status: 404 })
       }
-
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
         return NextResponse.json({ error: 'Valid party update data is required' }, { status: 400 })
       }
 
-      // Only profile fields are editable here. Tenant ownership, soft-delete
-      // state, and currentBalance are controlled by server-side workflows.
+      // Only profile fields are editable. Tenant ownership, soft-delete state,
+      // and currentBalance are controlled by server-side workflows.
       const mutableFields = ['name', 'phone', 'email', 'address', 'gstNumber', 'panNumber', 'type', 'openingBalance'] as const
       const updateData: Record<string, unknown> = {}
       for (const field of mutableFields) {
@@ -179,9 +162,11 @@ export async function POST(req: NextRequest) {
         }
         updateData.name = updateData.name.trim()
       }
-      if (Object.prototype.hasOwnProperty.call(updateData, 'type') &&
-          !['CUSTOMER', 'SUPPLIER', 'BOTH'].includes(String(updateData.type))) {
-        return NextResponse.json({ error: 'A valid party type is required' }, { status: 400 })
+      if (Object.prototype.hasOwnProperty.call(updateData, 'type')) {
+        const validPartyTypes: string[] = ['CUSTOMER', 'SUPPLIER', 'BOTH']
+        if (!validPartyTypes.includes(String(updateData.type))) {
+          return NextResponse.json({ error: 'A valid party type is required' }, { status: 400 })
+        }
       }
 
       // Opening balance changes adjust currentBalance by the difference.
@@ -198,9 +183,7 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Re-check tenant ownership and active state at the write itself, not
-      // only in the earlier read. A concurrent tenant/state change must not
-      // turn this into a cross-tenant or soft-deleted-row mutation.
+      // Re-check tenant ownership and active state at the final write.
       const partyWrite = await db.party.updateMany({
         where: { id, tenantId: access.tenantId, isDeleted: false },
         data: updateData,
@@ -216,11 +199,10 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Party not found' }, { status: 404 })
       }
 
-      // Sync to Debtor/Creditor
       const effectiveType = data.type ?? current.type
       const balanceAdjustment =
-        data.openingBalance !== undefined && Number(data.openingBalance) !== current.openingBalance
-          ? Number(data.openingBalance) - current.openingBalance
+        Object.prototype.hasOwnProperty.call(updateData, 'openingBalance')
+          ? Number(updateData.openingBalance) - current.openingBalance
           : undefined
 
       await syncToDebtorCreditor(
@@ -233,8 +215,243 @@ export async function POST(req: NextRequest) {
           gstNumber: data.gstNumber ?? party.gstNumber,
         },
         effectiveType,
-        data.openingBalance !== undefined ? Number(data.openingBalance) : undefined,
+        Object.prototype.hasOwnProperty.call(updateData, 'openingBalance') ? Number(updateData.openingBalance) : undefined,
         balanceAdjustment
+      )
+
+      return NextResponse.json({ party })
+    }
+
+    if (action === 'delete') {
+      const { tenantId, id } = body
+      const access = await requireAuthAndTenant(req, tenantId)
+      if (access instanceof NextResponse) return access
+
+      // Soft-delete Party and linked sub-ledgers atomically. Each write repeats
+      // tenant ownership and active-row predicates to close lookup/write races.
+      try {
+        await db.$transaction(async (tx: any) => {
+          const party = await tx.party.findFirst({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (!party) throw new Error('PARTY_DELETE_NOT_FOUND')
+
+          const deletedAt = new Date()
+          if (party.type === 'CUSTOMER' || party.type === 'BOTH') {
+            const debtor = await tx.debtor.findFirst({
+              where: { name: party.name, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (debtor) {
+              const debtorWrite = await tx.debtor.updateMany({
+                where: { id: debtor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { isDeleted: true, deletedAt },
+              })
+              if (debtorWrite.count !== 1) throw new Error('PARTY_DELETE_CONFLICT')
+            }
+          }
+
+          if (party.type === 'SUPPLIER' || party.type === 'BOTH') {
+            const creditor = await tx.creditor.findFirst({
+              where: { name: party.name, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (creditor) {
+              const creditorWrite = await tx.creditor.updateMany({
+                where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { isDeleted: true, deletedAt },
+              })
+              if (creditorWrite.count !== 1) throw new Error('PARTY_DELETE_CONFLICT')
+            }
+          }
+
+          const partyWrite = await tx.party.updateMany({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+            data: { isDeleted: true, deletedAt },
+          })
+          if (partyWrite.count !== 1) throw new Error('PARTY_DELETE_CONFLICT')
+        })
+      } catch (error: unknown) {
+        if (error instanceof Error && error.message === 'PARTY_DELETE_NOT_FOUND') {
+          return NextResponse.json({ error: 'Party not found' }, { status: 404 })
+        }
+        if (error instanceof Error && error.message === 'PARTY_DELETE_CONFLICT') {
+          return NextResponse.json({ error: 'Party changed before it could be deleted' }, { status: 409 })
+        }
+        throw error
+      }
+
+      return NextResponse.json({ success: true })
+    }
+
+    if (action === 'list') {
+      const { tenantId, search, type } = body
+
+      // ---- SECURITY PATCH v1: auth + tenant access ----
+      const access = await requireAuthAndTenant(req, tenantId)
+      if (access instanceof NextResponse) return access
+      // --------------------------------------------------
+
+      const where: Record<string, unknown> = { tenantId, isDeleted: false }
+
+      if (type) {
+        where.type = type
+      }
+
+      if (search) {
+        where.OR = [
+          { name: { contains: search, mode: 'insensitive' } },
+          { phone: { contains: search, mode: 'insensitive' } },
+          { email: { contains: search, mode: 'insensitive' } },
+          { gstNumber: { contains: search, mode: 'insensitive' } },
+        ]
+      }
+
+      const [parties, total] = await Promise.all([
+        db.party.findMany({ where, orderBy: { name: 'asc' } }),
+        db.party.count({ where }),
+      ])
+
+      return NextResponse.json({ parties, total })
+    }
+
+    // ── SEARCH (autocomplete) ───────────────────────────────
+    if (action === 'search') {
+      const { tenantId, query } = body
+
+      // ---- SECURITY PATCH v1: auth + tenant access ----
+      const access = await requireAuthAndTenant(req, tenantId)
+      if (access instanceof NextResponse) return access
+      // --------------------------------------------------
+
+      if (!query || query.trim().length === 0) {
+        return NextResponse.json({ suggestions: [] })
+      }
+
+      // v4.104: Search from Party table AND from Sale/Purchase/Debtor/Creditor names
+      const [parties, saleParties, purchaseParties, debtors, creditors] = await Promise.all([
+        db.party.findMany({
+          where: { tenantId, isDeleted: false, name: { contains: query, mode: 'insensitive' } },
+          select: { id: true, name: true, phone: true, email: true, address: true, gstNumber: true, type: true },
+          orderBy: { name: 'asc' },
+          take: 20,
+        }),
+        db.sale.findMany({
+          where: { tenantId, isDeleted: false, partyName: { contains: query, mode: 'insensitive' } },
+          select: { partyName: true, partyAddress: true, partyGst: true },
+          distinct: ['partyName'],
+          take: 10,
+        }),
+        db.purchase.findMany({
+          where: { tenantId, isDeleted: false, partyName: { contains: query, mode: 'insensitive' } },
+          select: { partyName: true, partyAddress: true, partyGst: true },
+          distinct: ['partyName'],
+          take: 10,
+        }),
+        db.debtor.findMany({
+          where: { tenantId, isDeleted: false, name: { contains: query, mode: 'insensitive' } },
+          select: { id: true, name: true, phone: true, email: true, address: true, gstNumber: true },
+          take: 10,
+        }),
+        db.creditor.findMany({
+          where: { tenantId, isDeleted: false, name: { contains: query, mode: 'insensitive' } },
+          select: { id: true, name: true, phone: true, email: true, address: true, gstNumber: true },
+          take: 10,
+        }),
+      ])
+
+      // Merge all results, deduplicate by name
+      const seen = new Set<string>()
+      const allSuggestions: Array<{ id: string; name: string; phone: string | null; email: string | null; address: string | null; gstNumber: string | null; type: string }> = []
+
+      for (const p of parties) {
+        const key = p.name.toLowerCase()
+        if (!seen.has(key)) { seen.add(key); allSuggestions.push({ ...p, type: p.type || 'BOTH' }) }
+      }
+      for (const s of saleParties) {
+        const key = s.partyName.toLowerCase()
+        if (key !== 'cash' && !seen.has(key)) {
+          seen.add(key)
+          allSuggestions.push({ id: 'sale_' + s.partyName, name: s.partyName, phone: null, email: null, address: s.partyAddress, gstNumber: s.partyGst, type: 'CUSTOMER' })
+        }
+      }
+      for (const p of purchaseParties) {
+        const key = p.partyName.toLowerCase()
+        if (key !== 'cash' && !seen.has(key)) {
+          seen.add(key)
+          allSuggestions.push({ id: 'purchase_' + p.partyName, name: p.partyName, phone: null, email: null, address: p.partyAddress, gstNumber: p.partyGst, type: 'SUPPLIER' })
+        }
+      }
+      for (const d of debtors) {
+        const key = d.name.toLowerCase()
+        if (!seen.has(key)) { seen.add(key); allSuggestions.push({ ...d, type: 'CUSTOMER' }) }
+      }
+      for (const c of creditors) {
+        const key = c.name.toLowerCase()
+        if (!seen.has(key)) { seen.add(key); allSuggestions.push({ ...c, type: 'SUPPLIER' }) }
+      }
+
+      return NextResponse.json({ suggestions: allSuggestions.slice(0, 20) })
+    }
+
+    // ── GET-OR-CREATE ───────────────────────────────────────
+    if (action === 'get-or-create') {
+      const { tenantId, name, phone, email, address, gstNumber } = body
+      const access = await requireAuthAndTenant(req, tenantId)
+      if (access instanceof NextResponse) return access
+      const scopedTenantId = access.tenantId
+
+      // Try to find existing party by name+tenantId
+      const existing = await db.party.findFirst({
+        where: { name, tenantId: scopedTenantId, isDeleted: false },
+      })
+
+      if (existing) {
+        // Optionally update fields if provided
+        const updateFields: Record<string, unknown> = {}
+        if (phone && !existing.phone) updateFields.phone = phone
+        if (email && !existing.email) updateFields.email = email
+        if (address && !existing.address) updateFields.address = address
+        if (gstNumber && !existing.gstNumber) updateFields.gstNumber = gstNumber
+
+        if (Object.keys(updateFields).length > 0) {
+          const updated = await db.party.update({
+            where: { id: existing.id, tenantId: scopedTenantId, isDeleted: false },
+            data: updateFields,
+          })
+
+          await syncToDebtorCreditor(
+            scopedTenantId,
+            updated.name,
+            { phone: updated.phone, email: updated.email, address: updated.address, gstNumber: updated.gstNumber },
+            updated.type
+          )
+
+          return NextResponse.json({ party: updated })
+        }
+
+        return NextResponse.json({ party: existing })
+      }
+
+      // Create new party only in the authenticated tenant
+      const party = await db.party.create({
+        data: {
+          name,
+          phone: phone ?? null,
+          email: email ?? null,
+          address: address ?? null,
+          gstNumber: gstNumber ?? null,
+          type: 'BOTH',
+          openingBalance: 0,
+          currentBalance: 0,
+          tenantId: scopedTenantId,
+        },
+      })
+
+      await syncToDebtorCreditor(
+        scopedTenantId,
+        party.name,
+        { phone: party.phone, email: party.email, address: party.address, gstNumber: party.gstNumber },
+        party.type,
+        0
       )
 
       return NextResponse.json({ party })
