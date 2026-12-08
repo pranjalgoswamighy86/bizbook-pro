@@ -101,13 +101,15 @@ export async function POST(req: NextRequest) {
       // first-time status requests cannot both receive the same threshold tier.
       if (!subscription) {
         const allocation = await db.$transaction(async (tx) => {
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(684219735)`
+          await tx.$queryRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
           const existing = await tx.subscription.findUnique({ where: { tenantId } })
           if (existing) return existing
 
           const registrationNumber = await tx.user.count()
           const grant = createFreeTierGrant(registrationNumber, new Date())
-          const plan = PLANS.find(p => p.hours === grant.hours) || PLANS[0]
+          const mainAdminHours = Math.floor(grant.hours * 0.2)
+          const juniorAdminHours = Math.floor(grant.hours * 0.3)
+          const dataEntryHours = grant.hours - mainAdminHours - juniorAdminHours
           return tx.subscription.create({
             data: {
               tenantId, // Create on current company, but all companies read from it
@@ -123,9 +125,9 @@ export async function POST(req: NextRequest) {
               endDate: grant.endDate,
               isFreeTier: true,
               freeTierHours: grant.hours,
-              mainAdminHours: plan.roleAllocation.MAIN_ADMIN,
-              juniorAdminHours: plan.roleAllocation.JUNIOR_ADMIN,
-              dataEntryHours: plan.roleAllocation.DATA_ENTRY,
+              mainAdminHours,
+              juniorAdminHours,
+              dataEntryHours,
               viewOnlyHours: 0,
             },
             include: { recharges: true },
