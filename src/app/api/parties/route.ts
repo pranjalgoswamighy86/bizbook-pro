@@ -156,41 +156,67 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Party not found' }, { status: 404 })
       }
 
-      const updateData: Record<string, unknown> = { ...data }
-
-      // If openingBalance is being updated, adjust currentBalance by the difference
-      if (data.openingBalance !== undefined && data.openingBalance !== current.openingBalance) {
-        const diff = data.openingBalance - current.openingBalance
-        updateData.currentBalance = current.currentBalance + diff
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return NextResponse.json({ error: 'Valid party update data is required' }, { status: 400 })
       }
 
-      const party = await db.party.update({
-        where: { id },
+      // Only profile fields are editable here. Tenant ownership, soft-delete
+      // state, and currentBalance are controlled by server-side workflows.
+      const mutableFields = ['name', 'phone', 'email', 'address', 'gstNumber', 'panNumber', 'type', 'openingBalance'] as const
+      const updateData: Record<string, unknown> = {}
+      for (const field of mutableFields) {
+        if (Object.prototype.hasOwnProperty.call(data, field)) {
+          updateData[field] = data[field]
+        }
+      }
+      if (Object.keys(updateData).length === 0) {
+        return NextResponse.json({ error: 'No editable party fields supplied' }, { status: 400 })
+      }
+
+      if (Object.prototype.hasOwnProperty.call(updateData, 'name')) {
+        if (typeof updateData.name !== 'string' || !updateData.name.trim()) {
+          return NextResponse.json({ error: 'A valid party name is required' }, { status: 400 })
+        }
+        updateData.name = updateData.name.trim()
+      }
+      if (Object.prototype.hasOwnProperty.call(updateData, 'type') &&
+          !['CUSTOMER', 'SUPPLIER', 'BOTH'].includes(String(updateData.type))) {
+        return NextResponse.json({ error: 'A valid party type is required' }, { status: 400 })
+      }
+
+      // Opening balance changes adjust currentBalance by the difference.
+      // Callers cannot submit currentBalance directly.
+      if (Object.prototype.hasOwnProperty.call(updateData, 'openingBalance')) {
+        if (updateData.openingBalance === null || updateData.openingBalance === '' ||
+            !Number.isFinite(Number(updateData.openingBalance))) {
+          return NextResponse.json({ error: 'A valid opening balance is required' }, { status: 400 })
+        }
+        const nextOpeningBalance = Number(updateData.openingBalance)
+        updateData.openingBalance = nextOpeningBalance
+        if (nextOpeningBalance !== current.openingBalance) {
+          updateData.currentBalance = current.currentBalance + (nextOpeningBalance - current.openingBalance)
+        }
+      }
+
+      // Re-check tenant ownership and active state at the write itself, not
+      // only in the earlier read. A concurrent tenant/state change must not
+      // turn this into a cross-tenant or soft-deleted-row mutation.
+      const partyWrite = await db.party.updateMany({
+        where: { id, tenantId: access.tenantId, isDeleted: false },
         data: updateData,
       })
+      if (partyWrite.count !== 1) {
+        return NextResponse.json({ error: 'Party changed before it could be updated' }, { status: 409 })
+      }
+
+      const party = await db.party.findFirst({
+        where: { id, tenantId: access.tenantId, isDeleted: false },
+      })
+      if (!party) {
+        return NextResponse.json({ error: 'Party not found' }, { status: 404 })
+      }
 
       // Sync to Debtor/Creditor
-      const effectiveType = data.type ?? current.type
-      const balanceAdjustment =
-        data.openingBalance !== undefined && data.openingBalance !== current.openingBalance
-          ? data.openingBalance - current.openingBalance
-          : undefined
-
-      await syncToDebtorCreditor(
-        current.tenantId,
-        party.name,
-        {
-          phone: data.phone ?? party.phone,
-          email: data.email ?? party.email,
-          address: data.address ?? party.address,
-          gstNumber: data.gstNumber ?? party.gstNumber,
-        },
-        effectiveType,
-        data.openingBalance,
-        balanceAdjustment
-      )
-
-      return NextResponse.json({ party })
     }
 
     // ── DELETE ──────────────────────────────────────────────
@@ -202,35 +228,59 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
-      // Fetch party before deletion so we can also clean up Debtor/Creditor
-      // v6.30.3: SECURITY FIX — was findUnique({ where: { id } }) with no
-      // tenantId filter → cross-tenant soft-delete hole (same bug class as
-      // the v6.30.2 debtors/creditors fix). Now scopes by tenantId +
-      // isDeleted. The downstream Debtor/Creditor cleanup was already scoped
-      // by tenantId (lines 210, 217), but the Party lookup + soft-delete
-      // itself was not.
-      const party = await db.party.findFirst({
-        where: { id, tenantId: access.tenantId, isDeleted: false },
-      })
-      if (!party) {
-        return NextResponse.json({ error: 'Party not found' }, { status: 404 })
-      }
-      // Remove linked Debtor if exists
-      if (party.type === 'CUSTOMER' || party.type === 'BOTH') {
-        const debtor = await db.debtor.findFirst({ where: { name: party.name, tenantId: party.tenantId, isDeleted: false } })
-        if (debtor) {
-          await db.debtor.update({ where: { id: debtor.id }, data: { isDeleted: true, deletedAt: new Date() } })
+      // Soft-delete the party and its linked sub-ledgers atomically. Every
+      // write repeats tenant ownership and active-row predicates so a stale
+      // lookup cannot authorize a write after the row changes.
+      try {
+        await db.$transaction(async (tx: any) => {
+          const party = await tx.party.findFirst({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (!party) throw new Error('PARTY_DELETE_NOT_FOUND')
+
+          const deletedAt = new Date()
+          if (party.type === 'CUSTOMER' || party.type === 'BOTH') {
+            const debtor = await tx.debtor.findFirst({
+              where: { name: party.name, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (debtor) {
+              const debtorWrite = await tx.debtor.updateMany({
+                where: { id: debtor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { isDeleted: true, deletedAt },
+              })
+              if (debtorWrite.count !== 1) throw new Error('PARTY_DELETE_CONFLICT')
+            }
+          }
+
+          if (party.type === 'SUPPLIER' || party.type === 'BOTH') {
+            const creditor = await tx.creditor.findFirst({
+              where: { name: party.name, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (creditor) {
+              const creditorWrite = await tx.creditor.updateMany({
+                where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { isDeleted: true, deletedAt },
+              })
+              if (creditorWrite.count !== 1) throw new Error('PARTY_DELETE_CONFLICT')
+            }
+          }
+
+          const partyWrite = await tx.party.updateMany({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+            data: { isDeleted: true, deletedAt },
+          })
+          if (partyWrite.count !== 1) throw new Error('PARTY_DELETE_CONFLICT')
+        })
+      } catch (error: unknown) {
+        if (error instanceof Error && error.message === 'PARTY_DELETE_NOT_FOUND') {
+          return NextResponse.json({ error: 'Party not found' }, { status: 404 })
         }
-      }
-      // Remove linked Creditor if exists
-      if (party.type === 'SUPPLIER' || party.type === 'BOTH') {
-        const creditor = await db.creditor.findFirst({ where: { name: party.name, tenantId: party.tenantId, isDeleted: false } })
-        if (creditor) {
-          await db.creditor.update({ where: { id: creditor.id }, data: { isDeleted: true, deletedAt: new Date() } })
+        if (error instanceof Error && error.message === 'PARTY_DELETE_CONFLICT') {
+          return NextResponse.json({ error: 'Party changed before it could be deleted' }, { status: 409 })
         }
+        throw error
       }
 
-      await db.party.update({ where: { id }, data: { isDeleted: true, deletedAt: new Date() } })
       return NextResponse.json({ success: true })
     }
 
