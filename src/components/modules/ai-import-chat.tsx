@@ -108,7 +108,8 @@ export function AIImportChat({ tenantId, files, onApplyInstructions }: { tenantI
           <Textarea value={question} onChange={event => setQuestion(event.target.value)} placeholder="Ask anything about the uploaded files…" rows={2} maxLength={2000} disabled={sending} />
           <Button type="submit" size="icon" aria-label="Send question" disabled={sending || !question.trim()}><Send className="h-4 w-4" /></Button>
         </form>
-        {onApplyInstructions && userClarifications && <div className="flex flex-col gap-2 rounded-lg border border-violet-200 bg-violet-50/60 p-3 dark:border-violet-900 dark:bg-violet-950/20"><p className="text-xs text-muted-foreground">Ready to use your answers as additional instructions? Only your messages are passed to the import analyzer; the assistant’s replies are not treated as commands.</p><Button type="button" variant="outline" className="w-full" disabled={sending} onClick={() => onApplyInstructions(userClarifications)}>Re-analyze file using my clarifications</Button></div>}\n        <p className="text-[11px] text-muted-foreground">Private local inference only. The assistant cannot post or modify accounting records.</p>
+        {onApplyInstructions && userClarifications && <div className="flex flex-col gap-2 rounded-lg border border-violet-200 bg-violet-50/60 p-3 dark:border-violet-900 dark:bg-violet-950/20"><p className="text-xs text-muted-foreground">Ready to use your answers as additional instructions? Only your messages are passed to the import analyzer; the assistant’s replies are not treated as commands.</p><Button type="button" variant="outline" className="w-full" disabled={sending} onClick={() => onApplyInstructions(userClarifications)}>Re-analyze file using my clarifications</Button></div>}
+        <p className="text-[11px] text-muted-foreground">Private local inference only. The assistant cannot post or modify accounting records.</p>
       </CardContent>
     </Card>
   )
