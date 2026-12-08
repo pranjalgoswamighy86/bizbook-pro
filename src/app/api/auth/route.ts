@@ -22,6 +22,7 @@ import {
   SESSION_COOKIE,
 } from '@/lib/auth'
 import { requireAuth, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
+import { createFreeTierGrant } from '@/lib/free-tier-policy'
 // -----------------------------------
 
 // =====================================================================
@@ -304,8 +305,14 @@ export async function POST(req: NextRequest) {
       const passwordHash = hashPassword(password)
       // --------------------------------------------------------
 
-      // Use a transaction so we never end up with a tenant but no user
+      // Allocate the global registration tier atomically with account creation.
+      // Every registration uses the same transaction-scoped advisory lock, so
+      // simultaneous signups receive distinct, deterministic registration numbers.
       const { tenant, user } = await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
+        const registrationNumber = (await tx.user.count()) + 1
+        const grant = createFreeTierGrant(registrationNumber, new Date())
+
         const tenant = await tx.tenant.create({
           data: {
             name: businessName,
@@ -336,6 +343,32 @@ export async function POST(req: NextRequest) {
           },
         })
 
+        const mainAdminHours = Math.floor(grant.hours * 0.2)
+        const juniorAdminHours = Math.floor(grant.hours * 0.3)
+        const dataEntryHours = grant.hours - mainAdminHours - juniorAdminHours
+        await tx.subscription.create({
+          data: {
+            tenantId: tenant.id,
+            planHours: grant.hours,
+            planName: grant.planName,
+            mrp: 0,
+            discountPercent: 100,
+            discountAmount: 0,
+            totalSeconds: grant.totalSeconds,
+            remainingSeconds: grant.totalSeconds,
+            status: 'ACTIVE',
+            startDate: grant.startDate,
+            endDate: grant.endDate,
+            isFreeTier: true,
+            freeTierHours: grant.hours,
+            mainAdminHours,
+            juniorAdminHours,
+            dataEntryHours,
+            viewOnlyHours: 0,
+          },
+        })
+
+        console.log(`[REGISTER] Assigned registration #${registrationNumber}: ${grant.hours} free hours, valid through ${grant.endDate.toISOString()}`)
         return { tenant, user }
       })
 
