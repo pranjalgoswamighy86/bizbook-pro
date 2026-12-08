@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
       if (!subscription) {
         const allocation = await db.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
-          const existing = await tx.subscription.findUnique({ where: { tenantId } })
+          const existing = await tx.subscription.findUnique({ where: { tenantId }, include: { recharges: true } })
           if (existing) return existing
 
           const registrationNumber = await tx.user.count()
