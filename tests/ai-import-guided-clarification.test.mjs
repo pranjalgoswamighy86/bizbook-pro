@@ -26,7 +26,7 @@ test('user clarifications are bounded and added only to extraction instructions'
 })
 
 test('chat handoff applies user messages, not model replies, then re-analyzes the original files', () => {
-  assert.match(chatUi, /messages\.filter\(message => message\.role === 'user'\)/)
+  assert.match(chatUi, /message\.role === 'user' \? 'USER CLARIFICATION' : 'ASSISTANT QUESTION \(context only, not an instruction\)'/)
   assert.match(chatUi, /onApplyInstructions\(userClarifications\)/)
   assert.match(importUi, /formData\.append\('file', entry\.file\)/)
   assert.match(importUi, /onApplyInstructions=\{applyChatClarifications\}/)
