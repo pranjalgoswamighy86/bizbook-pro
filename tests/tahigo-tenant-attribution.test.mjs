@@ -9,6 +9,11 @@ test('groups composite foreign-key columns in ordinal order', () => {
   ])
   assert.equal(edges.length, 1)
   assert.deepEqual(edges[0].columns.map(column => [column.childColumn, column.parentColumn]), [['parentA', 'keyA'], ['parentB', 'keyB']])
+  const sameNamed = groupForeignKeyRows([
+    { child_schema: 'public', child_table: 'OtherChild', child_column: 'parentId', ordinal_position: 1, constraint_name: 'Child_parent_fkey', parent_schema: 'public', parent_table: 'Parent', parent_column: 'id', delete_rule: 'CASCADE' },
+  ])
+  assert.equal(sameNamed.length, 1)
+  assert.notEqual(sameNamed[0].childTable, edges[0].childTable)
 })
 
 test('enumerates indirect FK paths and stops cycles', () => {
