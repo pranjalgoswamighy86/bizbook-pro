@@ -184,7 +184,11 @@ export async function applyReceiptToDebtorAndSale(
   if (parties.length > 1) throw new Error('RECEIPT_PARTY_LEDGER_AMBIGUOUS')
   const party = parties[0]
   if (party) {
-    await tx.party.update({ where: { id: party.id }, data: { currentBalance: { decrement: delta } } })
+    const partyUpdate = await tx.party.updateMany({
+      where: { id: party.id, tenantId, isDeleted: false },
+      data: { currentBalance: { decrement: delta } },
+    })
+    if (partyUpdate.count !== 1) throw new Error('RECEIPT_ALLOCATION_CONFLICT')
   }
 }
 
