@@ -16,7 +16,8 @@ test('party get-or-create and balance update require authenticated tenant access
   assert.ok(balance.includes('requireAuthAndTenant(req, tenantId)'), 'balance update must authenticate and validate tenant membership')
   assert.ok(balance.includes('where: { name: normalizedPartyName, ...tenantScope }'), 'balance lookup must use authenticated tenant and active-record scope')
   assert.ok(balance.includes('const tenantScope = { tenantId: access.tenantId, isDeleted: false }'), 'all balance lookups must share authenticated tenant scope')
-  assert.ok(balance.includes('where: { id: party.id, tenantId: access.tenantId, isDeleted: false }'), 'party balance write must be tenant scoped')
+  assert.ok(balance.includes('where: { id: party.id, ...tenantScope }'), 'party balance write must be tenant scoped and active-record scoped')
+  assert.ok(balance.includes('tx.party.updateMany('), 'party balance write must be conditional')
   assert.ok(balance.includes('tenantId: access.tenantId, isDeleted: false'), 'linked debtor and creditor lookups must tenant and active scope')
 })
 
