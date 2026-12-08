@@ -72,7 +72,7 @@ test('invoice-linked receipts reject duplicate active invoice references instead
 })
 
 test('party ledger write rechecks tenant ownership and active-record state', () => {
-  assert.match(accounting, /const partyUpdate = await tx\\.party\\.updateMany\\(\\{/)
-  assert.match(accounting, /where: \\{ id: party\\.id, tenantId, isDeleted: false \\}/)
-  assert.match(accounting, /if \\(partyUpdate\\.count !== 1\\) throw new Error\\('RECEIPT_ALLOCATION_CONFLICT'\\)/)
+  assert.ok(accounting.includes('const partyUpdate = await tx.party.updateMany({'))
+  assert.ok(accounting.includes('where: { id: party.id, tenantId, isDeleted: false }'))
+  assert.ok(accounting.includes("if (partyUpdate.count !== 1) throw new Error('RECEIPT_ALLOCATION_CONFLICT')"))
 })
