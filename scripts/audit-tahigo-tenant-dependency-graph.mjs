@@ -101,21 +101,26 @@ async function main() {
     // Collect complete FK constraints (including composite keys) and attribute
     // every indirect descendant row to each exact Tenant via joined FK paths.
     const foreignKeyRows = await tx.$queryRaw`
-      SELECT tc.table_schema AS child_schema, tc.table_name AS child_table,
-             kcu.column_name AS child_column, kcu.ordinal_position,
-             tc.constraint_name, ccu.table_schema AS parent_schema,
-             ccu.table_name AS parent_table, ccu.column_name AS parent_column,
-             rc.delete_rule
-      FROM information_schema.table_constraints tc
-      JOIN information_schema.key_column_usage kcu
-        ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-      JOIN information_schema.constraint_column_usage ccu
-        ON ccu.constraint_name = tc.constraint_name AND ccu.constraint_schema = tc.table_schema
-      JOIN information_schema.referential_constraints rc
-        ON rc.constraint_name = tc.constraint_name AND rc.constraint_schema = tc.table_schema
-      WHERE tc.constraint_type = 'FOREIGN KEY'
-        AND tc.table_schema = 'public' AND ccu.table_schema = 'public'
-      ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position
+      SELECT child_ns.nspname AS child_schema, child_rel.relname AS child_table,
+             child_att.attname AS child_column, ord.position AS ordinal_position,
+             con.conname AS constraint_name, parent_ns.nspname AS parent_schema,
+             parent_rel.relname AS parent_table, parent_att.attname AS parent_column,
+             CASE con.confdeltype
+               WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE'
+               WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' ELSE 'UNKNOWN'
+             END AS delete_rule
+      FROM pg_constraint con
+      JOIN pg_class child_rel ON child_rel.oid = con.conrelid
+      JOIN pg_namespace child_ns ON child_ns.oid = child_rel.relnamespace
+      JOIN pg_class parent_rel ON parent_rel.oid = con.confrelid
+      JOIN pg_namespace parent_ns ON parent_ns.oid = parent_rel.relnamespace
+      CROSS JOIN LATERAL generate_subscripts(con.conkey, 1) AS ord(position)
+      JOIN pg_attribute child_att
+        ON child_att.attrelid = con.conrelid AND child_att.attnum = con.conkey[ord.position]
+      JOIN pg_attribute parent_att
+        ON parent_att.attrelid = con.confrelid AND parent_att.attnum = con.confkey[ord.position]
+      WHERE con.contype = 'f' AND child_ns.nspname = 'public' AND parent_ns.nspname = 'public'
+      ORDER BY child_rel.relname, con.conname, ord.position
     `
     const foreignKeys = groupForeignKeyRows(foreignKeyRows)
     const { pathsByTable, truncatedTables, totalPaths } = enumerateForeignKeyPaths(foreignKeys, 'Tenant')
@@ -123,12 +128,14 @@ async function main() {
     const graph = foreignKeys.filter(fk => descendants.has(fk.parentTable) || descendants.has(fk.childTable))
 
     const primaryKeyRows = await tx.$queryRaw`
-      SELECT tc.table_name, kcu.column_name, kcu.ordinal_position
-      FROM information_schema.table_constraints tc
-      JOIN information_schema.key_column_usage kcu
-        ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
-      WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = 'public'
-      ORDER BY tc.table_name, kcu.ordinal_position
+      SELECT rel.relname AS table_name, att.attname AS column_name, ord.position AS ordinal_position
+      FROM pg_constraint con
+      JOIN pg_class rel ON rel.oid = con.conrelid
+      JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+      CROSS JOIN LATERAL generate_subscripts(con.conkey, 1) AS ord(position)
+      JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = con.conkey[ord.position]
+      WHERE con.contype = 'p' AND ns.nspname = 'public'
+      ORDER BY rel.relname, ord.position
     `
     const primaryKeysByTable = new Map()
     for (const row of primaryKeyRows) {
