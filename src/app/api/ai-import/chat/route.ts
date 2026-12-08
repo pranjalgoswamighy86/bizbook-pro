@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { analyzeWithAI } from '@/lib/multi-ai'
+import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndRole } from '@/lib/api-helpers'
 
 export const runtime = 'nodejs'
@@ -74,6 +75,8 @@ function fileContext(file: ChatFile, terms: string[]): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const requestBytes = Number(req.headers.get('content-length') || 0)
+    if (requestBytes > 1500000) return NextResponse.json({ error: 'Chat context is too large. Ask about fewer files at a time.' }, { status: 413 })
     const body = await req.json()
     const tenantId = typeof body?.tenantId === 'string' ? body.tenantId.trim() : ''
     const question = typeof body?.question === 'string' ? body.question.trim() : ''
@@ -83,7 +86,19 @@ export async function POST(req: NextRequest) {
     const auth = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
     if (auth instanceof NextResponse) return auth
 
-    const files = Array.isArray(body?.files) ? body.files.slice(0, 5) as ChatFile[] : []
+    const subscription = await db.subscription.findFirst({
+      where: { tenantId: auth.tenantId },
+      select: { remainingSeconds: true, isFreeTier: true, planName: true },
+    })
+    if (subscription && (subscription.remainingSeconds ?? 0) <= 0) {
+      return NextResponse.json({
+        error: `Your ${subscription.isFreeTier ? 'free tier' : 'plan'} hours are exhausted. Please recharge to continue using AI Smart Import.`,
+        code: 'WALLET_EMPTY',
+        planName: subscription.planName,
+      }, { status: 402 })
+    }
+
+    const files = Array.isArray(body?.files) ? body.files.filter((file: unknown) => file && typeof file === 'object' && !Array.isArray(file)).slice(0, 5) as ChatFile[] : []
     if (!files.length) return NextResponse.json({ error: 'Upload and analyze at least one file before asking questions.' }, { status: 400 })
     const history = (Array.isArray(body?.history) ? body.history.slice(-8) : []).filter((item: any) =>
       item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string' && item.content.length <= 1800
