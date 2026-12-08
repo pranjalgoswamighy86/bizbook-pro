@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { analyzeWithAI } from '@/lib/multi-ai'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndRole } from '@/lib/api-helpers'
+import { checkPersistentRateLimit } from '@/lib/rate-limit-persistent'
 
 export const runtime = 'nodejs'
 export const maxDuration = 90
@@ -91,6 +92,17 @@ export async function POST(req: NextRequest) {
 
     const auth = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
     if (auth instanceof NextResponse) return auth
+
+    const rateLimit = await checkPersistentRateLimit(`ai-import-chat:${auth.tenantId}:${auth.userId}`, {
+      maxRequests: 20,
+      windowMs: 60_000,
+    })
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Too many file-chat questions. Please wait before asking again.', retryAfterSeconds: rateLimit.retryAfterSeconds },
+        { status: rateLimit.statusCode, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
+      )
+    }
 
     const subscription = await db.subscription.findFirst({
       where: { tenantId: auth.tenantId },
