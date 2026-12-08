@@ -4,7 +4,7 @@ function quoteIdent(value) { return '"' + String(value).replaceAll('"', '""') + 
 export function groupForeignKeyRows(rows) {
   const grouped = new Map()
   for (const row of rows) {
-    const key = [row.child_schema, row.constraint_name].join('.')
+    const key = [row.child_schema, row.child_table, row.constraint_name].join('.')
     if (!grouped.has(key)) grouped.set(key, {
       constraintName: row.constraint_name, childSchema: row.child_schema, childTable: row.child_table,
       parentSchema: row.parent_schema, parentTable: row.parent_table, deleteRule: row.delete_rule, columns: [],
@@ -42,8 +42,8 @@ export function enumerateForeignKeyPaths(foreignKeys, rootTable, options = {}) {
       if (current.seen.has(edge.childTable)) continue
       const nextEdges = current.edges.concat(edge)
       const paths = pathsByTable.get(edge.childTable) || []
-      const signature = nextEdges.map(part => part.constraintName).join('>')
-      if (paths.some(path => path.map(part => part.constraintName).join('>') === signature)) continue
+      const signature = nextEdges.map(part => [part.childSchema, part.childTable, part.constraintName].join('.')).join('>')
+      if (paths.some(path => path.map(part => [part.childSchema, part.childTable, part.constraintName].join('.')).join('>') === signature)) continue
       if (paths.length >= maxPathsPerTable || totalPaths >= maxTotalPaths) {
         truncatedTables.add(edge.childTable)
         continue
@@ -61,6 +61,7 @@ export function enumerateForeignKeyPaths(foreignKeys, rootTable, options = {}) {
 
 export function buildTenantAttributionSql(tableName, primaryKeyColumns, paths) {
   if (!Array.isArray(paths) || paths.length === 0) throw new Error('At least one Tenant-to-descendant FK path is required')
+  if (paths.some(edges => !edges.length || edges[edges.length - 1].childTable !== tableName)) throw new Error('Every FK path must terminate at the requested table')
   const selects = paths.map(edges => {
     let parentAlias = 'tenant'
     const joins = []
