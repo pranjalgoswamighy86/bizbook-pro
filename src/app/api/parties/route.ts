@@ -522,7 +522,10 @@ export async function POST(req: NextRequest) {
         if (!updated) return NextResponse.json({ error: 'Party not found' }, { status: 404 })
         return NextResponse.json({ party: updated })
       } catch (error) {
-        if (error instanceof Error && error.message === 'PARTY_BALANCE_CONFLICT') {
+        if (
+          (error instanceof Error && error.message === 'PARTY_BALANCE_CONFLICT') ||
+          (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034')
+        ) {
           return NextResponse.json({ error: 'Party balance changed concurrently; please retry' }, { status: 409 })
         }
         throw error
