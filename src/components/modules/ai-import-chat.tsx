@@ -16,7 +16,7 @@ type ChatMessage = { role: 'user' | 'assistant'; content: string }
 
 function compactForQuestion(value: any, question: string, depth = 0): any {
   if (depth > 7 || value == null || typeof value === 'number' || typeof value === 'boolean') return value
-  const terms = Array.from(new Set(question.toLowerCase().match(/[\\p{L}\\p{N}]{2,}/gu) || [])).slice(0, 15)
+  const terms = Array.from(new Set(question.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])).slice(0, 15)
   if (typeof value === 'string') {
     if (value.length <= 6000) return value
     const lower = value.toLowerCase()
@@ -26,7 +26,7 @@ function compactForQuestion(value: any, question: string, depth = 0): any {
       while (at >= 0 && found.length < 8) { found.push(Math.max(0, at - 300)); at = lower.indexOf(term, at + term.length) }
       return found
     }))).slice(0, 8)
-    return starts.length ? starts.map(start => value.slice(start, start + 750)).join('\\n[…]\\n') : value.slice(0, 5500) + '\\n[Additional source text omitted.]'
+    return starts.length ? starts.map(start => value.slice(start, start + 750)).join('\n[…]\n') : value.slice(0, 5500) + '\n[Additional source text omitted.]'
   }
   if (Array.isArray(value)) {
     const rows = value.map((item, index) => ({ item, index, text: JSON.stringify(item).toLowerCase() }))
