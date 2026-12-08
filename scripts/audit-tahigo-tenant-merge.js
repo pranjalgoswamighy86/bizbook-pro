@@ -11,16 +11,17 @@ const { PrismaClient } = require('@prisma/client');
 
 const prisma = new PrismaClient();
 
+const ORIGINAL_TENANT_ID = 'cmqo61ixf0000pl01qjwq7tz8';
+const DUPLICATE_TENANT_ID = 'cmqo65a7w0008pl01awxi050c';
+const TARGET_TENANT_IDS = [ORIGINAL_TENANT_ID, DUPLICATE_TENANT_ID];
 const TARGET_EMAILS = [
   'admin@bizbook.pro',
-  'pranjalgoswami86@gmail.com',
+  'pranjalgoswamighy86@gmail.com',
 ];
 
 async function main() {
   const tenants = await prisma.tenant.findMany({
-    where: {
-      name: { contains: 'Tahigo International', mode: 'insensitive' },
-    },
+    where: { id: { in: TARGET_TENANT_IDS } },
     select: {
       id: true,
       name: true,
@@ -80,11 +81,18 @@ async function main() {
     generatedAt: new Date().toISOString(),
     readOnly: true,
     targetEmails: TARGET_EMAILS,
+    expectedTenantIds: {
+      original: ORIGINAL_TENANT_ID,
+      duplicate: DUPLICATE_TENANT_ID,
+    },
+    missingTenantIds: TARGET_TENANT_IDS.filter((id) => !tenants.some((tenant) => tenant.id === id)),
     tenants,
     users,
     countsByTenant,
     warnings: [
       'Counts include soft-deleted rows unless the model has no such rows.',
+      'The inventory is restricted to the two exact tenant IDs supplied by the owner; it does not select tenants by company name.',
+      'The two login identities are separate User rows and must be retained; only their tenant membership/primary tenant association may be changed in a separately reviewed operation.',
       'This inventory counts direct tenantId ownership; dependent rows linked only through parent IDs require a second FK-graph audit.',
       'No tenant or business data was changed.',
     ],
