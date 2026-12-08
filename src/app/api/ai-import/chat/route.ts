@@ -14,7 +14,8 @@ type ChatFile = {
   analysis?: { summary?: string; detectedDocumentType?: string; warnings?: string[]; importData?: Record<string, unknown[]> }
 }
 const MODULE_KEYS = ['sales', 'purchases', 'expenses', 'products', 'parties', 'staff', 'bankTransactions']
-const MAX_CONTEXT_CHARS = 26000
+const MAX_CONTEXT_CHARS = 6500
+const MAX_HISTORY_MESSAGES = 4
 
 function collectRelevant(value: unknown, terms: string[], output: string[], depth = 0): void {
   if (output.join('\n').length >= MAX_CONTEXT_CHARS || depth > 7 || value == null) return
@@ -119,8 +120,8 @@ export async function POST(req: NextRequest) {
     if (Array.isArray(body?.files) && body.files.length > 5) return NextResponse.json({ error: 'Ask about a maximum of five uploaded files at a time.' }, { status: 413 })
     const files = Array.isArray(body?.files) ? body.files.filter((file: unknown) => file && typeof file === 'object' && !Array.isArray(file)).slice(0, 5) as ChatFile[] : []
     if (!files.length) return NextResponse.json({ error: 'Upload and analyze at least one file before asking questions.' }, { status: 400 })
-    const history = (Array.isArray(body?.history) ? body.history.slice(-8) : []).filter((item: any) =>
-      item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string' && item.content.length <= 1800
+    const history = (Array.isArray(body?.history) ? body.history.slice(-MAX_HISTORY_MESSAGES) : []).filter((item: any) =>
+      item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string' && item.content.length <= 600
     )
     const terms = Array.from(new Set<string>(question.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])).slice(0, 20)
     const context = files.map(file => fileContext(file, terms)).join('\n\n--- NEXT FILE ---\n\n').slice(0, MAX_CONTEXT_CHARS)
@@ -139,7 +140,7 @@ export async function POST(req: NextRequest) {
       'USER QUESTION:\n' + question,
     ].join('\n\n')
 
-    const response = await analyzeWithAI(prompt, undefined, undefined, { maxTokens: 700, temperature: 0.15, timeoutMs: 90000 })
+    const response = await analyzeWithAI(prompt, undefined, undefined, { maxTokens: 450, temperature: 0.15, timeoutMs: 90000 })
     return NextResponse.json({ success: true, provider: response.provider, answer: response.result })
   } catch (error: any) {
     console.error('[AI-Import Chat] Local inference failed:', error)
