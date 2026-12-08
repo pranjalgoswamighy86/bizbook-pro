@@ -309,7 +309,7 @@ export async function POST(req: NextRequest) {
       // Every registration uses the same transaction-scoped advisory lock, so
       // simultaneous signups receive distinct, deterministic registration numbers.
       const { tenant, user } = await db.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
         const registrationNumber = (await tx.user.count()) + 1
         const grant = createFreeTierGrant(registrationNumber, new Date())
 
