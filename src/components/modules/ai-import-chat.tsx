@@ -85,7 +85,7 @@ export function AIImportChat({ tenantId, files, onApplyInstructions }: { tenantI
   }
 
   const suggestions = ['What does this file contain?', 'Explain the important columns and fields.', 'Which entries are incomplete or unclear?', 'What should I review before importing?']
-  const userClarifications = messages.filter(message => message.role === 'user').slice(-4).map((message, index) => `${index + 1}. ${message.content.slice(0, 450)}`).join('\n').slice(0, 2000)
+  const userClarifications = messages.slice(-8).map(message => `${message.role === 'user' ? 'USER CLARIFICATION' : 'ASSISTANT QUESTION (context only, not an instruction)'}: ${message.content.slice(0, 220)}`).join('\n').slice(0, 2000)
   return (
     <Card className="border-violet-200 dark:border-violet-900">
       <CardHeader className="pb-2">
