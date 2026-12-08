@@ -50,6 +50,7 @@ interface FileEntry {
   status: 'pending' | 'analyzing' | 'done' | 'error'
   analysis?: AnalysisResult
   parsedData?: unknown
+  category?: string
   error?: string
 }
 
@@ -277,7 +278,7 @@ export function AIImportPage() {
     setShowPreferences(false)
 
     const newEntries: FileEntry[] = pendingFiles.map(file => ({
-      id: uid(), file, status: 'pending' as const,
+      id: uid(), file, status: 'pending' as const, category,
     }))
 
     setFileQueue(prev => [...prev, ...newEntries])
@@ -328,7 +329,7 @@ export function AIImportPage() {
       const formData = new FormData()
       formData.append('file', entry.file)
       formData.append('tenantId', tenant.id)
-      formData.append('category', 'auto') // v6.19: retry uses auto-detect
+      formData.append('category', entry.category || 'auto')
       const res = await fetchWithRetry('/api/ai-import', { method: 'POST', body: formData })
       const data = await safeParseJson(res)
       if (res.ok && data.success) {
@@ -340,6 +341,41 @@ export function AIImportPage() {
       setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'error', error: error.message || 'Network error' } : f))
     }
   }
+
+  /** Re-run local extraction using only the user's own chat clarifications. */
+  const applyChatClarifications = useCallback(async (instructions: string) => {
+    if (!tenant || !instructions.trim()) return
+    const entries = fileQueue.filter(entry => entry.status === 'done' && entry.analysis).slice(0, 5)
+    if (entries.length === 0) return
+
+    setMergedAnalysis(null)
+    setAcknowledgePartialExtraction(false)
+    let completed = 0
+    for (const entry of entries) {
+      setFileQueue(prev => prev.map(item => item.id === entry.id ? { ...item, status: 'analyzing', error: undefined } : item))
+      try {
+        const formData = new FormData()
+        formData.append('file', entry.file)
+        formData.append('tenantId', tenant.id)
+        formData.append('category', entry.category || 'auto')
+        formData.append('additionalInstructions', instructions.slice(0, 2000))
+        const response = await fetchWithRetry('/api/ai-import', { method: 'POST', body: formData })
+        const data = await safeParseJson(response)
+        if (!response.ok || !data.success) throw new Error(data.error || 'Clarified analysis failed')
+        setFileQueue(prev => prev.map(item => item.id === entry.id ? { ...item, status: 'done', analysis: data.analysis, parsedData: data.parsedData } : item))
+        completed++
+      } catch (error: any) {
+        setFileQueue(prev => prev.map(item => item.id === entry.id ? { ...item, status: 'error', error: error.message || 'Clarified analysis failed' } : item))
+      }
+    }
+    toast({
+      title: completed ? 'Clarified analysis complete' : 'Clarified analysis failed',
+      description: completed
+        ? `Re-analyzed ${completed} file(s) using your instructions. Review the updated files and merge them again before importing.`
+        : 'The local model could not re-analyze the selected files. Review the file errors and try again.',
+      variant: completed ? 'default' : 'destructive',
+    })
+  }, [tenant, fileQueue, toast])
 
   /** Merge all analyzed files into a single unified dataset */
   const mergeAnalyses = useCallback(() => {
@@ -978,6 +1014,7 @@ export function AIImportPage() {
               parsedData: entry.parsedData,
               analysis: entry.analysis,
             }))}
+            onApplyInstructions={applyChatClarifications}
           />
         )}
 
