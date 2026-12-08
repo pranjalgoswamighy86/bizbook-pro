@@ -45,6 +45,7 @@ export function AIImportChat({ tenantId, files, onAddFiles, onApplyInstructions 
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [question, setQuestion] = useState('')
   const [sending, setSending] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const readyFiles = useMemo(() => files.slice(0, 5), [files])
 
   async function sendMessage(event?: FormEvent) {
