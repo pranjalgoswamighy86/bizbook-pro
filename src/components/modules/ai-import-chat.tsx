@@ -61,7 +61,7 @@ export function AIImportChat({ tenantId, files }: { tenantId: string; files: Cha
         body: JSON.stringify({
           tenantId,
           question: content,
-          history: messages.slice(-8),
+          history: messages.slice(-4),
           files: readyFiles.map(file => ({
             fileName: file.fileName,
             fileType: file.fileType,
