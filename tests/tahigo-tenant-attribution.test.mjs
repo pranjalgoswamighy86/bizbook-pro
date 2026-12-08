@@ -6,14 +6,13 @@ test('groups composite foreign-key columns in ordinal order', () => {
   const edges = groupForeignKeyRows([
     { child_schema: 'public', child_table: 'Child', child_column: 'parentB', ordinal_position: 2, constraint_name: 'Child_parent_fkey', parent_schema: 'public', parent_table: 'Parent', parent_column: 'keyB', delete_rule: 'CASCADE' },
     { child_schema: 'public', child_table: 'Child', child_column: 'parentA', ordinal_position: 1, constraint_name: 'Child_parent_fkey', parent_schema: 'public', parent_table: 'Parent', parent_column: 'keyA', delete_rule: 'CASCADE' },
-  ])
-  assert.equal(edges.length, 1)
-  assert.deepEqual(edges[0].columns.map(column => [column.childColumn, column.parentColumn]), [['parentA', 'keyA'], ['parentB', 'keyB']])
-  const sameNamed = groupForeignKeyRows([
     { child_schema: 'public', child_table: 'OtherChild', child_column: 'parentId', ordinal_position: 1, constraint_name: 'Child_parent_fkey', parent_schema: 'public', parent_table: 'Parent', parent_column: 'id', delete_rule: 'CASCADE' },
   ])
-  assert.equal(sameNamed.length, 1)
-  assert.notEqual(sameNamed[0].childTable, edges[0].childTable)
+  assert.equal(edges.length, 2)
+  const childEdge = edges.find(edge => edge.childTable === 'Child')
+  const otherEdge = edges.find(edge => edge.childTable === 'OtherChild')
+  assert.deepEqual(childEdge.columns.map(column => [column.childColumn, column.parentColumn]), [['parentA', 'keyA'], ['parentB', 'keyB']])
+  assert.equal(otherEdge.columns.length, 1)
 })
 
 test('enumerates indirect FK paths and stops cycles', () => {
