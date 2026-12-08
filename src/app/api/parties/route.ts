@@ -29,7 +29,7 @@ async function syncToDebtorCreditor(
       if (currentBalanceAdjustment !== undefined) {
         updateData.currentBalance = existingDebtor.currentBalance + currentBalanceAdjustment
       }
-      await db.debtor.update({ where: { id: existingDebtor.id }, data: updateData })
+      await db.debtor.update({ where: { id: existingDebtor.id, tenantId, isDeleted: false }, data: updateData })
     } else {
       await db.debtor.create({
         data: {
@@ -54,7 +54,7 @@ async function syncToDebtorCreditor(
       if (currentBalanceAdjustment !== undefined) {
         updateData.currentBalance = existingCreditor.currentBalance + currentBalanceAdjustment
       }
-      await db.creditor.update({ where: { id: existingCreditor.id }, data: updateData })
+      await db.creditor.update({ where: { id: existingCreditor.id, tenantId, isDeleted: false }, data: updateData })
     } else {
       await db.creditor.create({
         data: {
