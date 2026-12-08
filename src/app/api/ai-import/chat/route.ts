@@ -122,7 +122,7 @@ export async function POST(req: NextRequest) {
     const history = (Array.isArray(body?.history) ? body.history.slice(-8) : []).filter((item: any) =>
       item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string' && item.content.length <= 1800
     )
-    const terms = Array.from(new Set(question.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])).slice(0, 20)
+    const terms = Array.from(new Set<string>(question.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])).slice(0, 20)
     const context = files.map(file => fileContext(file, terms)).join('\n\n--- NEXT FILE ---\n\n').slice(0, MAX_CONTEXT_CHARS)
     const transcript = history.map((item: any) => item.role.toUpperCase() + ': ' + item.content).join('\n')
 
