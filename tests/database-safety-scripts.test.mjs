@@ -1,0 +1,30 @@
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const backup = readFileSync('scripts/db-backup.sh', 'utf8')
+const safePush = readFileSync('scripts/db-safe-push.sh', 'utf8')
+
+test('database backup detects PostgreSQL and creates verifiable custom-format dumps', () => {
+  assert.ok(backup.includes('postgresql://*'))
+  assert.ok(backup.includes('pg_dump --format=custom'))
+  assert.ok(backup.includes('pg_restore --list'))
+  assert.ok(backup.includes('mv "$temp" "$target"'))
+})
+
+test('database backup retains SQLite support with integrity validation', () => {
+  assert.ok(backup.includes('sqlite3 "$DB_PATH" ".backup'))
+  assert.ok(backup.includes('PRAGMA quick_check'))
+})
+
+test('database restore requires an explicit source file and confirmation', () => {
+  assert.ok(backup.includes('BIZBOOK_CONFIRM_DATABASE_RESTORE'))
+  assert.ok(backup.includes('Specify an existing backup file'))
+  assert.ok(backup.includes('Creating a fresh pre-restore PostgreSQL backup'))
+})
+
+test('schema sync backs up first and never auto-restores a stale snapshot', () => {
+  assert.ok(safePush.indexOf('./scripts/db-backup.sh backup') < safePush.indexOf('npx prisma db push'))
+  assert.ok(safePush.includes('No automatic restore was attempted'))
+  assert.ok(!safePush.includes('./scripts/db-backup.sh restore'))
+})
