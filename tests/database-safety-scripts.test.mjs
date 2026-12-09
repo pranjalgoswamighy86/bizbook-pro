@@ -38,5 +38,6 @@ test('restore keeps its selected source backup out of retention pruning', () => 
 })
 
 test('database maintenance shell scripts pass bash syntax validation', () => {
-  execFileSync('bash', ['-n', 'scripts/db-backup.sh', 'scripts/db-safe-push.sh'])
+  execFileSync('bash', ['-n', 'scripts/db-backup.sh'])
+  execFileSync('bash', ['-n', 'scripts/db-safe-push.sh'])
 })
