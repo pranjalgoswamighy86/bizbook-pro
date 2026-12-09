@@ -41,3 +41,11 @@ test('purchase delete reverses and claims every active purchase journal entry be
   assert.match(block, /sourceType: 'PURCHASE_REVERSED'/)
   assert.match(block, /if \(claimed\.count !== 1\)/)
 })
+
+test('purchase update aborts the transaction when journal reversal or reposting fails', () => {
+  const start = purchases.indexOf('// v6.28.0: CRITICAL FIX — reverse the original auto-posted Journal Entry')
+  const end = purchases.indexOf('catch (jeError)', start)
+  const block = purchases.slice(end, purchases.indexOf('await tx.auditLog.create', end))
+  assert.match(block, /recordWarning\('journal-entry', jeError\)/)
+  assert.match(block, /throw jeError/)
+})

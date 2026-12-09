@@ -723,6 +723,9 @@ export async function POST(req: NextRequest) {
           })
         } catch (jeError) {
           recordWarning('journal-entry', jeError)
+          // The purchase and its GL entries must commit or roll back together.
+          // Swallowing this error could persist reversed originals without a replacement entry.
+          throw jeError
         }
 
       
