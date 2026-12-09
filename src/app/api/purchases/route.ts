@@ -819,19 +819,25 @@ export async function POST(req: NextRequest) {
                 where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
               })
               if (creditor) {
-                await tx.creditor.update({
-                  where: { id: creditor.id },
-                  data: { currentBalance: roundTo2(creditor.currentBalance - due) },
+                const creditorUpdate = await tx.creditor.updateMany({
+                  where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false },
+                  data: { currentBalance: { decrement: due } },
                 })
+                if (creditorUpdate.count !== 1) {
+                  throw new Error('PURCHASE_DELETE_LEDGER_CONFLICT: Creditor changed during purchase deletion')
+                }
               }
               const party = await tx.party.findFirst({
                 where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
               })
               if (party) {
-                await tx.party.update({
-                  where: { id: party.id },
-                  data: { currentBalance: roundTo2(party.currentBalance - due) },
+                const partyUpdate = await tx.party.updateMany({
+                  where: { id: party.id, tenantId: access.tenantId, isDeleted: false },
+                  data: { currentBalance: { decrement: due } },
                 })
+                if (partyUpdate.count !== 1) {
+                  throw new Error('PURCHASE_DELETE_LEDGER_CONFLICT: Party changed during purchase deletion')
+                }
               }
             }
           }
@@ -884,6 +890,12 @@ export async function POST(req: NextRequest) {
         }, { isolationLevel: 'Serializable' })
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error)
+        if (message.includes('PURCHASE_DELETE_LEDGER_CONFLICT:')) {
+          return NextResponse.json({
+            error: message.replace('PURCHASE_DELETE_LEDGER_CONFLICT: ', ''),
+            code: 'PURCHASE_DELETE_LEDGER_CONFLICT',
+          }, { status: 409 })
+        }
         if (message.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK:') || message.includes('PURCHASE_DELETE_INVENTORY_MISSING:')) {
           return NextResponse.json({
             error: message.replace(/^PURCHASE_DELETE_(?:INSUFFICIENT_STOCK|INVENTORY_MISSING): /, ''),
