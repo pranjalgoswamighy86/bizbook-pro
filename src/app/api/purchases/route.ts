@@ -626,11 +626,11 @@ export async function POST(req: NextRequest) {
       // amounts while P&L showed post-edit amounts — they could never reconcile.
       // Mirrors the Sale UPDATE pattern and the Purchase DELETE pattern.
       try {
-        const originalPurchaseJE = await tx.journalEntry.findFirst({
+        const originalPurchaseJEs = await tx.journalEntry.findMany({
           where: { sourceType: 'PURCHASE', sourceId: purchase.id, tenantId: access.tenantId },
           include: { lines: true },
         })
-        if (originalPurchaseJE) {
+        for (const originalPurchaseJE of originalPurchaseJEs) {
           // Step 1: Create a reversing entry (swap debit/credit) for today's date
           await tx.journalEntry.create({
             data: {
@@ -651,6 +651,12 @@ export async function POST(req: NextRequest) {
               },
             },
           })
+          const claimed = await tx.journalEntry.updateMany({
+            where: { id: originalPurchaseJE.id, sourceType: 'PURCHASE', sourceId: purchase.id, tenantId: access.tenantId },
+            data: { sourceType: 'PURCHASE_REVERSED' },
+          })
+          if (claimed.count !== 1) throw new Error('PURCHASE_JOURNAL_ALREADY_REVERSED')
+        }
 
           // Step 2: Post a new JE with the updated purchase amounts (same logic as CREATE)
           const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId } })
@@ -715,7 +721,6 @@ export async function POST(req: NextRequest) {
               lines: { create: newJELines },
             },
           })
-        }
         } catch (jeError) {
           recordWarning('journal-entry', jeError)
         }
@@ -836,11 +841,11 @@ export async function POST(req: NextRequest) {
             }
           }
 
-          const originalJE = await tx.journalEntry.findFirst({
+          const originalJEs = await tx.journalEntry.findMany({
             where: { sourceType: 'PURCHASE', sourceId: purchase.id, tenantId: access.tenantId },
             include: { lines: true },
           })
-          if (originalJE) {
+          for (const originalJE of originalJEs) {
             await tx.journalEntry.create({
               data: {
                 entryDate: new Date(),
@@ -860,6 +865,12 @@ export async function POST(req: NextRequest) {
                 },
               },
             })
+            const claimed = await tx.journalEntry.updateMany({
+              where: { id: originalJE.id, sourceType: 'PURCHASE', sourceId: purchase.id, tenantId: access.tenantId },
+              data: { sourceType: 'PURCHASE_REVERSED' },
+            })
+            if (claimed.count !== 1) throw new Error('PURCHASE_JOURNAL_ALREADY_REVERSED')
+          }
           }
 
           const deleted = await tx.purchase.updateMany({
