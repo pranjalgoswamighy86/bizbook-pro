@@ -35,3 +35,13 @@ test('purchase deletion reverses journal entry and audits in the same transactio
   assert.ok(block.includes("action: 'DELETE'"))
   assert.ok(block.includes("triggerAutoBackup(tenantId, 'purchase:delete')"))
 })
+
+test('purchase deletion reverses supplier balances with tenant-scoped atomic decrements', () => {
+  assert.ok(block.includes('tx.creditor.updateMany'))
+  assert.ok(block.includes('tx.party.updateMany'))
+  assert.ok(block.includes('currentBalance: { decrement: due }'))
+  assert.ok(block.includes('tenantId: access.tenantId, isDeleted: false'))
+  assert.ok(block.includes('PURCHASE_DELETE_LEDGER_CONFLICT'))
+  assert.ok(!block.includes('currentBalance: roundTo2(creditor.currentBalance - due)'))
+  assert.ok(!block.includes('currentBalance: roundTo2(party.currentBalance - due)'))
+})
