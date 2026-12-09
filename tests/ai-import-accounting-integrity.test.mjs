@@ -63,6 +63,6 @@ test('AI-import customer and supplier balance updates are atomic and tenant-scop
     assert.ok(helper.includes('tenantId, isDeleted: false'))
     assert.ok(helper.includes('updated.count !== 1'))
     assert.ok(helper.includes('AI_IMPORT_LEDGER_CONFLICT'))
-    assert.ok(!/currentBalance: roundTo2\\([^\\n]*currentBalance \\+ due/.test(helper))
+    assert.ok(!helper.includes('currentBalance: roundTo2('))
   }
 })
