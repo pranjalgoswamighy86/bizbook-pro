@@ -52,3 +52,17 @@ test('AI-imported sales reject overpayments before persistence while allowing ex
   // Strict greater-than preserves the valid exact-payment boundary.
   assert.doesNotMatch(route.slice(amountValidation, saleTransaction), /roundTo2\(amountReceived\) >= roundTo2\(totalAmount\)/)
 })
+
+test('AI-import customer and supplier balance updates are atomic and tenant-scoped', () => {
+  const saleHelper = route.slice(route.indexOf('async function syncImportedSaleBalances'), route.indexOf('async function syncImportedPurchaseBalances'))
+  const purchaseHelper = route.slice(route.indexOf('async function syncImportedPurchaseBalances'), route.indexOf('async function handleApplyImport'))
+  for (const helper of [saleHelper, purchaseHelper]) {
+    assert.ok(helper.includes('updateMany('))
+    assert.ok(helper.includes('currentBalance: { increment: due }'))
+    assert.ok(helper.includes('where: { id:'))
+    assert.ok(helper.includes('tenantId, isDeleted: false'))
+    assert.ok(helper.includes('updated.count !== 1'))
+    assert.ok(helper.includes('AI_IMPORT_LEDGER_CONFLICT'))
+    assert.ok(!/currentBalance: roundTo2\\([^\\n]*currentBalance \\+ due/.test(helper))
+  }
+})
