@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 
 const backup = readFileSync('scripts/db-backup.sh', 'utf8')
 const safePush = readFileSync('scripts/db-safe-push.sh', 'utf8')
@@ -34,4 +35,8 @@ test('restore keeps its selected source backup out of retention pruning', () => 
   assert.ok(backup.includes('backup_postgres "$source"'))
   assert.ok(backup.includes('backup_sqlite "$source"'))
   assert.ok(backup.includes('"$old_file" == "$protected_file"'))
+})
+
+test('database maintenance shell scripts pass bash syntax validation', () => {
+  execFileSync('bash', ['-n', 'scripts/db-backup.sh', 'scripts/db-safe-push.sh'])
 })
