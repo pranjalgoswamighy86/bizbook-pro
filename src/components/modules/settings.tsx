@@ -896,16 +896,18 @@ export function SettingsPage() {
       <h2 className="text-lg font-semibold flex items-center gap-2"><Settings className="h-5 w-5" />Settings</h2>
 
       <Tabs defaultValue="company" className="space-y-4">
-        <TabsList className="grid w-full grid-cols-8 max-w-3xl">
-          <TabsTrigger value="company" className="text-xs sm:text-sm">Company</TabsTrigger>
-          <TabsTrigger value="gsp" className="text-xs sm:text-sm">GST / GSP</TabsTrigger>
-          <TabsTrigger value="invoice" className="text-xs sm:text-sm">Invoice</TabsTrigger>
-          <TabsTrigger value="users" className="text-xs sm:text-sm">Users</TabsTrigger>
-          <TabsTrigger value="limits" className="text-xs sm:text-sm">Usage Limits</TabsTrigger>
-          <TabsTrigger value="activity" className="text-xs sm:text-sm">Staff Activity</TabsTrigger>
-          <TabsTrigger value="data" className="text-xs sm:text-sm">Data</TabsTrigger>
-          <TabsTrigger value="about" className="text-xs sm:text-sm">About</TabsTrigger>
-        </TabsList>
+        <div className="w-full overflow-x-auto">
+          <TabsList className="inline-flex h-auto w-max min-w-full max-w-3xl justify-start gap-1">
+            <TabsTrigger value="company" className="shrink-0 whitespace-nowrap text-xs sm:text-sm">Company</TabsTrigger>
+            <TabsTrigger value="gsp" className="shrink-0 whitespace-nowrap text-xs sm:text-sm">GST / GSP</TabsTrigger>
+            <TabsTrigger value="invoice" className="shrink-0 whitespace-nowrap text-xs sm:text-sm">Invoice</TabsTrigger>
+            <TabsTrigger value="users" className="shrink-0 whitespace-nowrap text-xs sm:text-sm">Users</TabsTrigger>
+            <TabsTrigger value="limits" className="shrink-0 whitespace-nowrap text-xs sm:text-sm">Usage Limits</TabsTrigger>
+            <TabsTrigger value="activity" className="shrink-0 whitespace-nowrap text-xs sm:text-sm">Staff Activity</TabsTrigger>
+            <TabsTrigger value="data" className="shrink-0 whitespace-nowrap text-xs sm:text-sm">Data</TabsTrigger>
+            <TabsTrigger value="about" className="shrink-0 whitespace-nowrap text-xs sm:text-sm">About</TabsTrigger>
+          </TabsList>
+        </div>
 
         {/* ==================== Company Profile Tab ==================== */}
         <TabsContent value="company" className="space-y-4">
