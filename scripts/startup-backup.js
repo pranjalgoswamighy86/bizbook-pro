@@ -1,13 +1,10 @@
 /**
- * v4.115: Automatic Startup Backup
- * =================================
- * Runs on every container startup AFTER the database is confirmed reachable.
- * Exports ALL tenant data to a JSON file on Railway's mounted persistent volume.
- * In production, /app/data is the configured volume mount. Local development
- * falls back to the repository's db/bizbook-backups directory.
+ * PostgreSQL startup snapshot for BizBook Pro.
  *
- * The startup snapshot is a recovery safety net, not a replacement for
- * tenant-scoped downloadable backups or an independent off-site backup.
+ * This is a local-volume recovery snapshot, not an off-site backup. It exports
+ * every base table in PostgreSQL's public schema from one repeatable-read
+ * transaction. A failed table read aborts the snapshot; partial files are never
+ * presented as successful backups.
  */
 
 const fs = require('fs');
@@ -20,11 +17,16 @@ const BACKUP_DIR = path.resolve(
   process.env.BIZBOOK_STARTUP_BACKUP_DIR?.trim() ||
   path.join(dataRoot, 'bizbook-backups', 'startup')
 );
-const MAX_BACKUPS = 10; // Keep last 10 startup backups
+const MAX_BACKUPS = 10;
 
 function log(level, msg) {
   const colors = { ERROR: '\x1b[31m', WARN: '\x1b[33m', INFO: '\x1b[36m', OK: '\x1b[32m', reset: '\x1b[0m' };
   console.log(`${colors[level] || ''}[STARTUP-BACKUP] [${level}]${colors.reset} ${msg}`);
+}
+
+function serializeBackupValue(_key, value) {
+  // JSON.stringify cannot serialize BigInt values returned by PostgreSQL.
+  return typeof value === 'bigint' ? value.toString() : value;
 }
 
 async function loadPrisma() {
@@ -37,6 +39,51 @@ async function loadPrisma() {
   }
 }
 
+async function exportDatabase(prisma) {
+  return prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRawUnsafe(
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name"
+    );
+    const tables = rows.map((row) => row.table_name);
+
+    if (tables.length === 0) {
+      throw new Error('No PostgreSQL base tables were discovered; refusing to create an empty backup.');
+    }
+
+    const data = {};
+    let totalRecords = 0;
+
+    for (const table of tables) {
+      // Identifiers cannot be parameterized. Escape embedded quotes before
+      // placing the catalog-provided table name in the SQL identifier.
+      const quotedTable = `"${String(table).replace(/"/g, '""')}"`;
+      const records = await tx.$queryRawUnsafe(`SELECT * FROM ${quotedTable}`);
+      if (!Array.isArray(records)) {
+        throw new Error(`Unexpected query result while backing up table ${table}.`);
+      }
+      data[table] = records;
+      totalRecords += records.length;
+    }
+
+    return {
+      _metadata: {
+        software: 'BizBook Pro',
+        exportDate: new Date().toISOString(),
+        exportMethod: 'startup-postgresql-repeatable-read',
+        database: 'PostgreSQL',
+        schema: 'public',
+        tableCount: tables.length,
+        totalRecords,
+      },
+      data,
+    };
+  }, {
+    isolationLevel: 'RepeatableRead',
+    maxWait: 10000,
+    timeout: 120000,
+  });
+}
+
 async function main() {
   if (!process.env.DATABASE_URL) {
     log('WARN', 'DATABASE_URL not set — skipping startup backup');
@@ -45,105 +92,53 @@ async function main() {
 
   const prisma = await loadPrisma();
   if (!prisma) {
-    log('WARN', 'Could not initialize Prisma — skipping startup backup');
+    log('ERROR', 'Could not initialize Prisma — startup backup was not created');
     return;
   }
 
+  let tempPath = null;
   try {
-    // Create backup directory if it doesn't exist
-    if (!fs.existsSync(BACKUP_DIR)) {
-      fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
-    }
+    fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
 
-    // Export all tables using raw queries (bypasses soft-delete filter)
-    const tables = [
-      'Tenant', 'User', 'UserTenant',
-      'Party', 'Product', 'ProductIngredient',
-      'Sale', 'Purchase', 'Expense', 'InventoryItem',
-      'BankTransaction', 'BankStatementUpload',
-      'Staff', 'SalaryPayment',
-      'Payment', 'Receipt',
-      'Debtor', 'Creditor',
-      'Account', 'JournalEntry', 'JournalEntryLine',
-      'Batch', 'PriceList', 'PriceListItem',
-      'Subscription', 'SubscriptionQueue', 'Recharge', 'UsageLog',
-      'AuditLog', 'HelpSupportTicket', 'PasswordReset',
-    ];
-
-    const backup = {};
-    let totalRecords = 0;
-    const tableErrors = [];
-
-    for (const table of tables) {
-      try {
-        // Use raw query to bypass soft-delete filter and get ALL records
-        const records = await prisma.$queryRawUnsafe(`SELECT * FROM "${table}"`);
-        backup[table] = records;
-        totalRecords += Array.isArray(records) ? records.length : 0;
-      } catch (err) {
-        backup[table] = [];
-        tableErrors.push({ table, error: err.message.slice(0, 100) });
-      }
-    }
-
-    // Build backup object
-    const backupData = {
-      _metadata: {
-        software: 'BizBook Pro',
-        version: 'v4.115',
-        exportDate: new Date().toISOString(),
-        exportMethod: 'startup-automatic',
-        tableCount: Object.keys(backup).length,
-        totalRecords,
-        tableErrors: tableErrors.length,
-      },
-      tableErrors: tableErrors.length > 0 ? tableErrors : undefined,
-      data: backup,
-    };
-
-    // Write backup file with timestamp
+    const backupData = await exportDatabase(prisma);
+    const jsonStr = JSON.stringify(backupData, serializeBackupValue, 2);
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const filename = `bizbook_startup_${timestamp}.json`;
     const filepath = path.join(BACKUP_DIR, filename);
+    tempPath = `${filepath}.tmp-${process.pid}`;
 
-    const jsonStr = JSON.stringify(backupData, null, 2);
-    fs.writeFileSync(filepath, jsonStr, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
+    // Write to a private temporary file, then atomically publish the snapshot.
+    fs.writeFileSync(tempPath, jsonStr, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
+    fs.renameSync(tempPath, filepath);
+    tempPath = null;
 
     const sizeMB = (Buffer.byteLength(jsonStr, 'utf-8') / (1024 * 1024)).toFixed(2);
-    log('OK', `✓ Startup backup created: ${filepath} (${sizeMB} MB, ${totalRecords} records)`);
+    log('OK', `Startup backup created: ${filepath} (${sizeMB} MB, ${backupData._metadata.tableCount} tables, ${backupData._metadata.totalRecords} records)`);
 
-    // Clean up old backups (keep only the last MAX_BACKUPS)
+    // Retention runs only after a complete backup has been published.
     const files = fs.readdirSync(BACKUP_DIR)
-      .filter(f => f.startsWith('bizbook_startup_'))
+      .filter((file) => /^bizbook_startup_.*\.json$/.test(file))
       .sort()
-      .reverse(); // newest first
+      .reverse();
 
-    if (files.length > MAX_BACKUPS) {
-      const toDelete = files.slice(MAX_BACKUPS);
-      for (const f of toDelete) {
-        try {
-          fs.unlinkSync(path.join(BACKUP_DIR, f));
-        } catch {}
+    for (const oldFile of files.slice(MAX_BACKUPS)) {
+      try {
+        fs.unlinkSync(path.join(BACKUP_DIR, oldFile));
+      } catch (err) {
+        log('WARN', `Could not remove expired backup ${oldFile}: ${err.message}`);
       }
-      log('INFO', `Cleaned up ${toDelete.length} old backup(s) — keeping last ${MAX_BACKUPS}`);
     }
-
-    // List available backups
-    log('INFO', `Available backups in ${BACKUP_DIR}:`);
-    files.slice(0, MAX_BACKUPS).forEach((f, i) => {
-      const stat = fs.statSync(path.join(BACKUP_DIR, f));
-      const sizeKB = (stat.size / 1024).toFixed(1);
-      log('INFO', `  ${i + 1}. ${f} (${sizeKB} KB)`);
-    });
-
+    log('INFO', `Retention complete — keeping up to ${MAX_BACKUPS} snapshots`);
   } catch (err) {
-    log('ERROR', `Backup failed: ${err.message}`);
+    if (tempPath) {
+      try { fs.unlinkSync(tempPath); } catch {}
+    }
+    log('ERROR', `Startup backup failed; no new snapshot was published: ${err.message}`);
   } finally {
     await prisma.$disconnect();
   }
 }
 
-main().catch(err => {
-  log('ERROR', `Fatal: ${err.message}`);
-  // Don't fail startup
+main().catch((err) => {
+  log('ERROR', `Fatal startup backup error: ${err.message}`);
 });
