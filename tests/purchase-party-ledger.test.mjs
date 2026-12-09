@@ -9,17 +9,22 @@ const updateBlock = source.slice(updateStart, deleteStart)
 const deleteBlock = source.slice(deleteStart)
 
 test('purchase update reverses the old Party balance and applies the new Party balance', () => {
-  assert.match(updateBlock, /oldParty\.currentBalance - oldDue/)
-  assert.match(updateBlock, /party\.currentBalance \+ newDue/)
-  assert.match(updateBlock, /tenantId: access\.tenantId, isDeleted: false/)
+  assert.match(updateBlock, /oldParty\\.currentBalance - oldDue/)
+  assert.match(updateBlock, /party\\.currentBalance \\+ newDue/)
+  assert.match(updateBlock, /tenantId: access\\.tenantId, isDeleted: false/)
 })
 
 test('purchase update does not swallow payable ledger failures', () => {
-  assert.doesNotMatch(updateBlock, /catch \(payableError\)/)
+  assert.doesNotMatch(updateBlock, /catch \\(payableError\\)/)
   assert.match(updateBlock, /Reconcile both the creditor sub-ledger and Party ledger atomically/)
 })
 
-test('purchase delete reverses the Party balance with the creditor balance', () => {
-  assert.match(deleteBlock, /party\.currentBalance - due/)
-  assert.match(deleteBlock, /tx\.party\.findFirst\([\s\S]*?tenantId: access\.tenantId, isDeleted: false/)
+test('purchase delete reverses Party and Creditor balances with tenant-scoped atomic decrements', () => {
+  assert.ok(deleteBlock.includes('tx.creditor.updateMany('))
+  assert.ok(deleteBlock.includes('tx.party.updateMany('))
+  assert.ok(deleteBlock.includes('tenantId: access.tenantId, isDeleted: false'))
+  assert.ok(deleteBlock.includes('currentBalance: { decrement: due }'))
+  assert.match(deleteBlock, /creditorUpdate\\.count !== 1/)
+  assert.match(deleteBlock, /partyUpdate\\.count !== 1/)
+  assert.match(deleteBlock, /PURCHASE_DELETE_LEDGER_CONFLICT/)
 })
