@@ -7,7 +7,7 @@
 # ============================================================
 
 [phases.setup]
-nixPkgs = ['nodejs_20', 'openssl']
+nixPkgs = ['nodejs_20', 'openssl', 'postgresql']
 providers = ['node']
 
 [phases.install]
