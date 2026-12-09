@@ -821,6 +821,11 @@ export async function POST(req: NextRequest) {
               },
             },
           })
+          const claimed = await tx.journalEntry.updateMany({
+            where: { id: existingJE.id, sourceType: 'SALE', sourceId: sale.id, tenantId: access.tenantId },
+            data: { sourceType: 'SALE_REVERSED' },
+          })
+          if (claimed.count !== 1) throw new Error('SALE_JOURNAL_ALREADY_REVERSED')
         }
 
         // v6.28.6: Fix C-3 — ALWAYS post a new JE (even if no existing JEs were
@@ -1034,6 +1039,11 @@ export async function POST(req: NextRequest) {
               },
             },
           })
+          const claimed = await tx.journalEntry.updateMany({
+            where: { id: originalJE.id, sourceType: 'SALE', sourceId: sale.id, tenantId: access.tenantId },
+            data: { sourceType: 'SALE_REVERSED' },
+          })
+          if (claimed.count !== 1) throw new Error('SALE_JOURNAL_ALREADY_REVERSED')
         }
 
         // Soft-delete the sale
