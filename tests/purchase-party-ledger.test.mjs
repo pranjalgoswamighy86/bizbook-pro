@@ -19,7 +19,12 @@ test('purchase update does not swallow payable ledger failures', () => {
   assert.match(updateBlock, /Reconcile both the creditor sub-ledger and Party ledger atomically/)
 })
 
-test('purchase delete reverses the Party balance with the creditor balance', () => {
-  assert.match(deleteBlock, /party\.currentBalance - due/)
-  assert.match(deleteBlock, /tx\.party\.findFirst\([\s\S]*?tenantId: access\.tenantId, isDeleted: false/)
+test('purchase delete reverses Party and Creditor balances with tenant-scoped atomic decrements', () => {
+  assert.ok(deleteBlock.includes('tx.creditor.updateMany('))
+  assert.ok(deleteBlock.includes('tx.party.updateMany('))
+  assert.ok(deleteBlock.includes('tenantId: access.tenantId, isDeleted: false'))
+  assert.ok(deleteBlock.includes('currentBalance: { decrement: due }'))
+  assert.ok(deleteBlock.includes('creditorUpdate.count !== 1'))
+  assert.ok(deleteBlock.includes('partyUpdate.count !== 1'))
+  assert.ok(deleteBlock.includes('PURCHASE_DELETE_LEDGER_CONFLICT'))
 })
