@@ -871,7 +871,6 @@ export async function POST(req: NextRequest) {
             })
             if (claimed.count !== 1) throw new Error('PURCHASE_JOURNAL_ALREADY_REVERSED')
           }
-          }
 
           const deleted = await tx.purchase.updateMany({
             where: { id: purchase.id, tenantId: access.tenantId, isDeleted: false },
