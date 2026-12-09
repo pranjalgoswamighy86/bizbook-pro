@@ -41,3 +41,10 @@ test('database maintenance shell scripts pass bash syntax validation', () => {
   execFileSync('bash', ['-n', 'scripts/db-backup.sh'])
   execFileSync('bash', ['-n', 'scripts/db-safe-push.sh'])
 })
+
+test('both supported Railway build paths include PostgreSQL backup client tools', () => {
+  const nixpacks = readFileSync('nixpacks.toml', 'utf8')
+  const dockerfile = readFileSync('Dockerfile', 'utf8')
+  assert.ok(nixpacks.includes("'postgresql'"))
+  assert.ok(dockerfile.includes('postgresql-client'))
+})
