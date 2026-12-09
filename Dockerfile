@@ -8,7 +8,7 @@
 FROM node:20-slim
 
 # Install OpenSSL + PostgreSQL client (for psql if needed)
-RUN apt-get update && apt-get install -y openssl libssl-dev && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y openssl libssl-dev postgresql-client && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
