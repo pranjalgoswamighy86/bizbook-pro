@@ -28,3 +28,10 @@ test('schema sync backs up first and never auto-restores a stale snapshot', () =
   assert.ok(safePush.includes('No automatic restore was attempted'))
   assert.ok(!safePush.includes('./scripts/db-backup.sh restore'))
 })
+
+test('restore keeps its selected source backup out of retention pruning', () => {
+  assert.ok(backup.includes('local protected_file="${1:-}"'))
+  assert.ok(backup.includes('backup_postgres "$source"'))
+  assert.ok(backup.includes('backup_sqlite "$source"'))
+  assert.ok(backup.includes('"$old_file" == "$protected_file"'))
+})
