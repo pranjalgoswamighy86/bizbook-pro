@@ -513,9 +513,7 @@ export async function POST(req: NextRequest) {
             if (!Number.isFinite(quantity) || quantity <= 0) {
               throw new Error(`PURCHASE_UPDATE_INVALID_QUANTITY: ${item.name}`)
             }
-            const existingItem = await tx.inventoryItem.findFirst({
-              where: { tenantId: access.tenantId, name: { equals: item.name, mode: 'insensitive' }, isDeleted: false },
-            })
+            const existingItem = findPurchaseInventoryItem(item)
             if (existingItem) {
               const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
               const increment = await tx.inventoryItem.updateMany({
