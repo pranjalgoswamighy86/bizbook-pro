@@ -45,6 +45,13 @@ test('purchase updates and deletes refuse unbalanced historical journal reversal
   assert.ok(deleteBlock.includes('assertJEBalance(reversalLines,'))
 })
 
+test('purchase deletion reverses the actual outstanding due even if stored status says PAID', () => {
+  assert.ok(deleteBlock.includes("if (!isCash) {"))
+  assert.ok(deleteBlock.includes('const due = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))'))
+  assert.doesNotMatch(deleteBlock, /purchase\\.paymentStatus !== 'PAID'/)
+})
+
+
 test('purchase create maps Pending to Unpaid and derives status from amount paid', () => {
   assert.ok(createBlock.includes("requestedPaymentStatus === 'PENDING' ? 'UNPAID' : requestedPaymentStatus"))
   assert.ok(createBlock.includes("!['UNPAID', 'PARTIAL', 'PAID'].includes(normalizedRequestedStatus)"))
