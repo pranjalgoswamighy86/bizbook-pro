@@ -16,5 +16,6 @@ test('product update and soft-delete writes enforce tenant ownership', () => {
 })
 
 test('production refuses BOM inventory references from another tenant or deleted items', () => {
-  assert.match(source, /ingredient\.inventoryItem\.tenantId !== access\.tenantId \|\| ingredient\.inventoryItem\.isDeleted/)
+  assert.match(source, /ingredient\s*=>\s*ingredient\.inventoryItem\.tenantId !== access\.tenantId\s*\|\|\s*ingredient\.inventoryItem\.isDeleted/)
+  assert.match(source, /if \(invalidIngredient\) throw new Error\('PRODUCTION_BOM_INVALID_INVENTORY'\)/)
 })
