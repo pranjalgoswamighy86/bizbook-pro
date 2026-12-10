@@ -22,9 +22,16 @@ test('purchase deletion atomically refuses missing or insufficient inventory', (
   assert.ok(!block.includes('Math.max(0,'))
 })
 
-test('purchase deletion preserves name/HSN matching and reverses both supplier ledgers', () => {
-  assert.ok(block.includes('row.name.toLowerCase()'))
-  assert.ok(block.includes('row.hsnCode === item.hsn'))
+test('purchase deletion prefers exact normalized item names before HSN fallback', () => {
+  const nameMatch = block.indexOf('inventoryRows.find((row) => row.name.trim().toLowerCase() === normalizedItemName)')
+  const hsnFallback = block.indexOf('item.hsn ? inventoryRows.find((row) => row.hsnCode === item.hsn)')
+  assert.ok(block.includes('const normalizedItemName = String(item.name).trim().toLowerCase()'))
+  assert.ok(nameMatch >= 0)
+  assert.ok(hsnFallback > nameMatch)
+  assert.ok(block.includes('??'))
+})
+
+test('purchase deletion reverses both supplier ledgers', () => {
   assert.ok(block.includes('tx.creditor.update'))
   assert.ok(block.includes('tx.party.update'))
 })
