@@ -72,8 +72,10 @@ test('subscription display and Razorpay use one shared server-side pricing sourc
 
 test('subscription checkout stores the true discount percentage and final base price', () => {
   const razorpay = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
-  assert.ok((razorpay.match(/discountPercent: plan\.discountPercent/g) || []).length >= 3)
+  assert.match(razorpay, /discountPercent: plan\.discountPercent/)
+  assert.match(razorpay, /discountPercent: verifiedPlanDiscountPercent \\?\\? plan\\.discountPercent/)
   assert.ok(razorpay.includes('discountAmount: plan.finalPrice'))
+  assert.match(razorpay, /discountAmount: verifiedPlanBasePrice \\?\\? plan\\.finalPrice/)
   assert.doesNotMatch(razorpay, /Math\.round\(\(plan\.discountAmount \/ plan\.mrp\) \* 100\)/)
 })
 
