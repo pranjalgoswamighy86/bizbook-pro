@@ -40,7 +40,6 @@ test('sale update maps serialization conflicts to HTTP 409', () => {
   assert.ok(catchBlock.includes('SALE_STOCK_CONCURRENCY_CONFLICT'))
 })
 
-
 test('sale update projects only explicitly editable fields before Prisma writes', () => {
   assert.ok(block.includes('const editableSaleFields = new Set(['))
   assert.ok(block.includes('Object.entries(requestData).filter(([key]) => editableSaleFields.has(key))'))
@@ -52,10 +51,12 @@ test('sale update projects only explicitly editable fields before Prisma writes'
   }
 })
 
-test('sale update reverses the old party balance before adding the new receivable', () => {
+test('sale update reverses and reapplies Party balances with atomic tenant-scoped writes', () => {
   assert.ok(block.includes('const oldPartyDue = roundTo2(oldSale.totalAmount - (oldSale.amountReceived || oldSale.amountPaid || 0))'))
-  assert.ok(block.includes('currentBalance: roundTo2(oldParty.currentBalance - oldPartyDue)'))
-  assert.ok(block.includes('currentBalance: roundTo2(existingParty.currentBalance + newDue)'))
+  assert.ok(block.includes('data: { currentBalance: { decrement: oldPartyDue } }'))
+  assert.ok(block.includes('data: { currentBalance: { increment: newDue } }'))
+  assert.ok(block.includes('SALES_LEDGER_CONFLICT'))
+  assert.ok(block.includes('tenantId: access.tenantId, isDeleted: false'))
 })
 
 test('sale update persists a coherent payment status and received amount', () => {

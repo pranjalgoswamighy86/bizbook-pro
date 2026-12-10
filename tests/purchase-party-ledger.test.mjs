@@ -8,9 +8,12 @@ const deleteStart = source.indexOf("if (action === 'delete')", updateStart)
 const updateBlock = source.slice(updateStart, deleteStart)
 const deleteBlock = source.slice(deleteStart)
 
-test('purchase update reverses the old Party balance and applies the new Party balance', () => {
-  assert.match(updateBlock, /oldParty\.currentBalance - oldDue/)
-  assert.match(updateBlock, /party\.currentBalance \+ newDue/)
+test('purchase update reverses and reapplies Party balances with atomic tenant-scoped writes', () => {
+  assert.match(updateBlock, /const oldParty = await tx\.party\.findFirst/)
+  assert.match(updateBlock, /where: \{ id: oldParty\.id, tenantId: access\.tenantId, isDeleted: false \}/)
+  assert.match(updateBlock, /data: \{ currentBalance: \{ decrement: oldDue \} \}/)
+  assert.match(updateBlock, /data: \{ currentBalance: \{ increment: newDue \} \}/)
+  assert.match(updateBlock, /PURCHASES_LEDGER_CONFLICT/)
   assert.match(updateBlock, /tenantId: access\.tenantId, isDeleted: false/)
 })
 
