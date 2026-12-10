@@ -21,12 +21,14 @@ test('sale update scopes the write by tenant and soft-delete state', () => {
 test('sale update never resolves BOM inventory by globally unique ID alone', () => {
   assert.ok(!block.includes('findUnique({ where: { id: ingredient.inventoryItemId } })'))
   assert.equal((block.match(/id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false/g) || []).length, 2)
-  assert.equal((block.match(/SALE_BOM_INVENTORY_MISSING/g) || []).length, 2)
+  // Two missing-reference guards plus the post-update disappearance guard.
+  assert.equal((block.match(/SALE_BOM_INVENTORY_MISSING/g) || []).length, 3)
+  assert.ok(block.includes('disappeared during sale update'))
 })
 
 test('sale update blocks missing inventory references instead of silently skipping stock changes', () => {
   assert.ok(block.includes('SALE_INVENTORY_MISSING: Cannot reverse stock'))
-  assert.ok(block.includes('Inventory item "${item.name}" is not registered in this tenant'))
+  assert.ok(block.includes('Inventory item " ${item.name}" is not registered in this tenant') || block.includes('Inventory item "${item.name}" is not registered in this tenant'))
   assert.ok(catchBlock.includes('SALE_INVENTORY_INTEGRITY_CONFLICT'))
 })
 
