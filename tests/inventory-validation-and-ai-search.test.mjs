@@ -12,6 +12,7 @@ test('inventory create and update reject non-finite and negative numeric values'
   assert.match(inventory, /typeof input\[field\] === 'string' && input\[field\]\.trim\(\) === ''/)
   assert.match(inventory, /Inventory item data is required/)
   assert.match(inventory, /Item name cannot be empty/)
+  assert.equal((inventory.match(/data\[field\] = field === 'name' \? String\(rawData\[field\]\)\.trim\(\)/g) || []).length, 2)
 })
 
 test('inventory writes use authenticated tenant scope and conditional update', () => {
