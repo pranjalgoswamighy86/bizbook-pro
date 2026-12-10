@@ -233,15 +233,13 @@ export async function POST(req: NextRequest) {
           if (transaction.deposit <= 0 || transaction.withdrawal !== 0) throw new BankApiError('A bank deposit can only be reconciled to a sale', 400)
           const sale = await tx.sale.findFirst({ where: { id: matchId, tenantId: tenant, isDeleted: false } })
           if (!sale) throw new BankApiError('Sale not found', 404)
-          const existingMatch = await tx.bankTransaction.findFirst({
-            where: { matchedSaleId: matchId, id: { not: transactionId }, tenantId: tenant, isDeleted: false },
-          })
-          if (existingMatch) throw new BankApiError('Sale is already linked to another bank transaction', 409)
+          // Multiple bank deposits may settle one invoice in partial instalments.
+          // The Sale compare-and-swap below serializes concurrent allocations.
           const received = Number(sale.amountReceived ?? 0)
           const paid = Number(sale.amountPaid ?? 0)
           const outstanding = Math.max(0, Number(sale.totalAmount) - Math.max(received, paid))
-          if (outstanding <= 0.01 || Math.abs(transaction.deposit - outstanding) > 1) {
-            throw new BankApiError(`Bank deposit ₹${transaction.deposit.toFixed(2)} does not match the outstanding sale balance ₹${outstanding.toFixed(2)}`, 400)
+          if (outstanding <= 0.01 || transaction.deposit > outstanding + 0.01) {
+            throw new BankApiError(`Bank deposit ₹${transaction.deposit.toFixed(2)} exceeds the outstanding sale balance ₹${outstanding.toFixed(2)}`, 400)
           }
           const nextReceived = received + transaction.deposit
           const nextPaid = paid + transaction.deposit
@@ -271,14 +269,12 @@ export async function POST(req: NextRequest) {
         if (transaction.withdrawal <= 0 || transaction.deposit !== 0) throw new BankApiError('A bank withdrawal can only be reconciled to a purchase', 400)
         const purchase = await tx.purchase.findFirst({ where: { id: matchId, tenantId: tenant, isDeleted: false } })
         if (!purchase) throw new BankApiError('Purchase not found', 404)
-        const existingMatch = await tx.bankTransaction.findFirst({
-          where: { matchedPurchaseId: matchId, id: { not: transactionId }, tenantId: tenant, isDeleted: false },
-        })
-        if (existingMatch) throw new BankApiError('Purchase is already linked to another bank transaction', 409)
+        // Multiple bank withdrawals may settle one purchase in partial instalments.
+        // The Purchase compare-and-swap below serializes concurrent allocations.
         const paid = Number(purchase.amountPaid ?? 0)
         const outstanding = Math.max(0, Number(purchase.totalAmount) - paid)
-        if (outstanding <= 0.01 || Math.abs(transaction.withdrawal - outstanding) > 1) {
-          throw new BankApiError(`Bank withdrawal ₹${transaction.withdrawal.toFixed(2)} does not match the outstanding purchase balance ₹${outstanding.toFixed(2)}`, 400)
+        if (outstanding <= 0.01 || transaction.withdrawal > outstanding + 0.01) {
+          throw new BankApiError(`Bank withdrawal ₹${transaction.withdrawal.toFixed(2)} exceeds the outstanding purchase balance ₹${outstanding.toFixed(2)}`, 400)
         }
         const nextPaid = paid + transaction.withdrawal
         const updated = await tx.purchase.updateMany({
