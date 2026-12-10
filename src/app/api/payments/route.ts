@@ -182,7 +182,21 @@ async function applyPaymentToCreditorAndPurchase(
 
   // Update Purchase if invoiceRef matches
   if (invoiceRef) {
-    const purchase = await tx.purchase.findFirst({ where: { invoiceNumber: invoiceRef, tenantId, isDeleted: false } })
+    const invoiceMatches = await tx.purchase.findMany({
+      where: { invoiceNumber: invoiceRef, tenantId, isDeleted: false },
+      select: { id: true, partyName: true, amountPaid: true, totalAmount: true, version: true },
+    })
+    const normalizedParty = partyName.trim().toLowerCase()
+    const matchingPurchases = invoiceMatches.filter(
+      (purchase: any) => purchase.partyName.trim().toLowerCase() === normalizedParty
+    )
+    if (matchingPurchases.length > 1) {
+      throw new Error('PAYMENT_PURCHASE_AMBIGUOUS: invoice reference matches multiple purchases for this supplier')
+    }
+    if (matchingPurchases.length === 0 && invoiceMatches.length > 0) {
+      throw new Error('PAYMENT_PURCHASE_PARTY_MISMATCH: invoice reference belongs to a different supplier')
+    }
+    const purchase = matchingPurchases[0]
     if (purchase) {
       const delta = isReversal ? -amount : amount
       const newAmountPaid = roundTo2(Math.max(0, (purchase.amountPaid || 0) + delta))
@@ -209,9 +223,13 @@ export async function POST(req: NextRequest) {
       const allowedFields = ['date', 'partyName', 'amount', 'paymentMode', 'reference', 'purpose', 'invoiceRef', 'notes']
       if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid payment data' }, { status: 400 })
       const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
+      if (data.date === undefined || data.partyName === undefined || data.amount === undefined) {
+        return NextResponse.json({ error: 'date, partyName, and amount are required' }, { status: 400 })
+      }
       if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
       if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
       if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
+      data.partyName = String(data.partyName).trim()
 
       // v6.28.0: Wrap payment create + JE + creditor/purchase update in a transaction
       const payment = await db.$transaction(async (tx) => {
@@ -315,6 +333,9 @@ export async function POST(req: NextRequest) {
     }
     if (typeof error?.message === 'string' && /^(PAYMENT_LEDGER_CONFLICT|PAYMENT_PURCHASE_CONFLICT|PAYMENT_CONFLICT):/.test(error.message)) {
       return NextResponse.json({ error: 'Payment or linked balances changed concurrently. Refresh and retry.', code: 'PAYMENT_CONCURRENCY_CONFLICT' }, { status: 409 })
+    }
+    if (typeof error?.message === 'string' && /^(PAYMENT_PURCHASE_PARTY_MISMATCH|PAYMENT_PURCHASE_AMBIGUOUS):/.test(error.message)) {
+      return NextResponse.json({ error: 'The invoice reference is ambiguous or belongs to a different supplier.', code: 'PAYMENT_INVOICE_PARTY_MISMATCH' }, { status: 400 })
     }
     if (error?.code === 'P2034') {
       return NextResponse.json({ error: 'Payment accounting changed concurrently. Refresh and retry.', code: 'PAYMENT_CONCURRENCY_CONFLICT' }, { status: 409 })
