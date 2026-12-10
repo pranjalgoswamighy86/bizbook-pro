@@ -16,7 +16,6 @@ interface Plan {
   name: string
   mrp: number
   discountPercent: number
-  discountAmount: number
   finalPrice: number
   totalSeconds: number
   roleAllocation: {
@@ -47,6 +46,7 @@ interface SubscriptionData {
     planName: string
     planHours: number
     mrp: number
+    discountAmount: number
     paymentMode: string
     status: string
     createdAt: string
@@ -294,7 +294,7 @@ export function SubscriptionPage() {
         </p>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {data.availablePlans.map((plan) => {
-            const finalPrice = plan.discountAmount  // discountAmount IS the final price customer pays
+            const finalPrice = plan.finalPrice
             const perHour = (finalPrice / plan.hours).toFixed(1)
             const isPopular = plan.hours === 200
             return (
@@ -367,7 +367,8 @@ export function SubscriptionPage() {
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-medium">₹{r.mrp - (data.availablePlans.find(p => p.name === r.planName)?.discountAmount || 0)}</p>
+                    <p className="text-sm font-medium">₹{Number(r.discountAmount || 0).toFixed(2)}</p>
+                    <p className="text-[10px] text-muted-foreground">Plan base price</p>
                     <Badge variant={r.status === 'COMPLETED' ? 'default' : 'secondary'} className="text-xs">
                       {r.status}
                     </Badge>
