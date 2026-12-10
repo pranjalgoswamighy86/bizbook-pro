@@ -1149,18 +1149,35 @@ async function syncImportedSaleBalances(
   if (due > 0) {
     const debtor = await tx.debtor.findFirst({ where: { tenantId, name: partyName, isDeleted: false } })
     if (debtor) {
-      await tx.debtor.update({ where: { id: debtor.id }, data: { currentBalance: roundTo2(debtor.currentBalance + due), address: partyAddress || debtor.address, gstNumber: partyGst || debtor.gstNumber } })
+      const updated = await tx.debtor.updateMany({
+        where: { id: debtor.id, tenantId, isDeleted: false },
+        data: {
+          currentBalance: { increment: due },
+          address: partyAddress || undefined,
+          gstNumber: partyGst || undefined,
+        },
+      })
+      if (updated.count !== 1) {
+        throw new Error('AI_IMPORT_LEDGER_CONFLICT: Customer debtor changed during import')
+      }
     } else {
       await tx.debtor.create({ data: { tenantId, name: partyName, address: partyAddress, gstNumber: partyGst, openingBalance: 0, currentBalance: due } })
     }
   }
   const party = await tx.party.findFirst({ where: { tenantId, name: partyName, isDeleted: false } })
   if (party) {
-    await tx.party.update({ where: { id: party.id }, data: {
-      ...(due > 0 ? { currentBalance: roundTo2(party.currentBalance + due) } : {}),
-      address: partyAddress || party.address, gstNumber: partyGst || party.gstNumber,
-      type: party.type === 'SUPPLIER' ? 'BOTH' : party.type,
-    } })
+    const updated = await tx.party.updateMany({
+      where: { id: party.id, tenantId, isDeleted: false },
+      data: {
+        ...(due > 0 ? { currentBalance: { increment: due } } : {}),
+        address: partyAddress || undefined,
+        gstNumber: partyGst || undefined,
+        type: party.type === 'SUPPLIER' ? 'BOTH' : party.type,
+      },
+    })
+    if (updated.count !== 1) {
+      throw new Error('AI_IMPORT_LEDGER_CONFLICT: Customer party changed during import')
+    }
   } else {
     await tx.party.create({ data: { tenantId, name: partyName, address: partyAddress, gstNumber: partyGst, type: 'CUSTOMER', openingBalance: 0, currentBalance: due } })
   }
@@ -1176,18 +1193,35 @@ async function syncImportedPurchaseBalances(
   if (due > 0) {
     const creditor = await tx.creditor.findFirst({ where: { tenantId, name: partyName, isDeleted: false } })
     if (creditor) {
-      await tx.creditor.update({ where: { id: creditor.id }, data: { currentBalance: roundTo2(creditor.currentBalance + due), address: partyAddress || creditor.address, gstNumber: partyGst || creditor.gstNumber } })
+      const updated = await tx.creditor.updateMany({
+        where: { id: creditor.id, tenantId, isDeleted: false },
+        data: {
+          currentBalance: { increment: due },
+          address: partyAddress || undefined,
+          gstNumber: partyGst || undefined,
+        },
+      })
+      if (updated.count !== 1) {
+        throw new Error('AI_IMPORT_LEDGER_CONFLICT: Supplier creditor changed during import')
+      }
     } else {
       await tx.creditor.create({ data: { tenantId, name: partyName, address: partyAddress, gstNumber: partyGst, openingBalance: 0, currentBalance: due } })
     }
   }
   const party = await tx.party.findFirst({ where: { tenantId, name: partyName, isDeleted: false } })
   if (party) {
-    await tx.party.update({ where: { id: party.id }, data: {
-      ...(due > 0 ? { currentBalance: roundTo2(party.currentBalance + due) } : {}),
-      address: partyAddress || party.address, gstNumber: partyGst || party.gstNumber,
-      type: party.type === 'CUSTOMER' ? 'BOTH' : party.type,
-    } })
+    const updated = await tx.party.updateMany({
+      where: { id: party.id, tenantId, isDeleted: false },
+      data: {
+        ...(due > 0 ? { currentBalance: { increment: due } } : {}),
+        address: partyAddress || undefined,
+        gstNumber: partyGst || undefined,
+        type: party.type === 'CUSTOMER' ? 'BOTH' : party.type,
+      },
+    })
+    if (updated.count !== 1) {
+      throw new Error('AI_IMPORT_LEDGER_CONFLICT: Supplier party changed during import')
+    }
   } else {
     await tx.party.create({ data: { tenantId, name: partyName, address: partyAddress, gstNumber: partyGst, type: 'SUPPLIER', openingBalance: 0, currentBalance: due } })
   }
