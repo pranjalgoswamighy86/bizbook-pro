@@ -397,23 +397,40 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
 
           // Load tenant inventory once and keep the snapshot synchronized for
           // duplicate invoice lines. All writes use this transaction client.
-          const allItems = await tx.inventoryItem.findMany({ where: { tenantId: authorizedTenantId } })
+          const allItems = await tx.inventoryItem.findMany({ where: { tenantId: authorizedTenantId, isDeleted: false } })
           const inventoryUpdates: string[] = []
           for (const item of items) {
             if (!item.name || !item.qty || item.qty <= 0) continue
 
-            const existingItem = allItems.find(i =>
-              i.name.toLowerCase() === item.name.toLowerCase() ||
-              (item.hsn && i.hsnCode === item.hsn)
-            )
+            // Prefer an exact product-name match. HSN is only a fallback when
+            // it identifies exactly one active item; many unrelated products
+            // legitimately share the same HSN chapter/code.
+            const normalizedItemName = item.name.trim().toLowerCase()
+            const exactNameMatches = allItems.filter(i => i.name.trim().toLowerCase() === normalizedItemName)
+            if (exactNameMatches.length > 1) {
+              throw new Error(`AI_INVOICE_INVENTORY_AMBIGUOUS: Multiple inventory items match name "${item.name}". Review the product before saving this invoice.`)
+            }
+            let existingItem = exactNameMatches[0]
+            if (!existingItem && item.hsn) {
+              const hsnMatches = allItems.filter(i => i.hsnCode === item.hsn)
+              if (hsnMatches.length > 1) {
+                throw new Error(`AI_INVOICE_INVENTORY_AMBIGUOUS: HSN "${item.hsn}" matches multiple inventory items. Review the product before saving this invoice.`)
+              }
+              existingItem = hsnMatches[0]
+            }
 
             if (existingItem) {
               const newStock = existingItem.currentStock + item.qty
               const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
-              await tx.inventoryItem.update({
-                where: { id: existingItem.id },
+              const stockUpdate = await tx.inventoryItem.updateMany({
+                where: {
+                  id: existingItem.id,
+                  tenantId: authorizedTenantId,
+                  isDeleted: false,
+                  currentStock: existingItem.currentStock,
+                },
                 data: {
-                  currentStock: newStock,
+                  currentStock: { increment: item.qty },
                   value: roundTo2(newStock * purchasePrice),
                   purchasePrice,
                   ...(item.category && !existingItem.category ? { category: item.category } : {}),
@@ -422,6 +439,9 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
                   ...(item.mrp && (!existingItem.mrp || existingItem.mrp === 0) ? { mrp: item.mrp } : {}),
                 }
               })
+              if (stockUpdate.count !== 1) {
+                throw new Error(`AI_INVOICE_STOCK_CONFLICT: Inventory item "${item.name}" changed during invoice save. Retry the operation.`)
+              }
               existingItem.currentStock = newStock
               existingItem.value = roundTo2(newStock * purchasePrice)
               existingItem.purchasePrice = purchasePrice
@@ -460,14 +480,17 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
               where: { tenantId: authorizedTenantId, name: partyName, isDeleted: false }
             })
             if (existingCreditor) {
-              await tx.creditor.update({
-                where: { id: existingCreditor.id },
+              const creditorUpdate = await tx.creditor.updateMany({
+                where: { id: existingCreditor.id, tenantId: authorizedTenantId, isDeleted: false },
                 data: {
-                  currentBalance: roundTo2(existingCreditor.currentBalance + normalizedTotalAmount),
-                  address: analysis.supplierAddress || existingCreditor.address,
-                  gstNumber: analysis.supplierGST || existingCreditor.gstNumber,
+                  currentBalance: { increment: normalizedTotalAmount },
+                  address: analysis.supplierAddress || undefined,
+                  gstNumber: analysis.supplierGST || undefined,
                 }
               })
+              if (creditorUpdate.count !== 1) {
+                throw new Error('AI_INVOICE_LEDGER_CONFLICT: Supplier creditor changed during invoice save')
+              }
             } else {
               await tx.creditor.create({
                 data: {
@@ -485,15 +508,18 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
               where: { tenantId: authorizedTenantId, name: partyName, isDeleted: false }
             })
             if (existingParty) {
-              await tx.party.update({
-                where: { id: existingParty.id },
+              const partyUpdate = await tx.party.updateMany({
+                where: { id: existingParty.id, tenantId: authorizedTenantId, isDeleted: false },
                 data: {
-                  currentBalance: roundTo2(existingParty.currentBalance + normalizedTotalAmount),
-                  address: analysis.supplierAddress || existingParty.address,
-                  gstNumber: analysis.supplierGST || existingParty.gstNumber,
+                  currentBalance: { increment: normalizedTotalAmount },
+                  address: analysis.supplierAddress || undefined,
+                  gstNumber: analysis.supplierGST || undefined,
                   type: existingParty.type === 'CUSTOMER' ? 'BOTH' : existingParty.type,
                 }
               })
+              if (partyUpdate.count !== 1) {
+                throw new Error('AI_INVOICE_LEDGER_CONFLICT: Supplier party changed during invoice save')
+              }
             } else {
               await tx.party.create({
                 data: {
