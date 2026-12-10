@@ -22,14 +22,11 @@ test('purchase deletion atomically refuses missing or insufficient inventory', (
   assert.ok(!block.includes('Math.max(0,'))
 })
 
-test('purchase deletion prefers exact normalized item names before HSN fallback', () => {
-  const nameMatch = block.indexOf('inventoryRows.find((row) => row.name.trim().toLowerCase() === normalizedItemName)')
-  const hsnFallback = block.indexOf('hsnMatches.length === 1 ? hsnMatches[0] : undefined')
+test('purchase deletion prefers exact names and only uses a unique HSN fallback', () => {
   assert.ok(block.includes('const normalizedItemName = String(item.name).trim().toLowerCase()'))
+  assert.ok(block.includes('const exactNameMatch = inventoryRows.find((row) => row.name.trim().toLowerCase() === normalizedItemName)'))
   assert.ok(block.includes('const hsnMatches = item.hsn ? inventoryRows.filter((row) => row.hsnCode === item.hsn) : []'))
-  assert.ok(nameMatch >= 0)
-  assert.ok(hsnFallback > nameMatch)
-  assert.ok(block.includes('exactNameMatch ??'))
+  assert.ok(block.includes('exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)'))
 })
 
 test('purchase deletion reverses both supplier ledgers', () => {
