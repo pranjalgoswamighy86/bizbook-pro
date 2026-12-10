@@ -439,12 +439,35 @@ export async function POST(req: NextRequest) {
       if (data.gstAmount !== undefined) data.gstAmount = roundTo2(sanitize(data.gstAmount))
       if (data.totalAmount !== undefined) data.totalAmount = roundTo2(sanitize(data.totalAmount))
 
-      // Handle Cash purchase auto-status
-      const partyName = data.partyName || oldPurchase.partyName
-      const isCashPurchase = partyName.trim().toLowerCase() === 'cash'
-      if (isCashPurchase) {
+      // Keep payment status and amount paid coherent on every update, including
+      // edits that change only the supplier, invoice total, or payment status.
+      const partyName = String(data.partyName ?? oldPurchase.partyName).trim()
+      const isCashPurchase = partyName.toLowerCase() === 'cash'
+      const effectiveTotalAmount = roundTo2(sanitize(data.totalAmount ?? oldPurchase.totalAmount))
+      const requestedPaymentStatus = String(data.paymentStatus ?? oldPurchase.paymentStatus ?? 'UNPAID').trim().toUpperCase()
+      if (!['UNPAID', 'PENDING', 'PARTIAL', 'PAID'].includes(requestedPaymentStatus)) {
+        return NextResponse.json({ error: 'Invalid purchase payment status.', code: 'INVALID_PURCHASE_PAYMENT_STATUS' }, { status: 422 })
+      }
+      if (effectiveTotalAmount < 0) {
+        return NextResponse.json({ error: 'Purchase total cannot be negative.', code: 'INVALID_PURCHASE_TOTAL' }, { status: 422 })
+      }
+
+      if (isCashPurchase || requestedPaymentStatus === 'PAID') {
         data.paymentStatus = 'PAID'
-        data.amountPaid = data.totalAmount || oldPurchase.totalAmount
+        data.amountPaid = effectiveTotalAmount
+      } else {
+        const effectiveAmountPaid = roundTo2(sanitize(data.amountPaid ?? oldPurchase.amountPaid))
+        if (effectiveAmountPaid < 0 || effectiveAmountPaid > effectiveTotalAmount) {
+          return NextResponse.json({
+            error: 'Amount paid must be between zero and the purchase total.',
+            code: 'INVALID_PURCHASE_AMOUNT_PAID',
+          }, { status: 422 })
+        }
+        data.amountPaid = effectiveAmountPaid
+        data.paymentStatus = effectiveAmountPaid <= 0.01
+          ? 'UNPAID'
+          : (effectiveTotalAmount > 0 && effectiveAmountPaid >= effectiveTotalAmount - 0.01 ? 'PAID' : 'PARTIAL')
+        if (data.paymentStatus === 'PAID') data.amountPaid = effectiveTotalAmount
       }
 
       let updateResult: { purchase: any; inventoryUpdates: string[] }
@@ -460,9 +483,29 @@ export async function POST(req: NextRequest) {
         throw new Error(`[PURCHASE-INTEGRITY] purchase update ${purchase.invoiceNumber} (${purchase.id}) ${step} failed: ${msg}`, { cause: err })
       }
 
-      // Inventory is reconciled only when the request actually changes purchase lines.
-      // Metadata/payment-only edits must not reverse stock or fail because some units
-      // from the original purchase have already been sold or consumed.
+      // Compare only inventory-affecting fields. The editor submits all purchase lines
+      // on every save, so comparing the raw JSON would reprocess unchanged items and
+      // block harmless metadata edits after some purchased units have been consumed.
+      const parsePurchaseItems = (raw: unknown): any[] => {
+        const parsed = Array.isArray(raw) ? raw : JSON.parse(String(raw || '[]'))
+        if (!Array.isArray(parsed)) throw new Error('PURCHASE_UPDATE_INVALID_ITEMS')
+        return parsed
+      }
+      if (Array.isArray(data.items)) data.items = JSON.stringify(data.items)
+      const inventoryItemsChanged = data.items !== undefined
+        && JSON.stringify(parsePurchaseItems(oldPurchase.items).map((item) => ({
+          name: String(item?.name || '').trim().toLowerCase(),
+          qty: roundTo2(sanitize(item?.qty)),
+          rate: roundTo2(sanitize(item?.rate)),
+          hsn: String(item?.hsn || '').trim(),
+          unit: String(item?.unit || 'PCS').trim().toUpperCase(),
+        }))) !== JSON.stringify(parsePurchaseItems(data.items).map((item) => ({
+          name: String(item?.name || '').trim().toLowerCase(),
+          qty: roundTo2(sanitize(item?.qty)),
+          rate: roundTo2(sanitize(item?.rate)),
+          hsn: String(item?.hsn || '').trim(),
+          unit: String(item?.unit || 'PCS').trim().toUpperCase(),
+        })))
       const inventoryUpdates: string[] = []
       // Reuse one tenant-scoped inventory snapshot for both reversal and re-application.
       // Keep it in sync so duplicate lines and newly created items resolve consistently.
@@ -474,9 +517,9 @@ export async function POST(req: NextRequest) {
         return updateInventoryCandidates.find((row) => row.name.trim().toLowerCase() === normalizedItemName)
           ?? (item.hsn ? updateInventoryCandidates.find((row) => row.hsnCode === item.hsn) : undefined)
       }
-      if (oldPurchase && data.items !== undefined) {
+      if (oldPurchase && inventoryItemsChanged) {
         try {
-          const oldItems = JSON.parse(oldPurchase.items || '[]')
+          const oldItems = parsePurchaseItems(oldPurchase.items)
           for (const item of oldItems) {
             if (!item.name || !item.qty || item.qty <= 0) continue
             const quantity = Number(item.qty)
@@ -506,7 +549,7 @@ export async function POST(req: NextRequest) {
           }
 
           // Apply the replacement purchase items using atomic increments.
-          const newItems = JSON.parse(data.items || '[]')
+          const newItems = parsePurchaseItems(data.items)
           for (const item of newItems) {
             if (!item.name || !item.qty || item.qty <= 0) continue
             const quantity = Number(item.qty)
