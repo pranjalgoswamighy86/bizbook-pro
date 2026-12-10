@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Progress } from '@/components/ui/progress'
 import { Clock, Zap, Crown, Check, AlertCircle, TrendingUp, Users, Sparkles, Loader2, Receipt, UserPlus, Shield, ShieldCheck } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
+import { roundSubscriptionPrice } from '@/lib/subscription-plans'
 
 interface Plan {
   hours: number
@@ -505,7 +506,7 @@ export function SubscriptionPage() {
             // Use whichever is higher — actual users OR purchased slots
             const effectiveCount = Math.max(actualNonViewOnly, maxUsers)
             const extraIds = effectiveCount > 3 ? effectiveCount - 3 : 0
-            const surcharge = extraIds > 0 ? Math.round(rechargePlan.finalPrice * 0.15) : 0
+            const surcharge = extraIds > 0 ? roundSubscriptionPrice(rechargePlan.finalPrice * 0.15) : 0
             const baseTotal = rechargePlan.finalPrice + surcharge
             const rzpFee = Math.round(baseTotal * 0.02 * 100) / 100
             const rzpGst = Math.round(rzpFee * 0.18 * 100) / 100
@@ -532,7 +533,7 @@ export function SubscriptionPage() {
                   </div>
                   <div className="flex justify-between text-emerald-600">
                     <span>Discount ({rechargePlan.discountPercent}%)</span>
-                    <span>−₹{rechargePlan.mrp - rechargePlan.finalPrice}</span>
+                    <span>−₹{roundSubscriptionPrice(rechargePlan.mrp - rechargePlan.finalPrice).toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between font-bold border-t pt-2">
                     <span>Base Price</span>
