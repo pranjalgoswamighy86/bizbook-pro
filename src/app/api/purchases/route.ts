@@ -464,6 +464,16 @@ export async function POST(req: NextRequest) {
       // If some units were sold/consumed, block purchase edits rather than clamping
       // stock to zero and silently losing inventory history.
       const inventoryUpdates: string[] = []
+      // Reuse one tenant-scoped inventory snapshot for both reversal and re-application.
+      // Keep it in sync so duplicate lines and newly created items resolve consistently.
+      const updateInventoryCandidates = await tx.inventoryItem.findMany({
+        where: { tenantId: access.tenantId, isDeleted: false },
+      })
+      const findPurchaseInventoryItem = (item: any) => {
+        const normalizedItemName = String(item.name || '').trim().toLowerCase()
+        return updateInventoryCandidates.find((row) => row.name.trim().toLowerCase() === normalizedItemName)
+          ?? (item.hsn ? updateInventoryCandidates.find((row) => row.hsnCode === item.hsn) : undefined)
+      }
       if (oldPurchase) {
         try {
           const oldItems = JSON.parse(oldPurchase.items || '[]')
@@ -473,9 +483,7 @@ export async function POST(req: NextRequest) {
             if (!Number.isFinite(quantity) || quantity <= 0) {
               throw new Error(`PURCHASE_UPDATE_INVALID_QUANTITY: ${item.name}`)
             }
-            const existingItem = await tx.inventoryItem.findFirst({
-              where: { tenantId: access.tenantId, name: { equals: item.name, mode: 'insensitive' }, isDeleted: false },
-            })
+            const existingItem = findPurchaseInventoryItem(item)
             if (!existingItem) {
               throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
             }
@@ -486,6 +494,7 @@ export async function POST(req: NextRequest) {
             if (decrement.count !== 1) {
               throw new Error(`PURCHASE_UPDATE_STOCK_CONFLICT: ${item.name}; required ${quantity}; available ${existingItem.currentStock}`)
             }
+            existingItem.currentStock -= quantity
             const updatedOldItem = await tx.inventoryItem.findFirst({
               where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
             })
@@ -514,6 +523,8 @@ export async function POST(req: NextRequest) {
                 data: { currentStock: { increment: quantity }, purchasePrice },
               })
               if (increment.count !== 1) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
+              existingItem.currentStock += quantity
+              existingItem.purchasePrice = purchasePrice
               const updatedItem = await tx.inventoryItem.findFirst({
                 where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
               })
@@ -527,7 +538,7 @@ export async function POST(req: NextRequest) {
               inventoryUpdates.push(`${item.name}: stock adjusted to ${updatedItem.currentStock}`)
             } else {
               const purchasePrice = roundTo2(item.rate || 0)
-              await tx.inventoryItem.create({
+              const createdItem = await tx.inventoryItem.create({
                 data: {
                   tenantId: access.tenantId, name: item.name, category: item.category || null,
                   hsnCode: item.hsn || null, unit: item.unit || 'PCS',
@@ -538,6 +549,7 @@ export async function POST(req: NextRequest) {
                   value: roundTo2(quantity * purchasePrice),
                 },
               })
+              updateInventoryCandidates.push(createdItem)
               inventoryUpdates.push(`${item.name}: created with ${quantity} ${item.unit || 'PCS'}`)
             }
           }
