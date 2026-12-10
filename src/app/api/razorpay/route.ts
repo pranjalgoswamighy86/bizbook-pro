@@ -3,6 +3,10 @@ import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndRole } from '@/lib/api-helpers'
 import crypto from 'crypto'
 import Razorpay from 'razorpay'
+import {
+  SUBSCRIPTION_PLANS_BY_HOURS as PLANS,
+  calculateSubscriptionSurcharge,
+} from '@/lib/subscription-plans'
 
 // ============================================================
 // Razorpay Integration
@@ -24,12 +28,6 @@ function getRazorpayInstance(): Razorpay | null {
   if (!keyId || !keySecret) return null
   return new Razorpay({ key_id: keyId, key_secret: keySecret })
 }
-
-// Both order creation and verification use the same server-owned plan table.
-import {
-  SUBSCRIPTION_PLANS_BY_HOURS as PLANS,
-  calculateSubscriptionSurcharge,
-} from '@/lib/subscription-plans'
 
 const SUBSCRIPTION_PRICING_VERSION = '2026-12-discount-reduction-20'
 const LEGACY_PLAN_BASE_PRICES: Record<number, number> = {
