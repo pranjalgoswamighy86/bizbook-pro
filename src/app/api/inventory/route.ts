@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
           if (field === 'purchasePrice' || field === 'salePrice' || field === 'mrp' || field === 'openingStock' || field === 'currentStock' || field === 'minStock' || field === 'gstRate' || field === 'value') {
             data[field] = Number(rawData[field]) || 0
           } else {
-            data[field] = rawData[field]
+            data[field] = field === 'name' ? String(rawData[field]).trim() : rawData[field]
           }
         }
       }
