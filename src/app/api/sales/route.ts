@@ -261,10 +261,12 @@ export async function POST(req: NextRequest) {
               where: { name: data.partyName, tenantId: access.tenantId, isDeleted: false },
             })
             if (existingDebtor) {
-              await tx.debtor.update({
-                where: { id: existingDebtor.id },
-                data: { currentBalance: roundTo2(existingDebtor.currentBalance + amountDue) },
-              })
+              if ((await tx.debtor.updateMany({
+                where: { id: existingDebtor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { increment: amountDue } },
+              })).count !== 1) {
+                throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
+              }
             } else {
               await tx.debtor.create({
                 data: {
@@ -283,10 +285,12 @@ export async function POST(req: NextRequest) {
               where: { name: data.partyName, tenantId: access.tenantId, isDeleted: false },
             })
             if (existingParty) {
-              await tx.party.update({
-                where: { id: existingParty.id },
-                data: { currentBalance: roundTo2(existingParty.currentBalance + amountDue) },
-              })
+              if ((await tx.party.updateMany({
+                where: { id: existingParty.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { increment: amountDue } },
+              })).count !== 1) {
+                throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
+              }
             }
           }
         }
@@ -717,10 +721,12 @@ export async function POST(req: NextRequest) {
               where: { name: oldSale.partyName, tenantId: access.tenantId, isDeleted: false },
             })
             if (oldDebtor) {
-              await tx.debtor.update({
-                where: { id: oldDebtor.id },
-                data: { currentBalance: roundTo2(oldDebtor.currentBalance - oldDue) },
-              })
+              if ((await tx.debtor.updateMany({
+                where: { id: oldDebtor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { decrement: oldDue } },
+              })).count !== 1) {
+                throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
+              }
             }
           }
         }
@@ -734,10 +740,12 @@ export async function POST(req: NextRequest) {
               where: { name: oldSale.partyName, tenantId: access.tenantId, isDeleted: false },
             })
             if (oldParty) {
-              await tx.party.update({
-                where: { id: oldParty.id },
-                data: { currentBalance: roundTo2(oldParty.currentBalance - oldPartyDue) },
-              })
+              if ((await tx.party.updateMany({
+                where: { id: oldParty.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { decrement: oldPartyDue } },
+              })).count !== 1) {
+                throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
+              }
             }
           }
         }
@@ -751,10 +759,12 @@ export async function POST(req: NextRequest) {
               where: { name: sale.partyName, tenantId: access.tenantId, isDeleted: false },
             })
             if (existingDebtor) {
-              await tx.debtor.update({
-                where: { id: existingDebtor.id },
-                data: { currentBalance: roundTo2(existingDebtor.currentBalance + newDue) },
-              })
+              if ((await tx.debtor.updateMany({
+                where: { id: existingDebtor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { increment: newDue } },
+              })).count !== 1) {
+                throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
+              }
             } else {
               await tx.debtor.create({
                 data: {
@@ -772,10 +782,12 @@ export async function POST(req: NextRequest) {
               where: { name: sale.partyName, tenantId: access.tenantId, isDeleted: false },
             })
             if (existingParty) {
-              await tx.party.update({
-                where: { id: existingParty.id },
-                data: { currentBalance: roundTo2(existingParty.currentBalance + newDue) },
-              })
+              if ((await tx.party.updateMany({
+                where: { id: existingParty.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { increment: newDue } },
+              })).count !== 1) {
+                throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
+              }
             }
           }
         }
@@ -1006,10 +1018,12 @@ export async function POST(req: NextRequest) {
               where: { name: sale.partyName, tenantId: access.tenantId, isDeleted: false },
             })
             if (debtor) {
-              await tx.debtor.update({
-                where: { id: debtor.id },
-                data: { currentBalance: roundTo2(debtor.currentBalance - due) },
-              })
+              if ((await tx.debtor.updateMany({
+                where: { id: debtor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { decrement: due } },
+              })).count !== 1) {
+                throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
+              }
             }
           }
         }
