@@ -304,6 +304,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error: any) {
     console.error('Payments error:', error)
+    if (error?.message === 'PAYMENT_NOT_FOUND') {
+      return NextResponse.json({ error: 'Payment not found', code: 'PAYMENT_NOT_FOUND' }, { status: 404 })
+    }
     if (error?.message === 'PAYMENT_JOURNAL_AMBIGUOUS') {
       return NextResponse.json({ error: 'This payment has multiple legacy journal entries and needs manual reconciliation before it can be edited or archived.', code: 'PAYMENT_JOURNAL_AMBIGUOUS' }, { status: 409 })
     }
