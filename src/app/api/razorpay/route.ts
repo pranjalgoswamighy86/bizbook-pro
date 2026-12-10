@@ -37,6 +37,13 @@ const LEGACY_PLAN_BASE_PRICES: Record<number, number> = {
   500: 493,
   1000: 562,
 }
+const LEGACY_PLAN_DISCOUNT_PERCENT: Record<number, number> = {
+  50: 80,
+  100: 85,
+  200: 90,
+  500: 93,
+  1000: 96,
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -365,6 +372,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Razorpay order has an unknown purchase type. No entitlement was credited.' }, { status: 409 })
       }
 
+      let verifiedPlanBasePrice: number | null = null
+      let verifiedPlanDiscountPercent: number | null = null
       if (verifiedPurpose === 'subscription') {
         const plan = verifiedPlanHours ? PLANS[verifiedPlanHours] : null
         const pricingVersion = order.notes?.pricingVersion
@@ -381,13 +390,19 @@ export async function POST(req: NextRequest) {
         const expectedSurcharge = isLegacyOrder
           ? Math.round(expectedBasePrice * 0.15)
           : calculateSubscriptionSurcharge(expectedBasePrice, true)
+        const expectedDiscountPercent = isLegacyOrder
+          ? LEGACY_PLAN_DISCOUNT_PERCENT[verifiedPlanHours]
+          : plan.discountPercent
         if (
           !Number.isFinite(expectedBasePrice) ||
+          !Number.isFinite(expectedDiscountPercent) ||
           basePrice !== expectedBasePrice ||
           ![0, expectedSurcharge].includes(surcharge)
         ) {
           return NextResponse.json({ error: 'Razorpay order does not match an approved server-priced subscription plan.' }, { status: 409 })
         }
+        verifiedPlanBasePrice = expectedBasePrice
+        verifiedPlanDiscountPercent = expectedDiscountPercent
       } else if (basePrice !== 149 || surcharge !== 0) {
         return NextResponse.json({ error: 'Extra-ID orders must use the fixed ₹149 price with no plan surcharge.' }, { status: 409 })
       }
@@ -497,8 +512,8 @@ export async function POST(req: NextRequest) {
               planHours: verifiedPlanHours,
               planName: plan.name,
               mrp: plan.mrp,
-              discountPercent: plan.discountPercent,
-              discountAmount: plan.finalPrice,
+              discountPercent: verifiedPlanDiscountPercent ?? plan.discountPercent,
+              discountAmount: verifiedPlanBasePrice ?? plan.finalPrice,
               totalSeconds: { increment: plan.totalSeconds },
               remainingSeconds: { increment: plan.totalSeconds },
               status: 'ACTIVE',
@@ -515,8 +530,8 @@ export async function POST(req: NextRequest) {
               planHours: verifiedPlanHours,
               planName: plan.name,
               mrp: plan.mrp,
-              discountPercent: plan.discountPercent,
-              discountAmount: plan.finalPrice,
+              discountPercent: verifiedPlanDiscountPercent ?? plan.discountPercent,
+              discountAmount: verifiedPlanBasePrice ?? plan.finalPrice,
               totalSeconds: plan.totalSeconds,
               paymentMode: 'RAZORPAY',
               paymentRef: razorpayPaymentId,
