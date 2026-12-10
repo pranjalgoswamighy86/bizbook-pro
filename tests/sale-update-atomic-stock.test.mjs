@@ -28,7 +28,7 @@ test('sale update never resolves BOM inventory by globally unique ID alone', () 
 
 test('sale update blocks missing inventory references instead of silently skipping stock changes', () => {
   assert.ok(block.includes('SALE_INVENTORY_MISSING: Cannot reverse stock'))
-  assert.ok(block.includes('Inventory item " ${item.name}" is not registered in this tenant') || block.includes('Inventory item "${item.name}" is not registered in this tenant'))
+  assert.ok(block.includes('Inventory item "${item.name}" is not registered in this tenant'))
   assert.ok(catchBlock.includes('SALE_INVENTORY_INTEGRITY_CONFLICT'))
 })
 
