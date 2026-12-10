@@ -469,6 +469,12 @@ export async function POST(req: NextRequest) {
       const effectiveGstAmount = roundTo2(sanitize(data.gstAmount ?? oldPurchase.gstAmount))
       const suppliedTotalAmount = roundTo2(sanitize(data.totalAmount ?? oldPurchase.totalAmount))
       const expectedTotalAmount = roundTo2(effectiveSubtotal + effectiveGstAmount)
+      if (effectiveSubtotal < 0 || effectiveGstAmount < 0) {
+        return NextResponse.json({
+          error: 'Purchase subtotal and GST cannot be negative.',
+          code: 'INVALID_PURCHASE_TOTAL_COMPONENT',
+        }, { status: 422 })
+      }
       const totalAmountDifference = roundTo2(suppliedTotalAmount - expectedTotalAmount)
       if (Math.abs(totalAmountDifference) > 0.01) {
         return NextResponse.json({
