@@ -230,11 +230,12 @@ export async function POST(req: NextRequest) {
           })
           let creditorId: string
           if (existingCreditor) {
-            const updated = await tx.creditor.update({
-              where: { id: existingCreditor.id },
-              data: { currentBalance: existingCreditor.currentBalance + numAmount },
+            const updated = await tx.creditor.updateMany({
+              where: { id: existingCreditor.id, tenantId: access.tenantId, isDeleted: false },
+              data: { currentBalance: { increment: numAmount } },
             })
-            creditorId = updated.id
+            if (updated.count !== 1) throw new Error('Salary creditor changed during payment; retry the transaction')
+            creditorId = existingCreditor.id
           } else {
             const created = await tx.creditor.create({
               data: {
@@ -347,11 +348,12 @@ export async function POST(req: NextRequest) {
         })
         let creditorId: string
         if (existingCreditor) {
-          const updated = await tx.creditor.update({
-            where: { id: existingCreditor.id },
-            data: { currentBalance: existingCreditor.currentBalance + numAmount },
+          const updated = await tx.creditor.updateMany({
+            where: { id: existingCreditor.id, tenantId: access.tenantId, isDeleted: false },
+            data: { currentBalance: { increment: numAmount } },
           })
-          creditorId = updated.id
+          if (updated.count !== 1) throw new Error('Salary creditor changed during accrual; retry the transaction')
+          creditorId = existingCreditor.id
         } else {
           const created = await tx.creditor.create({
             data: {
@@ -463,16 +465,17 @@ export async function POST(req: NextRequest) {
             where: { id: salaryPayment.creditorId, tenantId: access.tenantId, isDeleted: false },
           })
           if (creditor) {
-            await tx.creditor.update({
-              where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false },
+            const balanceUpdate = await tx.creditor.updateMany({
+              where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false, currentBalance: creditor.currentBalance },
               data: { currentBalance: Math.max(0, creditor.currentBalance - numAmount) },
             })
+            if (balanceUpdate.count !== 1) throw new Error('Salary creditor balance changed concurrently; retry the disbursement')
           }
         }
 
         // 4. Update salary payment: status PAID + link disbursement JE
-        await tx.salaryPayment.update({
-          where: { id: salaryPayment.id },
+        const paymentUpdate = await tx.salaryPayment.updateMany({
+          where: { id: salaryPayment.id, tenantId: access.tenantId, isDeleted: false, status: salaryPayment.status },
           data: {
             status: 'PAID',
             paymentMode: mode,
@@ -481,6 +484,7 @@ export async function POST(req: NextRequest) {
             notes: notes || salaryPayment.notes,
           },
         })
+        if (paymentUpdate.count !== 1) throw new Error('Salary payment was already changed; refresh and retry')
 
         // 5. Audit log
         await tx.auditLog.create({
