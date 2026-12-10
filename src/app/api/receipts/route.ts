@@ -102,23 +102,40 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
 
       const { startDate, endDate, search } = body
-      const where: Record<string, unknown> = { tenantId, isDeleted: false }
-      if (startDate && endDate) {
-        where.date = { gte: new Date(startDate), lt: new Date(endDate) }
+      const where: Record<string, any> = { tenantId: access.tenantId, isDeleted: false }
+      if (startDate || endDate) {
+        const start = startDate ? new Date(startDate) : undefined
+        const end = endDate ? new Date(endDate) : undefined
+        if ((start && Number.isNaN(start.getTime())) || (end && Number.isNaN(end.getTime()))) {
+          return NextResponse.json({ error: 'Invalid receipt date range' }, { status: 400 })
+        }
+        if (start && end && start > end) {
+          return NextResponse.json({ error: 'Receipt start date must be before end date' }, { status: 400 })
+        }
+        where.date = { ...(start ? { gte: start } : {}), ...(end ? { lt: end } : {}) }
       }
-      if (search) {
+      if (typeof search === 'string' && search.trim()) {
+        const query = search.trim()
         where.OR = [
-          { partyName: { contains: search } },
-          { purpose: { contains: search } },
-          { reference: { contains: search } },
+          { partyName: { contains: query } },
+          { purpose: { contains: query } },
+          { reference: { contains: query } },
         ]
       }
-      const page = Number(body.page) || 1
-      const limit = Math.min(Number(body.limit) || 100, 500)
+      const page = body.page === undefined ? 1 : Number(body.page)
+      const requestedLimit = body.limit === undefined ? 100 : Number(body.limit)
+      if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(requestedLimit) || requestedLimit < 1) {
+        return NextResponse.json({ error: 'Page and limit must be positive whole numbers' }, { status: 400 })
+      }
+      const limit = Math.min(requestedLimit, 500)
       const skip = (page - 1) * limit
-      const receipts = await db.receipt.findMany({ where, orderBy: { date: 'desc' }, take: limit, skip })
-      const totalReceipts = receipts.reduce((sum, r) => sum + r.amount, 0)
-      const totalCount = await db.receipt.count({ where })
+      if (!Number.isSafeInteger(skip)) return NextResponse.json({ error: 'Requested receipt page is out of range' }, { status: 400 })
+      const [receipts, totalCount, totals] = await Promise.all([
+        db.receipt.findMany({ where, orderBy: { date: 'desc' }, take: limit, skip }),
+        db.receipt.count({ where }),
+        db.receipt.aggregate({ where, _sum: { amount: true } }),
+      ])
+      const totalReceipts = Number(totals._sum.amount || 0)
       return NextResponse.json({ receipts, totalReceipts, page, limit, hasMore: skip + receipts.length < totalCount })
     }
 
