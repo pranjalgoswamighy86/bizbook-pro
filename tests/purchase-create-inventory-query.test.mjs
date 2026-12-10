@@ -25,9 +25,10 @@ test('duplicate purchase lines reuse updated stock and newly created inventory i
 
 test('purchase stock matching prefers trimmed, case-insensitive exact names before HSN fallback', () => {
   const nameMatch = inventoryBlock.indexOf('allItems.find(i => i.name.trim().toLowerCase() === normalizedItemName)')
-  const hsnFallback = inventoryBlock.indexOf('item.hsn ? allItems.find(i => i.hsnCode === item.hsn)')
+  const hsnFallback = inventoryBlock.indexOf('hsnMatches.length === 1 ? hsnMatches[0] : undefined')
   assert.ok(inventoryBlock.includes('const normalizedItemName = String(item.name).trim().toLowerCase()'))
+  assert.ok(inventoryBlock.includes('const hsnMatches = item.hsn ? allItems.filter(i => i.hsnCode === item.hsn) : []'))
   assert.ok(nameMatch >= 0)
   assert.ok(hsnFallback > nameMatch)
-  assert.ok(inventoryBlock.includes('??'))
+  assert.ok(inventoryBlock.includes('exactNameMatch ??'))
 })
