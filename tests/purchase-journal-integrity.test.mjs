@@ -39,9 +39,9 @@ test('purchase create and update assert journal balance before posting', () => {
 })
 
 test('purchase updates and deletes refuse unbalanced historical journal reversals', () => {
-  assert.ok(updateBlock.includes('assertJEBalance(originalPurchaseJE.lines,'))
+  assert.ok(updateBlock.includes('assertJEBalance(originalLines,'))
   assert.ok(updateBlock.includes('assertJEBalance(reversalLines,'))
-  assert.ok(deleteBlock.includes('assertJEBalance(originalJE.lines,'))
+  assert.ok(deleteBlock.includes('assertJEBalance(originalLines,'))
   assert.ok(deleteBlock.includes('assertJEBalance(reversalLines,'))
 })
 
