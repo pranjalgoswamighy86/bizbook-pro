@@ -916,7 +916,7 @@ add_bullet("6. If all else fails: the desktop app still works (it loads the Rail
 add_heading("15.4 Emergency: Data Corruption", level=2)
 add_bullet("1. Startup backup: every startup creates /tmp/bizbook-backups/bizbook_startup_<timestamp>.json (1.8MB, 2631 records as of last log)")
 add_bullet("2. Auto-backup: every transaction triggers an Excel backup download client-side")
-add_bullet("3. Manual backup: Settings → Backup & Restore → Export (JSON or Tally XML)")
+add_bullet("3. Manual backup: Settings → Backup & Restore → Export (JSON or supported accounting XML)")
 add_bullet("4. Repair endpoint: POST /api/repair with action='full-repair' (merges wallets, fixes owner roles)")
 add_bullet("5. Last resort: restore from startup backup JSON via /api/backup/restore")
 
