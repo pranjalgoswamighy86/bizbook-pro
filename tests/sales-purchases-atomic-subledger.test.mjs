@@ -63,3 +63,15 @@ test('purchase updates keep payment amount and status coherent', () => {
   assert.ok(updateBlock.includes("? 'UNPAID'"))
   assert.ok(updateBlock.includes(": 'PARTIAL')"))
 })
+
+test('purchase update reconciles creditor balances from outstanding amount, not status label alone', () => {
+  const updateStart = purchases.indexOf("if (action === 'update')")
+  const deleteStart = purchases.indexOf("if (action === 'delete')", updateStart)
+  const updateBlock = purchases.slice(updateStart, deleteStart)
+  assert.ok(updateBlock.includes('if (!oldIsCash) {'))
+  assert.ok(updateBlock.includes('const oldDue = roundTo2(oldPurchase.totalAmount - (oldPurchase.amountPaid || 0))'))
+  assert.ok(updateBlock.includes('if (!newIsCash) {'))
+  assert.ok(updateBlock.includes('const newDue = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))'))
+  assert.doesNotMatch(updateBlock, /oldPurchase\.paymentStatus !== 'PAID'/)
+  assert.doesNotMatch(updateBlock, /purchase\.paymentStatus !== 'PAID'/)
+})
