@@ -77,11 +77,17 @@ test('subscription checkout stores the true discount percentage and final base p
   assert.doesNotMatch(razorpay, /Math\.round\(\(plan\.discountAmount \/ plan\.mrp\) \* 100\)/)
 })
 
-test('old pending checkout orders remain verifiable after the subscription price change', () => {
+test('old pending checkout orders remain verifiable and retain their original recorded price', () => {
   const razorpay = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
   assert.match(razorpay, /const LEGACY_PLAN_BASE_PRICES/)
+  assert.match(razorpay, /const LEGACY_PLAN_DISCOUNT_PERCENT/)
   assert.match(razorpay, /const isLegacyOrder = !pricingVersion/)
   assert.match(razorpay, /const expectedBasePrice = isLegacyOrder/)
+  assert.match(razorpay, /const expectedDiscountPercent = isLegacyOrder/)
+  assert.match(razorpay, /verifiedPlanBasePrice = expectedBasePrice/)
+  assert.match(razorpay, /verifiedPlanDiscountPercent = expectedDiscountPercent/)
+  assert.ok((razorpay.match(/discountPercent: verifiedPlanDiscountPercent \\?\\? plan\\.discountPercent/g) || []).length === 2)
+  assert.ok((razorpay.match(/discountAmount: verifiedPlanBasePrice \\?\\? plan\\.finalPrice/g) || []).length === 2)
   assert.match(razorpay, /pricingVersion: SUBSCRIPTION_PRICING_VERSION/)
 })
 
