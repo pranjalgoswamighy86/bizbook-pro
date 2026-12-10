@@ -206,14 +206,17 @@ export async function POST(req: NextRequest) {
               where: { name: data.partyName, tenantId }
             })
             if (existingCreditor) {
-              await tx.creditor.update({
-                where: { id: existingCreditor.id },
+              const creditorUpdate = await tx.creditor.updateMany({
+                where: { id: existingCreditor.id, tenantId: access.tenantId, isDeleted: false },
                 data: {
-                  currentBalance: roundTo2(existingCreditor.currentBalance + amountDue),
-                  address: data.partyAddress || existingCreditor.address,
-                  gstNumber: data.partyGst || existingCreditor.gstNumber,
+                  currentBalance: { increment: amountDue },
+                  address: data.partyAddress || undefined,
+                  gstNumber: data.partyGst || undefined,
                 }
               })
+              if (creditorUpdate.count !== 1) {
+                throw new Error('PURCHASE_LEDGER_CONFLICT: Supplier creditor changed during transaction')
+              }
             } else {
               await tx.creditor.create({
                 data: {
@@ -554,19 +557,23 @@ export async function POST(req: NextRequest) {
             where: { name: oldPurchase.partyName, tenantId: access.tenantId, isDeleted: false },
           })
           if (oldCreditor) {
-            await tx.creditor.update({
-              where: { id: oldCreditor.id },
-              data: { currentBalance: roundTo2(oldCreditor.currentBalance - oldDue) },
-            })
+            if ((await tx.creditor.updateMany({
+                where: { id: oldCreditor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { decrement: oldDue } },
+              })).count !== 1) {
+                throw new Error('PURCHASES_LEDGER_CONFLICT: creditor balance changed during transaction')
+              }
           }
           const oldParty = await tx.party.findFirst({
             where: { name: oldPurchase.partyName, tenantId: access.tenantId, isDeleted: false },
           })
           if (oldParty) {
-            await tx.party.update({
-              where: { id: oldParty.id },
-              data: { currentBalance: roundTo2(oldParty.currentBalance - oldDue) },
-            })
+            if ((await tx.party.updateMany({
+                where: { id: oldParty.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { decrement: oldDue } },
+              })).count !== 1) {
+                throw new Error('PURCHASES_LEDGER_CONFLICT: party balance changed during transaction')
+              }
           }
         }
       }
@@ -579,10 +586,12 @@ export async function POST(req: NextRequest) {
             where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
           })
           if (creditor) {
-            await tx.creditor.update({
-              where: { id: creditor.id },
-              data: { currentBalance: roundTo2(creditor.currentBalance + newDue) },
-            })
+            if ((await tx.creditor.updateMany({
+                where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { increment: newDue } },
+              })).count !== 1) {
+                throw new Error('PURCHASES_LEDGER_CONFLICT: creditor balance changed during transaction')
+              }
           } else {
             await tx.creditor.create({
               data: {
@@ -599,10 +608,12 @@ export async function POST(req: NextRequest) {
             where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
           })
           if (party) {
-            await tx.party.update({
-              where: { id: party.id },
-              data: { currentBalance: roundTo2(party.currentBalance + newDue) },
-            })
+            if ((await tx.party.updateMany({
+                where: { id: party.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { increment: newDue } },
+              })).count !== 1) {
+                throw new Error('PURCHASES_LEDGER_CONFLICT: party balance changed during transaction')
+              }
           } else {
             await tx.party.create({
               data: {
