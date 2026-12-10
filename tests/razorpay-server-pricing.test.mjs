@@ -112,3 +112,14 @@ test('extra-user surcharge uses the same pooled wallet count as the subscription
   assert.match(ui, /Math\.max\(actualNonViewOnly, maxUsers\)/)
   assert.match(ui, /roundSubscriptionPrice\(rechargePlan\.finalPrice \* 0\.15\)/)
 })
+
+test('new default subscription records use the revised 50-hour plan pricing', () => {
+  const schema = readFileSync('prisma/schema.prisma', 'utf8')
+  const start = schema.indexOf('model Subscription {')
+  const end = schema.indexOf('\n}', start)
+  assert.ok(start >= 0 && end > start)
+  const model = schema.slice(start, end)
+  assert.match(model, /mrp\s+Float\s+@default\(749\)/)
+  assert.match(model, /discountPercent\s+Float\s+@default\(64\)/)
+  assert.match(model, /discountAmount\s+Float\s+@default\(269\.64\)/)
+})
