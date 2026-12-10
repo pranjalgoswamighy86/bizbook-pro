@@ -121,10 +121,29 @@ export async function POST(req: NextRequest) {
 
       // v4.138: Add 15% surcharge if tenant has extra non-view-only users
       const { rawDb } = await import('@/lib/db-soft-delete')
-      const nonViewOnlyCount = await rawDb.userTenant.count({
-        where: { tenantId, role: { notIn: ['VIEW_ONLY'] } },
+      // Match the subscription page's shared-wallet calculation across every
+      // owner company, and include purchased user slots as well as active users.
+      const ownerUserTenants = await rawDb.userTenant.findMany({
+        where: { userId: access.userId, role: 'MAIN_ADMIN', isOwner: true },
+        select: { tenantId: true },
       })
-      const hasExtraUsers = nonViewOnlyCount > 3
+      const ownerTenantIds = ownerUserTenants.map(row => row.tenantId)
+      const walletTenantIds = ownerTenantIds.length > 0 ? ownerTenantIds : [access.tenantId]
+      const [nonViewOnlyUsers, walletSubscriptions] = await Promise.all([
+        rawDb.userTenant.findMany({
+          where: { tenantId: { in: walletTenantIds }, role: { notIn: ['VIEW_ONLY'] } },
+          select: { userId: true },
+          distinct: ['userId'],
+        }),
+        rawDb.subscription.findMany({
+          where: { tenantId: { in: walletTenantIds } },
+          select: { maxUsersAllowed: true },
+        }),
+      ])
+      const actualNonViewOnlyCount = nonViewOnlyUsers.length
+      const reservedSlotsCount = walletSubscriptions.reduce((sum, row) => sum + (row.maxUsersAllowed || 0), 0)
+      const effectiveNonViewOnlyCount = Math.max(actualNonViewOnlyCount, reservedSlotsCount)
+      const hasExtraUsers = effectiveNonViewOnlyCount > 3
       const surchargeAmount = calculateSubscriptionSurcharge(basePrice, hasExtraUsers)
 
       // v4.147: Replace flat ₹30 fee with 2% + 18% GST (matches frontend)
