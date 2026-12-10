@@ -21,7 +21,9 @@ test('sale update scopes the write by tenant and soft-delete state', () => {
 test('sale update never resolves BOM inventory by globally unique ID alone', () => {
   assert.ok(!block.includes('findUnique({ where: { id: ingredient.inventoryItemId } })'))
   assert.equal((block.match(/id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false/g) || []).length, 2)
-  assert.equal((block.match(/SALE_BOM_INVENTORY_MISSING/g) || []).length, 2)
+  // Two missing-reference guards plus the post-update disappearance guard.
+  assert.equal((block.match(/SALE_BOM_INVENTORY_MISSING/g) || []).length, 3)
+  assert.ok(block.includes('disappeared during sale update'))
 })
 
 test('sale update blocks missing inventory references instead of silently skipping stock changes', () => {
@@ -80,4 +82,22 @@ test('sale update validates replacement item shape, name, finite positive quanti
   assert.ok(block.includes('!Number.isFinite(quantity) || quantity <= 0'))
   assert.ok(block.includes("for (const field of ['rate', 'discount', 'amount', 'total'] as const)"))
   assert.ok(block.includes("if (Array.isArray(data.items)) data.items = JSON.stringify(data.items)"))
+})
+
+test('sale update restores old stock using tenant-scoped atomic increments', () => {
+  assert.ok(block.includes('data: { currentStock: { increment: restoreQty } }'))
+  assert.ok(block.includes('where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false }'))
+  assert.ok(block.includes('where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false }'))
+})
+
+test('sale update deducts replacement stock using conditional atomic decrements', () => {
+  assert.ok(block.includes('currentStock: { gte: consumeQty }'))
+  assert.ok(block.includes('data: { currentStock: { decrement: consumeQty } }'))
+  assert.ok(block.includes('if (consumed.count !== 1)'))
+  assert.ok(block.includes('if (!consumedRaw)'))
+  assert.ok(block.includes('if (!consumedItem)'))
+})
+
+test('sale update uses only active tenant products when resolving BOMs', () => {
+  assert.ok(block.includes('where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false }'))
 })
