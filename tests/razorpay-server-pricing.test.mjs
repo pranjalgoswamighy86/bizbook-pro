@@ -92,3 +92,15 @@ test('subscription surcharge is rounded to paise identically for checkout and ve
   assert.match(pricing, /roundSubscriptionPrice\(finalPrice \* 0\.15\)/)
   assert.ok((razorpay.match(/calculateSubscriptionSurcharge\(/g) || []).length >= 2)
 })
+
+test('extra-user surcharge uses the same pooled wallet count as the subscription page', () => {
+  const route = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
+  const ui = readFileSync('src/components/modules/subscription.tsx', 'utf8')
+  assert.match(route, /role: 'MAIN_ADMIN', isOwner: true/)
+  assert.match(route, /tenantId: \{ in: walletTenantIds \}/)
+  assert.match(route, /distinct: \['userId'\]/)
+  assert.match(route, /const reservedSlotsCount = walletSubscriptions\.reduce/)
+  assert.match(route, /Math\.max\(actualNonViewOnlyCount, reservedSlotsCount\)/)
+  assert.match(ui, /Math\.max\(actualNonViewOnly, maxUsers\)/)
+  assert.match(ui, /roundSubscriptionPrice\(rechargePlan\.finalPrice \* 0\.15\)/)
+})
