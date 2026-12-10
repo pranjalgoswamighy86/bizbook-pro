@@ -11,7 +11,7 @@ const inventoryEnd = createBlock.indexOf('// ===== AUTO PAYABLES UPDATE =====', 
 const inventoryBlock = createBlock.slice(inventoryStart, inventoryEnd)
 
 test('purchase creation loads tenant inventory once outside the line-item loop', () => {
-  assert.equal((inventoryBlock.match(/tx\\.inventoryItem\\.findMany/g) || []).length, 1)
+  assert.equal((inventoryBlock.match(/tx\.inventoryItem\.findMany/g) || []).length, 1)
   assert.ok(inventoryBlock.indexOf('tx.inventoryItem.findMany') < inventoryBlock.indexOf('for (const item of items)'))
   const loopStart = inventoryBlock.indexOf('for (const item of items)')
   assert.equal(inventoryBlock.slice(loopStart).includes('tx.inventoryItem.findMany'), false)
