@@ -37,3 +37,12 @@ test('purchase update uses exact normalized names before HSN fallback for revers
   assert.match(purchases, /existingItem\.currentStock \+= quantity/)
   assert.match(purchases, /updateInventoryCandidates\.push\(createdItem\)/)
 })
+
+test('metadata-only purchase updates leave existing inventory untouched', () => {
+  const updateStart = purchases.indexOf("if (action === 'update')")
+  const deleteStart = purchases.indexOf("if (action === 'delete')", updateStart)
+  const updateBlock = purchases.slice(updateStart, deleteStart)
+  assert.ok(updateBlock.includes('if (oldPurchase && data.items !== undefined)'))
+  assert.ok(updateBlock.includes("const newItems = JSON.parse(data.items || '[]')"))
+  assert.ok(updateBlock.indexOf('if (oldPurchase && data.items !== undefined)') < updateBlock.indexOf('const oldItems = JSON.parse(oldPurchase.items || \'[]\')'))
+})
