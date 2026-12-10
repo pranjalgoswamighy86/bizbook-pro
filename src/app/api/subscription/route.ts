@@ -4,8 +4,6 @@ import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } 
 import { allocateWalletUsage, sumWalletRemainingSeconds } from '@/lib/subscription-wallet'
 import { isSystemAdminEmail } from '@/lib/system-admin'
 import { createFreeTierGrant, isSubscriptionUsable } from '@/lib/free-tier-policy'
-
-// Subscription pricing is shared with the Razorpay order and verification APIs.
 import { SUBSCRIPTION_PLANS as PLANS } from '@/lib/subscription-plans'
 
 export { PLANS }
