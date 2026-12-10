@@ -29,3 +29,11 @@ test('purchase stock creation and deletion prefer exact item names before HSN fa
   assert.match(purchases, /const normalizedItemName = String\(item\.name\)\.trim\(\)\.toLowerCase\(\)[\s\S]{0,220}?inventoryRows\.find\(\(row\) => row\.name\.trim\(\)\.toLowerCase\(\) === normalizedItemName\)[\s\S]{0,140}?\?\? \(item\.hsn \? inventoryRows\.find\(\(row\) => row\.hsnCode === item\.hsn\)/)
   assert.doesNotMatch(purchases, /\.find\(\w+ =>[\s\S]{0,180}?\.name\.toLowerCase\(\)[\s\S]{0,100}?\|\|[\s\S]{0,100}?\.hsnCode/)
 })
+
+test('purchase update uses exact normalized names before HSN fallback for reversal and re-application', () => {
+  assert.match(purchases, /const findPurchaseInventoryItem = \(item: any\) => \{[\s\S]{0,260}?row\.name\.trim\(\)\.toLowerCase\(\) === normalizedItemName[\s\S]{0,160}?\?\? \(item\.hsn \? updateInventoryCandidates\.find\(\(row\) => row\.hsnCode === item\.hsn\)/)
+  assert.equal((purchases.match(/findPurchaseInventoryItem\(item\)/g) || []).length, 2)
+  assert.match(purchases, /existingItem\.currentStock -= quantity/)
+  assert.match(purchases, /existingItem\.currentStock \+= quantity/)
+  assert.match(purchases, /updateInventoryCandidates\.push\(createdItem\)/)
+})
