@@ -460,9 +460,9 @@ export async function POST(req: NextRequest) {
         throw new Error(`[PURCHASE-INTEGRITY] purchase update ${purchase.invoiceNumber} (${purchase.id}) ${step} failed: ${msg}`, { cause: err })
       }
 
-      // Reverse old inventory only when the full quantity remains available.
-      // If some units were sold/consumed, block purchase edits rather than clamping
-      // stock to zero and silently losing inventory history.
+      // Inventory is reconciled only when the request actually changes purchase lines.
+      // Metadata/payment-only edits must not reverse stock or fail because some units
+      // from the original purchase have already been sold or consumed.
       const inventoryUpdates: string[] = []
       // Reuse one tenant-scoped inventory snapshot for both reversal and re-application.
       // Keep it in sync so duplicate lines and newly created items resolve consistently.
@@ -474,7 +474,7 @@ export async function POST(req: NextRequest) {
         return updateInventoryCandidates.find((row) => row.name.trim().toLowerCase() === normalizedItemName)
           ?? (item.hsn ? updateInventoryCandidates.find((row) => row.hsnCode === item.hsn) : undefined)
       }
-      if (oldPurchase) {
+      if (oldPurchase && data.items !== undefined) {
         try {
           const oldItems = JSON.parse(oldPurchase.items || '[]')
           for (const item of oldItems) {
