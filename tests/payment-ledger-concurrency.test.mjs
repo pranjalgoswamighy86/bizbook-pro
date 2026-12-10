@@ -46,3 +46,11 @@ test('payment concurrency conflicts are returned as retryable HTTP 409 responses
   assert.ok(catchBlock.includes('status: 409'))
   assert.ok(catchBlock.includes("error?.message === 'PAYMENT_NOT_FOUND'"))
 })
+
+test('payment invoice references cannot settle another supplier invoice', () => {
+  assert.ok(helper.includes('const invoiceMatches = await tx.purchase.findMany('))
+  assert.ok(helper.includes('purchase.partyName.trim().toLowerCase() === normalizedParty'))
+  assert.ok(helper.includes('PAYMENT_PURCHASE_PARTY_MISMATCH'))
+  assert.ok(helper.includes('PAYMENT_PURCHASE_AMBIGUOUS'))
+  assert.ok(route.includes('date, partyName, and amount are required'))
+})
