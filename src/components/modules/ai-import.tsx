@@ -589,7 +589,7 @@ export function AIImportPage() {
                   everything into BizBook Pro as one unified dataset. You can also export everything to a single Excel file.
                 </p>
                 <div className="flex flex-wrap gap-2 mt-3">
-                  {['CSV', 'Excel', 'Word', 'JSON', 'PDF', 'Images', 'Tally XML', 'Text'].map(type => (
+                  {['CSV', 'Excel', 'Word', 'JSON', 'PDF', 'Images', 'Accounting XML', 'Text'].map(type => (
                     <Badge key={type} variant="outline" className="text-xs bg-white/50 dark:bg-white/10">{type}</Badge>
                   ))}
                 </div>
