@@ -606,7 +606,7 @@ export async function POST(req: NextRequest) {
       const newIsCash = isCashPurchase
 
       // Reverse the old purchase's payable from both ledgers.
-      if (!oldIsCash && oldPurchase.paymentStatus !== 'PAID') {
+      if (!oldIsCash) {
         const oldDue = roundTo2(oldPurchase.totalAmount - (oldPurchase.amountPaid || 0))
         if (oldDue > 0) {
           const oldCreditor = await tx.creditor.findFirst({
@@ -635,7 +635,7 @@ export async function POST(req: NextRequest) {
       }
 
       // Apply the updated payable to both ledgers.
-      if (!newIsCash && purchase.paymentStatus !== 'PAID') {
+      if (!newIsCash) {
         const newDue = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
         if (newDue > 0) {
           const creditor = await tx.creditor.findFirst({
