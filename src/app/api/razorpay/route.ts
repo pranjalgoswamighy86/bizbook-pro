@@ -375,9 +375,10 @@ export async function POST(req: NextRequest) {
       let verifiedPlanBasePrice: number | null = null
       let verifiedPlanDiscountPercent: number | null = null
       if (verifiedPurpose === 'subscription') {
-        const plan = verifiedPlanHours ? PLANS[verifiedPlanHours] : null
+        const planHours = verifiedPlanHours
+        const plan = planHours !== null ? PLANS[planHours] : null
         const pricingVersion = order.notes?.pricingVersion
-        if (!plan || (pricingVersion && pricingVersion !== SUBSCRIPTION_PRICING_VERSION)) {
+        if (planHours === null || !plan || (pricingVersion && pricingVersion !== SUBSCRIPTION_PRICING_VERSION)) {
           return NextResponse.json({ error: 'Razorpay order uses an unknown subscription pricing version.' }, { status: 409 })
         }
 
@@ -385,13 +386,13 @@ export async function POST(req: NextRequest) {
         // New orders must carry the current pricing version and exact new amount.
         const isLegacyOrder = !pricingVersion
         const expectedBasePrice = isLegacyOrder
-          ? LEGACY_PLAN_BASE_PRICES[verifiedPlanHours]
+          ? LEGACY_PLAN_BASE_PRICES[planHours]
           : plan.finalPrice
         const expectedSurcharge = isLegacyOrder
           ? Math.round(expectedBasePrice * 0.15)
           : calculateSubscriptionSurcharge(expectedBasePrice, true)
         const expectedDiscountPercent = isLegacyOrder
-          ? LEGACY_PLAN_DISCOUNT_PERCENT[verifiedPlanHours]
+          ? LEGACY_PLAN_DISCOUNT_PERCENT[planHours]
           : plan.discountPercent
         if (
           !Number.isFinite(expectedBasePrice) ||
