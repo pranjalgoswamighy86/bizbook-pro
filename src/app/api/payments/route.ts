@@ -253,6 +253,7 @@ export async function POST(req: NextRequest) {
       if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
       if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
       if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
+      if (data.partyName !== undefined) data.partyName = String(data.partyName).trim()
 
       const existing = await db.payment.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
       if (!existing) {
