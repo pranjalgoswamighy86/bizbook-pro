@@ -14,7 +14,7 @@ test('purchase update reverses old stock only with a conditional decrement and t
   assert.ok(block.includes('PURCHASE_UPDATE_INVENTORY_MISSING'))
   assert.ok(block.includes('const findPurchaseInventoryItem = (item: any) =>'))
   assert.ok(block.includes('where: { tenantId: access.tenantId, isDeleted: false }'))
-  assert.ok(block.includes('row.name.trim().toLowerCase() === normalizedItemName'))
+  assert.ok(block.includes('const exactNameMatch = updateInventoryCandidates.find((row) => row.name.trim().toLowerCase() === normalizedItemName)'))
   assert.ok(block.includes('const hsnMatches = item.hsn ? updateInventoryCandidates.filter((row) => row.hsnCode === item.hsn) : []'))
   assert.ok(block.includes('return hsnMatches.length === 1 ? hsnMatches[0] : undefined'))
   assert.ok(block.includes('if (oldPurchase && inventoryItemsChanged)'))
