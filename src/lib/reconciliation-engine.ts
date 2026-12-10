@@ -528,11 +528,11 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
 
   if (saleIdsToFix.size > 0) {
     const salesToFix = await prisma.sale.findMany({
-      where: { id: { in: Array.from(saleIdsToFix) } },
+      where: { id: { in: Array.from(saleIdsToFix) }, tenantId, isDeleted: false },
       select: {
         id: true, subtotal: true, gstAmount: true, totalAmount: true,
         discountPercent: true, amountReceived: true, amountPaid: true,
-        paymentStatus: true,
+        paymentStatus: true, version: true,
       },
     })
 
@@ -568,16 +568,18 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
           newPaid = newTotalAmount
         }
 
-        await prisma.sale.update({
-          where: { id: sale.id },
+        const updated = await prisma.sale.updateMany({
+          where: { id: sale.id, tenantId, isDeleted: false, version: sale.version, amountReceived: sale.amountReceived, amountPaid: sale.amountPaid, totalAmount: sale.totalAmount },
           data: {
             gstAmount: newGstAmount,
             totalAmount: newTotalAmount,
             paymentStatus: newStatus,
             amountReceived: newReceived,
             amountPaid: newPaid,
+            version: { increment: 1 },
           },
         })
+        if (updated.count !== 1) throw new Error('Sale changed concurrently; retry reconciliation')
         salesFixed++
       } catch (err: any) {
         errors.push(`Failed to fix sale ${sale.id}: ${err.message}`)
@@ -593,8 +595,8 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
 
   if (purchaseIdsToFix.size > 0) {
     const purchasesToFix = await prisma.purchase.findMany({
-      where: { id: { in: Array.from(purchaseIdsToFix) } },
-      select: { id: true, subtotal: true, gstAmount: true, totalAmount: true, amountPaid: true, paymentStatus: true },
+      where: { id: { in: Array.from(purchaseIdsToFix) }, tenantId, isDeleted: false },
+      select: { id: true, subtotal: true, gstAmount: true, totalAmount: true, amountPaid: true, paymentStatus: true, version: true },
     })
 
     for (const purchase of purchasesToFix) {
@@ -610,14 +612,16 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
           newPaid = newTotalAmount
         }
 
-        await prisma.purchase.update({
-          where: { id: purchase.id },
+        const updated = await prisma.purchase.updateMany({
+          where: { id: purchase.id, tenantId, isDeleted: false, version: purchase.version, amountPaid: purchase.amountPaid, totalAmount: purchase.totalAmount },
           data: {
             totalAmount: newTotalAmount,
             paymentStatus: newStatus,
             amountPaid: newPaid,
+            version: { increment: 1 },
           },
         })
+        if (updated.count !== 1) throw new Error('Purchase changed concurrently; retry reconciliation')
         purchasesFixed++
       } catch (err: any) {
         errors.push(`Failed to fix purchase ${purchase.id}: ${err.message}`)
@@ -646,17 +650,18 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
     }
 
     const debtorsToFix = await prisma.debtor.findMany({
-      where: { id: { in: Array.from(debtorIdsToFix) } },
-      select: { id: true, name: true, openingBalance: true },
+      where: { id: { in: Array.from(debtorIdsToFix) }, tenantId, isDeleted: false },
+      select: { id: true, name: true, openingBalance: true, currentBalance: true, version: true },
     })
 
     for (const debtor of debtorsToFix) {
       try {
         const newBalance = roundTo2((receivableByParty[debtor.name] || 0) + (debtor.openingBalance || 0))
-        await prisma.debtor.update({
-          where: { id: debtor.id },
-          data: { currentBalance: newBalance },
+        const updated = await prisma.debtor.updateMany({
+          where: { id: debtor.id, tenantId, isDeleted: false, version: debtor.version, currentBalance: debtor.currentBalance },
+          data: { currentBalance: newBalance, version: { increment: 1 } },
         })
+        if (updated.count !== 1) throw new Error('Customer balance changed concurrently; retry reconciliation')
         debtorsRecalculated++
       } catch (err: any) {
         errors.push(`Failed to recalculate debtor ${debtor.id}: ${err.message}`)
@@ -684,17 +689,18 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
     }
 
     const creditorsToFix = await prisma.creditor.findMany({
-      where: { id: { in: Array.from(creditorIdsToFix) } },
-      select: { id: true, name: true, openingBalance: true },
+      where: { id: { in: Array.from(creditorIdsToFix) }, tenantId, isDeleted: false },
+      select: { id: true, name: true, openingBalance: true, currentBalance: true, version: true },
     })
 
     for (const creditor of creditorsToFix) {
       try {
         const newBalance = roundTo2((payableByParty[creditor.name] || 0) + (creditor.openingBalance || 0))
-        await prisma.creditor.update({
-          where: { id: creditor.id },
-          data: { currentBalance: newBalance },
+        const updated = await prisma.creditor.updateMany({
+          where: { id: creditor.id, tenantId, isDeleted: false, version: creditor.version, currentBalance: creditor.currentBalance },
+          data: { currentBalance: newBalance, version: { increment: 1 } },
         })
+        if (updated.count !== 1) throw new Error('Supplier balance changed concurrently; retry reconciliation')
         creditorsRecalculated++
       } catch (err: any) {
         errors.push(`Failed to recalculate creditor ${creditor.id}: ${err.message}`)
@@ -708,37 +714,60 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
   const salaryIssues = report.checks.filter(c => c.id.startsWith('salary-orphaned-'))
   for (const issue of salaryIssues) {
     try {
-      const sp = await prisma.salaryPayment.findUnique({
-        where: { id: issue.recordId },
-        include: { staff: true },
-      })
-      if (!sp || !sp.staff) continue
-
-      // Find or create a Creditor for this staff member
-      let creditor = await prisma.creditor.findFirst({
-        where: { name: sp.staff.name, tenantId, isDeleted: false },
-      })
-      if (!creditor) {
-        creditor = await prisma.creditor.create({
-          data: {
-            name: sp.staff.name,
-            phone: sp.staff.phone || null,
-            currentBalance: sp.amount,
+      // Link the payable and update its creditor in one transaction. Claiming the
+      // orphaned DUE row with updateMany makes repeated/concurrent remediation
+      // idempotent: a second run cannot add the same salary amount twice.
+      const fixed = await prisma.$transaction(async (tx) => {
+        const sp = await tx.salaryPayment.findFirst({
+          where: {
+            id: issue.recordId,
             tenantId,
+            isDeleted: false,
+            status: 'DUE',
+            creditorId: null,
           },
+          include: { staff: true },
         })
-      } else {
-        await prisma.creditor.update({
-          where: { id: creditor.id },
-          data: { currentBalance: roundTo2(creditor.currentBalance + sp.amount) },
-        })
-      }
+        if (!sp || !sp.staff) return false
 
-      await prisma.salaryPayment.update({
-        where: { id: sp.id },
-        data: { creditorId: creditor.id },
+        let creditor = await tx.creditor.findFirst({
+          where: { name: sp.staff.name, tenantId, isDeleted: false },
+        })
+        if (!creditor) {
+          creditor = await tx.creditor.create({
+            data: {
+              name: sp.staff.name,
+              phone: sp.staff.phone || null,
+              currentBalance: sp.amount,
+              tenantId,
+            },
+          })
+        } else {
+          const balanceUpdate = await tx.creditor.updateMany({
+            where: { id: creditor.id, tenantId, isDeleted: false },
+            data: { currentBalance: { increment: sp.amount }, version: { increment: 1 } },
+          })
+          if (balanceUpdate.count !== 1) {
+            throw new Error('Salary creditor changed during reconciliation; retry the remediation')
+          }
+        }
+
+        const link = await tx.salaryPayment.updateMany({
+          where: {
+            id: sp.id,
+            tenantId,
+            isDeleted: false,
+            status: 'DUE',
+            creditorId: null,
+          },
+          data: { creditorId: creditor.id },
+        })
+        if (link.count !== 1) {
+          throw new Error('Salary payment was already linked; retry the reconciliation')
+        }
+        return true
       })
-      salaryPaymentsFixed++
+      if (fixed) salaryPaymentsFixed++
     } catch (err: any) {
       errors.push(`Failed to fix salary payment ${issue.recordId}: ${err.message}`)
     }
