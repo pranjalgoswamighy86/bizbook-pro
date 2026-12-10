@@ -160,15 +160,24 @@ export async function POST(req: NextRequest) {
       if (category) where.category = category
       if (lowStock) where.currentStock = { lte: 0 }
 
-      // v4.176: Remove 100-item pagination limit — load ALL items
-      // Default: no limit (load all). If client specifies a limit, cap at 10000.
-      const page = Number(body.page) || 1
-      const limit = body.limit ? Math.min(Number(body.limit), 10000) : 10000
+      // Validate pagination before passing values to Prisma.
+      const rawPage = body.page === undefined ? 1 : Number(body.page)
+      const rawLimit = body.limit === undefined ? 10000 : Number(body.limit)
+      if (!Number.isSafeInteger(rawPage) || rawPage < 1 || !Number.isSafeInteger(rawLimit) || rawLimit < 1) {
+        return NextResponse.json({ error: 'Page and limit must be positive whole numbers.' }, { status: 400 })
+      }
+      const page = rawPage
+      const limit = Math.min(rawLimit, 10000)
       const skip = (page - 1) * limit
+      if (!Number.isSafeInteger(skip)) return NextResponse.json({ error: 'Requested inventory page is out of range.' }, { status: 400 })
       const items = await db.inventoryItem.findMany({ where, orderBy: { name: 'asc' }, take: limit, skip })
-      const totalValue = items.reduce((sum, i) => sum + i.value, 0)
-      const totalItems = await db.inventoryItem.count({ where })
-      const lowStockItems = await db.inventoryItem.count({ where: { ...where, currentStock: { lte: 0 } } })
+      // Inventory valuation is a report total, not a page subtotal.
+      const [valueAggregate, totalItems, lowStockItems] = await Promise.all([
+        db.inventoryItem.aggregate({ where, _sum: { value: true } }),
+        db.inventoryItem.count({ where }),
+        db.inventoryItem.count({ where: { ...where, currentStock: { lte: 0 } } }),
+      ])
+      const totalValue = valueAggregate._sum.value || 0
       return NextResponse.json({ items, totalValue, totalItems, lowStockItems, page, limit, hasMore: skip + items.length < totalItems })
     }
 
