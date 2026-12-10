@@ -25,7 +25,7 @@ import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatCurrency, formatDate } from '@/lib/formulas'
-import { ArrowRightLeft, FileText, Clock, CheckCircle2, AlertCircle, Printer } from 'lucide-react'
+import { ArrowRightLeft, FileText, CheckCircle2, AlertCircle, Printer } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { authFetch } from '@/lib/auth-fetch'
 
@@ -302,7 +302,6 @@ export function CreditDebitNotes() {
                       </TableHeader>
                       <TableBody>
                         {sales.map((s) => {
-                          const within24h = false
                           return (
                             <TableRow key={s.id}>
                               <TableCell className="font-medium">{s.invoiceNumber}</TableCell>
@@ -311,15 +310,7 @@ export function CreditDebitNotes() {
                               <TableCell className="text-right">{formatCurrency(s.totalAmount, tenant?.currency)}</TableCell>
                               <TableCell className="text-right">{formatCurrency(s.gstAmount, tenant?.currency)}</TableCell>
                               <TableCell>
-                                {within24h ? (
-                                  <Badge className="bg-emerald-100 text-emerald-700 text-xs">
-                                    <Clock className="h-3 w-3 mr-1" /> Draft only
-                                  </Badge>
-                                ) : (
-                                  <Badge className="bg-rose-100 text-rose-700 text-xs">
-                                    <AlertCircle className="h-3 w-3 mr-1" /> Draft only
-                                  </Badge>
-                                )}
+                                <Badge variant="outline" className="text-xs">Draft only — not posted</Badge>
                                 {s.einvoiceStatus === 'GENERATED' && (
                                   <Badge className="bg-blue-100 text-blue-700 text-xs ml-1">E-Invoice ✓</Badge>
                                 )}
@@ -370,7 +361,6 @@ export function CreditDebitNotes() {
                       </TableHeader>
                       <TableBody>
                         {purchases.map((p) => {
-                          const within24h = false
                           return (
                             <TableRow key={p.id}>
                               <TableCell className="font-medium">{p.invoiceNumber}</TableCell>
@@ -379,15 +369,7 @@ export function CreditDebitNotes() {
                               <TableCell className="text-right">{formatCurrency(p.totalAmount, tenant?.currency)}</TableCell>
                               <TableCell className="text-right">{formatCurrency(p.gstAmount, tenant?.currency)}</TableCell>
                               <TableCell>
-                                {within24h ? (
-                                  <Badge className="bg-emerald-100 text-emerald-700 text-xs">
-                                    <Clock className="h-3 w-3 mr-1" /> Editable
-                                  </Badge>
-                                ) : (
-                                  <Badge className="bg-blue-100 text-blue-700 text-xs">
-                                    <AlertCircle className="h-3 w-3 mr-1" /> Draft only
-                                  </Badge>
-                                )}
+                                <Badge variant="outline" className="text-xs">Draft only — not posted</Badge>
                               </TableCell>
                               <TableCell className="text-right">
                                 <Button
