@@ -205,7 +205,7 @@ add_page_break()
 add_heading("2. Product Overview & Architecture", level=1)
 
 add_heading("2.1 Origin & Vision", level=2)
-add_para("BizBook Pro was conceived on 2026-06-15 in response to the founder's frustration with the complexity of existing Indian accounting software (Tally Prime, Marg ERP). The core thesis: build a cloud-native, mobile-responsive, AI-powered ERP that is dramatically easier to use than legacy desktop tools, while remaining GST-compliant and affordable via hour-based subscription pricing.")
+add_para("BizBook Pro was conceived on 2026-06-15 in response to the founder's frustration with the complexity of existing fragmented accounting and business-management tools. The core thesis: build a cloud-native, mobile-responsive, AI-powered ERP that is dramatically easier to use than legacy desktop tools, while remaining GST-compliant and affordable via hour-based subscription pricing.")
 
 add_heading("2.2 High-Level Architecture", level=2)
 add_para("The system is a single-page Next.js application with API routes served from the same codebase. The same codebase is packaged as an Electron desktop app — there is one codebase, two delivery surfaces (web + desktop).")
@@ -653,7 +653,7 @@ add_table(
     ["Endpoint", "Methods", "Purpose"],
     [
         ["/api/health", "GET", "Health check (used by Railway + monitoring)"],
-        ["/api/backup", "POST", "Excel/JSON backup export, Tally XML export"],
+        ["/api/backup", "POST", "Excel/JSON backup export, accounting-software XML export"],
         ["/api/backup/emergency", "POST", "Emergency full backup"],
         ["/api/backup/restore", "POST", "Restore from backup file"],
         ["/api/auto-backup", "POST", "Auto-backup trigger after transactions"],
