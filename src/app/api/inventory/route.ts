@@ -2,6 +2,18 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 
+const INVENTORY_NON_NEGATIVE_FIELDS = ['purchasePrice', 'salePrice', 'mrp', 'openingStock', 'currentStock', 'minStock', 'gstRate', 'value'] as const
+
+function validateInventoryNumbers(input: Record<string, unknown>, fields: readonly string[]): string | null {
+  for (const field of fields) {
+    if (input[field] === undefined) continue
+    const value = Number(input[field])
+    if (!Number.isFinite(value) || value < 0) return `${field} must be a finite, non-negative number.`
+    if (field === 'gstRate' && value > 100) return 'gstRate must be between 0 and 100.'
+  }
+  return null
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
@@ -15,7 +27,10 @@ export async function POST(req: NextRequest) {
 
       // v4.90: Whitelist allowed fields to prevent Prisma errors
       const rawData = body.data || {}
-      const data: Record<string, unknown> = { tenantId }
+      const data: Record<string, unknown> = { tenantId: access.tenantId }
+      const numericError = validateInventoryNumbers(rawData, INVENTORY_NON_NEGATIVE_FIELDS)
+      if (numericError) return NextResponse.json({ error: numericError }, { status: 400 })
+      if (typeof rawData.name !== 'string' || !rawData.name.trim()) return NextResponse.json({ error: 'Item name is required.' }, { status: 400 })
       const allowedFields = ['name', 'sku', 'barcode', 'hsnCode', 'unit', 'category', 'brand', 'itemType', 'purchasePrice', 'salePrice', 'mrp', 'openingStock', 'currentStock', 'minStock', 'gstRate']
       for (const field of allowedFields) {
         if (rawData[field] !== undefined) {
@@ -62,6 +77,9 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { id, data: rawData } = body
+      if (!id || !rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'A valid item ID and update data are required.' }, { status: 400 })
+      const numericError = validateInventoryNumbers(rawData, INVENTORY_NON_NEGATIVE_FIELDS)
+      if (numericError) return NextResponse.json({ error: numericError }, { status: 400 })
       // v6.30.3: SECURITY FIX — verify the inventory item belongs to this
       // tenant before updating. Was: db.inventoryItem.update({ where: { id } })
       // with no tenant check → cross-tenant mutation hole. The findUnique
@@ -95,7 +113,10 @@ export async function POST(req: NextRequest) {
         const price = data.purchasePrice !== undefined ? Number(data.purchasePrice) : existing.purchasePrice
         data.value = stock * price
       }
-      const item = await db.inventoryItem.update({ where: { id }, data: data as any })
+      const changed = await db.inventoryItem.updateMany({ where: { id, tenantId: access.tenantId, isDeleted: false }, data: data as any })
+      if (changed.count !== 1) return NextResponse.json({ error: 'Inventory item changed or is no longer available. Refresh and retry.' }, { status: 409 })
+      const item = await db.inventoryItem.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
+      if (!item) return NextResponse.json({ error: 'Inventory item not found' }, { status: 404 })
       return NextResponse.json({ item })
     }
 
