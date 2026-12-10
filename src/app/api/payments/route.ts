@@ -160,33 +160,52 @@ async function applyPaymentToCreditorAndPurchase(
   const creditor = await tx.creditor.findFirst({ where: { name: partyName, tenantId, isDeleted: false } })
   if (creditor) {
     const delta = isReversal ? amount : -amount
-    await tx.creditor.update({
-      where: { id: creditor.id },
-      data: { currentBalance: roundTo2(Math.max(0, creditor.currentBalance + delta)) },
+    const nextBalance = roundTo2(Math.max(0, creditor.currentBalance + delta))
+    const creditorWrite = await tx.creditor.updateMany({
+      where: { id: creditor.id, tenantId, isDeleted: false, version: creditor.version },
+      data: { currentBalance: nextBalance, version: { increment: 1 } },
     })
+    if (creditorWrite.count !== 1) throw new Error('PAYMENT_LEDGER_CONFLICT: creditor changed during payment')
   }
 
   // Update Party
   const party = await tx.party.findFirst({ where: { name: partyName, tenantId, isDeleted: false } })
   if (party) {
     const delta = isReversal ? amount : -amount
-    await tx.party.update({
-      where: { id: party.id },
-      data: { currentBalance: roundTo2(party.currentBalance + delta) },
+    const nextBalance = roundTo2(party.currentBalance + delta)
+    const partyWrite = await tx.party.updateMany({
+      where: { id: party.id, tenantId, isDeleted: false, currentBalance: party.currentBalance },
+      data: { currentBalance: nextBalance },
     })
+    if (partyWrite.count !== 1) throw new Error('PAYMENT_LEDGER_CONFLICT: party changed during payment')
   }
 
   // Update Purchase if invoiceRef matches
   if (invoiceRef) {
-    const purchase = await tx.purchase.findFirst({ where: { invoiceNumber: invoiceRef, tenantId, isDeleted: false } })
+    const invoiceMatches = await tx.purchase.findMany({
+      where: { invoiceNumber: invoiceRef, tenantId, isDeleted: false },
+      select: { id: true, partyName: true, amountPaid: true, totalAmount: true, version: true },
+    })
+    const normalizedParty = partyName.trim().toLowerCase()
+    const matchingPurchases = invoiceMatches.filter(
+      (purchase: any) => purchase.partyName.trim().toLowerCase() === normalizedParty
+    )
+    if (matchingPurchases.length > 1) {
+      throw new Error('PAYMENT_PURCHASE_AMBIGUOUS: invoice reference matches multiple purchases for this supplier')
+    }
+    if (matchingPurchases.length === 0 && invoiceMatches.length > 0) {
+      throw new Error('PAYMENT_PURCHASE_PARTY_MISMATCH: invoice reference belongs to a different supplier')
+    }
+    const purchase = matchingPurchases[0]
     if (purchase) {
       const delta = isReversal ? -amount : amount
       const newAmountPaid = roundTo2(Math.max(0, (purchase.amountPaid || 0) + delta))
       const newStatus = newAmountPaid >= purchase.totalAmount ? 'PAID' : (newAmountPaid > 0 ? 'PARTIAL' : 'UNPAID')
-      await tx.purchase.update({
-        where: { id: purchase.id },
-        data: { amountPaid: newAmountPaid, paymentStatus: newStatus },
+      const purchaseWrite = await tx.purchase.updateMany({
+        where: { id: purchase.id, tenantId, isDeleted: false, version: purchase.version },
+        data: { amountPaid: newAmountPaid, paymentStatus: newStatus, version: { increment: 1 } },
       })
+      if (purchaseWrite.count !== 1) throw new Error('PAYMENT_PURCHASE_CONFLICT: linked purchase changed during payment')
     }
   }
 }
@@ -204,9 +223,13 @@ export async function POST(req: NextRequest) {
       const allowedFields = ['date', 'partyName', 'amount', 'paymentMode', 'reference', 'purpose', 'invoiceRef', 'notes']
       if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid payment data' }, { status: 400 })
       const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
+      if (data.date === undefined || data.partyName === undefined || data.amount === undefined) {
+        return NextResponse.json({ error: 'date, partyName, and amount are required' }, { status: 400 })
+      }
       if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
       if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
       if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
+      data.partyName = String(data.partyName).trim()
 
       // v6.28.0: Wrap payment create + JE + creditor/purchase update in a transaction
       const payment = await db.$transaction(async (tx) => {
@@ -230,14 +253,18 @@ export async function POST(req: NextRequest) {
       if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
       if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
       if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
+      if (data.partyName !== undefined) data.partyName = String(data.partyName).trim()
 
-      const existing = await db.payment.findFirst({ where: { id, tenantId: access.tenantId } })
+      const existing = await db.payment.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
       if (!existing) {
         return NextResponse.json({ error: 'Payment not found' }, { status: 404 })
       }
 
       const payment = await db.$transaction(async (tx) => {
-        const updateResult = await tx.payment.updateMany({ where: { id, tenantId: access.tenantId, isDeleted: false }, data })
+        const updateResult = await tx.payment.updateMany({
+          where: { id, tenantId: access.tenantId, isDeleted: false, version: existing.version },
+          data: { ...data, version: { increment: 1 } },
+        })
         if (updateResult.count !== 1) throw new Error('PAYMENT_NOT_FOUND')
         const updated = await tx.payment.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
         if (!updated) throw new Error('PAYMENT_NOT_FOUND')
@@ -246,7 +273,7 @@ export async function POST(req: NextRequest) {
         await postPaymentJE(tx, access.tenantId, access.userId, updated, updated.amount, updated.paymentMode, updated.date, false)
         await applyPaymentToCreditorAndPurchase(tx, access.tenantId, updated.partyName, updated.amount, updated.invoiceRef, false)
         return updated
-      })
+      }, { isolationLevel: 'Serializable' })
       return NextResponse.json({ payment })
     }
 
@@ -263,8 +290,12 @@ export async function POST(req: NextRequest) {
       await db.$transaction(async (tx) => {
         await reverseOriginalPaymentJE(tx, access.tenantId, access.userId, id)
         await applyPaymentToCreditorAndPurchase(tx, access.tenantId, existing.partyName, existing.amount, existing.invoiceRef, true)
-        await tx.payment.update({ where: { id }, data: { isDeleted: true, deletedAt: new Date() } })
-      })
+        const deleted = await tx.payment.updateMany({
+          where: { id, tenantId: access.tenantId, isDeleted: false, version: existing.version },
+          data: { isDeleted: true, deletedAt: new Date(), version: { increment: 1 } },
+        })
+        if (deleted.count !== 1) throw new Error('PAYMENT_CONFLICT: payment changed during deletion')
+      }, { isolationLevel: 'Serializable' })
       return NextResponse.json({ success: true })
     }
 
@@ -292,11 +323,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error: any) {
     console.error('Payments error:', error)
+    if (error?.message === 'PAYMENT_NOT_FOUND') {
+      return NextResponse.json({ error: 'Payment not found', code: 'PAYMENT_NOT_FOUND' }, { status: 404 })
+    }
     if (error?.message === 'PAYMENT_JOURNAL_AMBIGUOUS') {
       return NextResponse.json({ error: 'This payment has multiple legacy journal entries and needs manual reconciliation before it can be edited or archived.', code: 'PAYMENT_JOURNAL_AMBIGUOUS' }, { status: 409 })
     }
     if (error?.message === 'PAYMENT_JOURNAL_ALREADY_REVERSED') {
       return NextResponse.json({ error: 'This payment journal was already reversed by another operation. Refresh and retry.', code: 'PAYMENT_JOURNAL_CONFLICT' }, { status: 409 })
+    }
+    if (typeof error?.message === 'string' && /^(PAYMENT_LEDGER_CONFLICT|PAYMENT_PURCHASE_CONFLICT|PAYMENT_CONFLICT):/.test(error.message)) {
+      return NextResponse.json({ error: 'Payment or linked balances changed concurrently. Refresh and retry.', code: 'PAYMENT_CONCURRENCY_CONFLICT' }, { status: 409 })
+    }
+    if (typeof error?.message === 'string' && /^(PAYMENT_PURCHASE_PARTY_MISMATCH|PAYMENT_PURCHASE_AMBIGUOUS):/.test(error.message)) {
+      return NextResponse.json({ error: 'The invoice reference is ambiguous or belongs to a different supplier.', code: 'PAYMENT_INVOICE_PARTY_MISMATCH' }, { status: 400 })
+    }
+    if (error?.code === 'P2034') {
+      return NextResponse.json({ error: 'Payment accounting changed concurrently. Refresh and retry.', code: 'PAYMENT_CONCURRENCY_CONFLICT' }, { status: 409 })
     }
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
