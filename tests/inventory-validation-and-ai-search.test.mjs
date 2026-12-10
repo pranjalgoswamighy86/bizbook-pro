@@ -23,3 +23,10 @@ test('AI search excludes archived rows across searched modules', () => {
   assert.equal((block.match(/isDeleted: false/g) || []).length, 4)
   assert.match(block, /tenantId: auth\.tenantId/)
 })
+
+test('inventory list validates pagination and aggregates valuation across all filtered rows', () => {
+  assert.match(inventory, /Number\.isSafeInteger\(rawPage\)/)
+  assert.match(inventory, /Number\.isSafeInteger\(rawLimit\)/)
+  assert.match(inventory, /db\.inventoryItem\.aggregate\(\{ where, _sum: \{ value: true \} \}\)/)
+  assert.doesNotMatch(inventory, /const totalValue = items\.reduce/)
+})
