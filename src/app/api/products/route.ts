@@ -362,7 +362,7 @@ export async function POST(req: NextRequest) {
               select: { id: true, currentStock: true, purchasePrice: true },
             })
             if (!updatedRaw) throw new Error('PRODUCTION_STOCK_CONFLICT')
-            await tx.inventoryItem.updateMany({
+            const valueChanged = await tx.inventoryItem.updateMany({
               where: {
                 id: updatedRaw.id,
                 tenantId: access.tenantId,
@@ -373,6 +373,7 @@ export async function POST(req: NextRequest) {
                 value: Math.round(updatedRaw.currentStock * updatedRaw.purchasePrice * 100) / 100,
               },
             })
+            if (valueChanged.count !== 1) throw new Error('PRODUCTION_STOCK_CONFLICT')
           }
 
           const finishedStock = await tx.inventoryItem.updateMany({
