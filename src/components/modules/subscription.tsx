@@ -449,7 +449,7 @@ export function SubscriptionPage() {
               <div className="text-sm text-violet-900 dark:text-violet-200">
                 <p className="font-semibold mb-1">Extra ID Pricing</p>
                 <p>• Cost: <strong>₹149 per ID</strong> (Junior Admin or Data Entry)</p>
-                <p>• Recharge increase: <strong>15% of plan base price</strong> per extra ID</p>
+                <p>• Recharge increase: <strong>15% of plan base price when one or more extra non-view-only users are present</strong></p>
                 <p className="text-xs text-violet-700 dark:text-violet-400 mt-1">Extra IDs are permanent for your subscription. Recharge increase applies to all future recharges.</p>
                 {/* v4.160: Show actual user count + surcharge status */}
                 {(sub as any)?.actualNonViewOnlyCount > 0 && (
