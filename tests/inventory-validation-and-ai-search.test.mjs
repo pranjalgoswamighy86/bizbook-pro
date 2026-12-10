@@ -1,0 +1,25 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const inventory = readFileSync('src/app/api/inventory/route.ts', 'utf8')
+const aiImport = readFileSync('src/app/api/ai-import/route.ts', 'utf8')
+
+test('inventory create and update reject non-finite and negative numeric values', () => {
+  assert.match(inventory, /Number\.isFinite\(value\) \|\| value < 0/)
+  assert.match(inventory, /field === 'gstRate' && value > 100/)
+  assert.match(inventory, /validateInventoryNumbers\(rawData, INVENTORY_NON_NEGATIVE_FIELDS\)/)
+})
+
+test('inventory writes use authenticated tenant scope and conditional update', () => {
+  assert.match(inventory, /tenantId: access\.tenantId/)
+  assert.match(inventory, /updateMany\(\{ where: \{ id, tenantId: access\.tenantId, isDeleted: false \}/)
+})
+
+test('AI search excludes archived rows across searched modules', () => {
+  const start = aiImport.indexOf('async function handleSearchQuery')
+  const end = aiImport.indexOf('// AI Summary', start)
+  const block = aiImport.slice(start, end)
+  assert.equal((block.match(/isDeleted: false/g) || []).length, 4)
+  assert.match(block, /tenantId: auth\.tenantId/)
+})
