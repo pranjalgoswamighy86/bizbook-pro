@@ -124,8 +124,9 @@ export async function POST(req: NextRequest) {
           // Match an exact item name first. HSN is only a fallback because
           // multiple products can legitimately share the same HSN classification.
           const normalizedItemName = String(item.name).trim().toLowerCase()
-          const existingItem = allItems.find(i => i.name.trim().toLowerCase() === normalizedItemName)
-            ?? (item.hsn ? allItems.find(i => i.hsnCode === item.hsn) : undefined)
+          const exactNameMatch = allItems.find(i => i.name.trim().toLowerCase() === normalizedItemName)
+          const hsnMatches = item.hsn ? allItems.filter(i => i.hsnCode === item.hsn) : []
+          const existingItem = exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)
 
           if (existingItem) {
             // Update existing item: add stock, update purchase price
@@ -514,8 +515,10 @@ export async function POST(req: NextRequest) {
       })
       const findPurchaseInventoryItem = (item: any) => {
         const normalizedItemName = String(item.name || '').trim().toLowerCase()
-        return updateInventoryCandidates.find((row) => row.name.trim().toLowerCase() === normalizedItemName)
-          ?? (item.hsn ? updateInventoryCandidates.find((row) => row.hsnCode === item.hsn) : undefined)
+        const exactNameMatch = updateInventoryCandidates.find((row) => row.name.trim().toLowerCase() === normalizedItemName)
+        if (exactNameMatch) return exactNameMatch
+        const hsnMatches = item.hsn ? updateInventoryCandidates.filter((row) => row.hsnCode === item.hsn) : []
+        return hsnMatches.length === 1 ? hsnMatches[0] : undefined
       }
       if (oldPurchase && inventoryItemsChanged) {
         try {
@@ -854,8 +857,9 @@ export async function POST(req: NextRequest) {
             // Keep deletion aligned with purchase creation: exact name first,
             // then HSN fallback only when no exact name exists.
             const normalizedItemName = String(item.name).trim().toLowerCase()
-            const inventoryItem = inventoryRows.find((row) => row.name.trim().toLowerCase() === normalizedItemName)
-              ?? (item.hsn ? inventoryRows.find((row) => row.hsnCode === item.hsn) : undefined)
+            const exactNameMatch = inventoryRows.find((row) => row.name.trim().toLowerCase() === normalizedItemName)
+            const hsnMatches = item.hsn ? inventoryRows.filter((row) => row.hsnCode === item.hsn) : []
+            const inventoryItem = exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)
             if (!inventoryItem) {
               throw new Error(`PURCHASE_DELETE_INVENTORY_MISSING: ${item.name}`)
             }
