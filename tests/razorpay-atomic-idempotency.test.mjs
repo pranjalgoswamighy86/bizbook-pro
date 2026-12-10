@@ -69,6 +69,9 @@ test('subscription order metadata declares the purchase purpose required by veri
 
 test('legacy subscription orders without purpose metadata remain recoverable only with plan metadata', () => {
   assert.match(route, /order\.notes\?\.purpose\s*\?\?\s*\(order\.notes\?\.planHours\s*&&\s*order\.notes\?\.planName\s*\?\s*'subscription'/)
-  assert.match(route, /const plan = verifiedPlanHours \? PLANS\[verifiedPlanHours\] : null/)
-  assert.match(route, /basePrice !== plan\.discountAmount/)
+  assert.match(route, /const planHours = verifiedPlanHours/)
+  assert.match(route, /const plan = planHours !== null \? PLANS\[planHours\] : null/)
+  assert.match(route, /const expectedBasePrice = isLegacyOrder/)
+  assert.match(route, /basePrice !== expectedBasePrice/)
+  assert.match(route, /LEGACY_PLAN_BASE_PRICES\[planHours\]/)
 })
