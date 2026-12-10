@@ -81,3 +81,19 @@ test('sale update validates replacement item shape, name, finite positive quanti
   assert.ok(block.includes("for (const field of ['rate', 'discount', 'amount', 'total'] as const)"))
   assert.ok(block.includes("if (Array.isArray(data.items)) data.items = JSON.stringify(data.items)"))
 })
+
+test('sale update uses the same gross subtotal as sale creation for non-GST discounts', () => {
+  assert.ok(block.includes(`const grossSubtotalUpd = sale.subtotal && sale.subtotal > 0
+            ? sale.subtotal
+            : (sale.gstAmount || 0) > 0
+              ? roundTo2(sale.totalAmount - (sale.gstAmount || 0))
+              : sale.totalAmount`))
+  assert.ok(!block.includes(`const grossSubtotalUpd = (sale.gstAmount || 0) > 0`))
+
+  // Non-GST example: gross subtotal ₹100, 10% discount, net invoice ₹90.
+  // Dr Cash/AR ₹90 + Dr Discount Allowed ₹10 = Cr Sales ₹100.
+  const grossSubtotal = 100
+  const discount = grossSubtotal * 10 / 100
+  const invoiceTotal = 90
+  assert.equal(invoiceTotal + discount, grossSubtotal)
+})
