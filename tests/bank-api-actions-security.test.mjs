@@ -18,10 +18,11 @@ test('bank CRUD actions authenticate and scope reads and writes to the resolved 
   assert.match(route, /bankStatementUpload\.findMany\(\{\s*where: \{ tenantId: tenant, isDeleted: false \}/)
 })
 
-test('bank reconciliation uses tenant-scoped compare-and-swap updates and rejects duplicate links', () => {
+test('bank reconciliation allows partial settlement and protects against concurrent double posting', () => {
   const route = readFileSync('src/app/api/bank/route.ts', 'utf8')
-  assert.match(route, /matchedSaleId: matchId, id: \{ not: transactionId \}, tenantId: tenant, isDeleted: false/)
-  assert.match(route, /matchedPurchaseId: matchId, id: \{ not: transactionId \}, tenantId: tenant, isDeleted: false/)
+  assert.match(route, /transaction\.deposit > outstanding \+ 0\.01/)
+  assert.match(route, /transaction\.withdrawal > outstanding \+ 0\.01/)
+  assert.doesNotMatch(route, /already linked to another bank transaction/)
   assert.match(route, /isReconciled: false, version: transaction\.version/)
   assert.match(route, /version: sale\.version, amountReceived: sale\.amountReceived, amountPaid: sale\.amountPaid/)
   assert.match(route, /version: purchase\.version, amountPaid: purchase\.amountPaid/)
