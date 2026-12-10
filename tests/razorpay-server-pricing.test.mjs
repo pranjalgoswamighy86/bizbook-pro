@@ -123,3 +123,9 @@ test('new default subscription records use the revised 50-hour plan pricing', ()
   assert.match(model, /discountPercent\s+Float\s+@default\(64\)/)
   assert.match(model, /discountAmount\s+Float\s+@default\(269\.64\)/)
 })
+
+test('subscription UI describes the extra-user surcharge as one flat 15% surcharge', () => {
+  const ui = readFileSync('src/components/modules/subscription.tsx', 'utf8')
+  assert.ok(ui.includes('15% of plan base price when one or more extra non-view-only users are present'))
+  assert.doesNotMatch(ui, /15% of plan base price<\/strong> per extra ID/)
+})
