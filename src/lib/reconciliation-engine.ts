@@ -532,7 +532,7 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
       select: {
         id: true, subtotal: true, gstAmount: true, totalAmount: true,
         discountPercent: true, amountReceived: true, amountPaid: true,
-        paymentStatus: true,
+        paymentStatus: true, version: true,
       },
     })
 
@@ -568,16 +568,18 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
           newPaid = newTotalAmount
         }
 
-        await prisma.sale.update({
-          where: { id: sale.id, tenantId, isDeleted: false },
+        const updated = await prisma.sale.updateMany({
+          where: { id: sale.id, tenantId, isDeleted: false, version: sale.version, amountReceived: sale.amountReceived, amountPaid: sale.amountPaid, totalAmount: sale.totalAmount },
           data: {
             gstAmount: newGstAmount,
             totalAmount: newTotalAmount,
             paymentStatus: newStatus,
             amountReceived: newReceived,
             amountPaid: newPaid,
+            version: { increment: 1 },
           },
         })
+        if (updated.count !== 1) throw new Error('Sale changed concurrently; retry reconciliation')
         salesFixed++
       } catch (err: any) {
         errors.push(`Failed to fix sale ${sale.id}: ${err.message}`)
@@ -594,7 +596,7 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
   if (purchaseIdsToFix.size > 0) {
     const purchasesToFix = await prisma.purchase.findMany({
       where: { id: { in: Array.from(purchaseIdsToFix) }, tenantId, isDeleted: false },
-      select: { id: true, subtotal: true, gstAmount: true, totalAmount: true, amountPaid: true, paymentStatus: true },
+      select: { id: true, subtotal: true, gstAmount: true, totalAmount: true, amountPaid: true, paymentStatus: true, version: true },
     })
 
     for (const purchase of purchasesToFix) {
@@ -610,14 +612,16 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
           newPaid = newTotalAmount
         }
 
-        await prisma.purchase.update({
-          where: { id: purchase.id, tenantId, isDeleted: false },
+        const updated = await prisma.purchase.updateMany({
+          where: { id: purchase.id, tenantId, isDeleted: false, version: purchase.version, amountPaid: purchase.amountPaid, totalAmount: purchase.totalAmount },
           data: {
             totalAmount: newTotalAmount,
             paymentStatus: newStatus,
             amountPaid: newPaid,
+            version: { increment: 1 },
           },
         })
+        if (updated.count !== 1) throw new Error('Purchase changed concurrently; retry reconciliation')
         purchasesFixed++
       } catch (err: any) {
         errors.push(`Failed to fix purchase ${purchase.id}: ${err.message}`)
@@ -647,16 +651,17 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
 
     const debtorsToFix = await prisma.debtor.findMany({
       where: { id: { in: Array.from(debtorIdsToFix) }, tenantId, isDeleted: false },
-      select: { id: true, name: true, openingBalance: true },
+      select: { id: true, name: true, openingBalance: true, currentBalance: true, version: true },
     })
 
     for (const debtor of debtorsToFix) {
       try {
         const newBalance = roundTo2((receivableByParty[debtor.name] || 0) + (debtor.openingBalance || 0))
-        await prisma.debtor.update({
-          where: { id: debtor.id, tenantId, isDeleted: false },
-          data: { currentBalance: newBalance },
+        const updated = await prisma.debtor.updateMany({
+          where: { id: debtor.id, tenantId, isDeleted: false, version: debtor.version, currentBalance: debtor.currentBalance },
+          data: { currentBalance: newBalance, version: { increment: 1 } },
         })
+        if (updated.count !== 1) throw new Error('Customer balance changed concurrently; retry reconciliation')
         debtorsRecalculated++
       } catch (err: any) {
         errors.push(`Failed to recalculate debtor ${debtor.id}: ${err.message}`)
@@ -691,10 +696,11 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
     for (const creditor of creditorsToFix) {
       try {
         const newBalance = roundTo2((payableByParty[creditor.name] || 0) + (creditor.openingBalance || 0))
-        await prisma.creditor.update({
-          where: { id: creditor.id, tenantId, isDeleted: false },
-          data: { currentBalance: newBalance },
+        const updated = await prisma.creditor.updateMany({
+          where: { id: creditor.id, tenantId, isDeleted: false, version: creditor.version, currentBalance: creditor.currentBalance },
+          data: { currentBalance: newBalance, version: { increment: 1 } },
         })
+        if (updated.count !== 1) throw new Error('Supplier balance changed concurrently; retry reconciliation')
         creditorsRecalculated++
       } catch (err: any) {
         errors.push(`Failed to recalculate creditor ${creditor.id}: ${err.message}`)
@@ -739,7 +745,7 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
         } else {
           const balanceUpdate = await tx.creditor.updateMany({
             where: { id: creditor.id, tenantId, isDeleted: false },
-            data: { currentBalance: { increment: sp.amount } },
+            data: { currentBalance: { increment: sp.amount }, version: { increment: 1 } },
           })
           if (balanceUpdate.count !== 1) {
             throw new Error('Salary creditor changed during reconciliation; retry the remediation')
@@ -753,8 +759,9 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
             isDeleted: false,
             status: 'DUE',
             creditorId: null,
+            version: sp.version,
           },
-          data: { creditorId: creditor.id },
+          data: { creditorId: creditor.id, version: { increment: 1 } },
         })
         if (link.count !== 1) {
           throw new Error('Salary payment was already linked; retry the reconciliation')
