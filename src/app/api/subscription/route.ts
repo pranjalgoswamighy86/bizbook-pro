@@ -4,57 +4,9 @@ import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } 
 import { allocateWalletUsage, sumWalletRemainingSeconds } from '@/lib/subscription-wallet'
 import { isSystemAdminEmail } from '@/lib/system-admin'
 import { createFreeTierGrant, isSubscriptionUsable } from '@/lib/free-tier-policy'
+import { SUBSCRIPTION_PLANS as PLANS } from '@/lib/subscription-plans'
 
-// ============================================================
-// Subscription Plans (from the pricing sheet)
-// ============================================================
-export const PLANS = [
-  {
-    hours: 50,
-    name: '50Hrs Plan',
-    mrp: 749,
-    discountPercent: 80,
-    discountAmount: 150,
-    totalSeconds: 180000,
-    roleAllocation: { MAIN_ADMIN: 10, JUNIOR_ADMIN: 15, DATA_ENTRY: 25, VIEW_ONLY: 0 },
-  },
-  {
-    hours: 100,
-    name: '100Hrs Plan',
-    mrp: 1449,
-    discountPercent: 85,
-    discountAmount: 217,
-    totalSeconds: 360000,
-    roleAllocation: { MAIN_ADMIN: 20, JUNIOR_ADMIN: 30, DATA_ENTRY: 50, VIEW_ONLY: 0 },
-  },
-  {
-    hours: 200,
-    name: '200Hrs Plan',
-    mrp: 2849,
-    discountPercent: 90,
-    discountAmount: 285,
-    totalSeconds: 720000,
-    roleAllocation: { MAIN_ADMIN: 40, JUNIOR_ADMIN: 60, DATA_ENTRY: 100, VIEW_ONLY: 0 },
-  },
-  {
-    hours: 500,
-    name: '500Hrs Plan',
-    mrp: 7049,
-    discountPercent: 93,
-    discountAmount: 493,
-    totalSeconds: 1440000,
-    roleAllocation: { MAIN_ADMIN: 80, JUNIOR_ADMIN: 120, DATA_ENTRY: 200, VIEW_ONLY: 0 },
-  },
-  {
-    hours: 1000,
-    name: '1000Hrs Plan',
-    mrp: 14049,
-    discountPercent: 96,
-    discountAmount: 562,
-    totalSeconds: 2880000,
-    roleAllocation: { MAIN_ADMIN: 40, JUNIOR_ADMIN: 60, DATA_ENTRY: 100, VIEW_ONLY: 0 },
-  },
-] as const
+export { PLANS }
 
 // v4.130: Pricing model constants
 // - Default: 3 non-view-only users included with every plan
@@ -211,6 +163,9 @@ export async function POST(req: NextRequest) {
           planName: r.planName,
           planHours: r.planHours,
           mrp: r.mrp,
+          // Legacy Recharge.discountAmount stores the plan base price paid,
+          // not the monetary discount. Exclude separate surcharges/gateway fees.
+          discountAmount: r.discountAmount,
           paymentMode: r.paymentMode,
           status: r.status,
           createdAt: r.createdAt.toISOString(),
@@ -220,8 +175,9 @@ export async function POST(req: NextRequest) {
           name: p.name,
           mrp: p.mrp,
           discountPercent: p.discountPercent,
-          discountAmount: p.discountAmount,
-          finalPrice: p.discountAmount, // v4.143: discountAmount IS the price customer pays (e.g., ₹150 for 50Hrs)
+          finalPrice: p.finalPrice,
+          // Keep the legacy response alias for already-shipped clients.
+          discountAmount: p.finalPrice,
           totalSeconds: p.totalSeconds,
           roleAllocation: p.roleAllocation,
         })),

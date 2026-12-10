@@ -45,8 +45,9 @@ SESSION START: 17 June 2026
 - create-order action: creates Razorpay order
 - verify-payment action: HMAC-SHA256 signature verification
 - Subscription plans: 50/100/200/500/1000 Hrs
-- Pricing: discountAmount IS the final price (₹150 for 50Hrs)
-- Files: src/app/api/razorpay/route.ts, src/app/api/subscription/route.ts
+- Current plan discounts: 64%, 68%, 72%, 74.4%, 76.8%; pricing is centralized in src/lib/subscription-plans.ts
+- Plan base price excludes extra-user surcharge and Razorpay fees; historical recharge records retain their original price
+- Files: src/lib/subscription-plans.ts, src/app/api/razorpay/route.ts, src/app/api/subscription/route.ts
 
 ### Task 5: Railway Deployment
 - Migrated from Alibaba Cloud FC to Railway.app

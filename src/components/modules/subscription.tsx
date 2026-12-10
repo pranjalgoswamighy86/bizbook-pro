@@ -10,13 +10,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Progress } from '@/components/ui/progress'
 import { Clock, Zap, Crown, Check, AlertCircle, TrendingUp, Users, Sparkles, Loader2, Receipt, UserPlus, Shield, ShieldCheck } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
+import { roundSubscriptionPrice } from '@/lib/subscription-plans'
 
 interface Plan {
   hours: number
   name: string
   mrp: number
   discountPercent: number
-  discountAmount: number
   finalPrice: number
   totalSeconds: number
   roleAllocation: {
@@ -47,6 +47,7 @@ interface SubscriptionData {
     planName: string
     planHours: number
     mrp: number
+    discountAmount: number
     paymentMode: string
     status: string
     createdAt: string
@@ -294,7 +295,7 @@ export function SubscriptionPage() {
         </p>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {data.availablePlans.map((plan) => {
-            const finalPrice = plan.discountAmount  // discountAmount IS the final price customer pays
+            const finalPrice = plan.finalPrice
             const perHour = (finalPrice / plan.hours).toFixed(1)
             const isPopular = plan.hours === 200
             return (
@@ -367,7 +368,8 @@ export function SubscriptionPage() {
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-medium">₹{r.mrp - (data.availablePlans.find(p => p.name === r.planName)?.discountAmount || 0)}</p>
+                    <p className="text-sm font-medium">₹{Number(r.discountAmount || 0).toFixed(2)}</p>
+                    <p className="text-[10px] text-muted-foreground">Plan base price</p>
                     <Badge variant={r.status === 'COMPLETED' ? 'default' : 'secondary'} className="text-xs">
                       {r.status}
                     </Badge>
@@ -447,7 +449,7 @@ export function SubscriptionPage() {
               <div className="text-sm text-violet-900 dark:text-violet-200">
                 <p className="font-semibold mb-1">Extra ID Pricing</p>
                 <p>• Cost: <strong>₹149 per ID</strong> (Junior Admin or Data Entry)</p>
-                <p>• Recharge increase: <strong>15% of plan base price</strong> per extra ID</p>
+                <p>• Recharge increase: <strong>15% of plan base price when one or more extra non-view-only users are present</strong></p>
                 <p className="text-xs text-violet-700 dark:text-violet-400 mt-1">Extra IDs are permanent for your subscription. Recharge increase applies to all future recharges.</p>
                 {/* v4.160: Show actual user count + surcharge status */}
                 {(sub as any)?.actualNonViewOnlyCount > 0 && (
@@ -504,7 +506,7 @@ export function SubscriptionPage() {
             // Use whichever is higher — actual users OR purchased slots
             const effectiveCount = Math.max(actualNonViewOnly, maxUsers)
             const extraIds = effectiveCount > 3 ? effectiveCount - 3 : 0
-            const surcharge = extraIds > 0 ? Math.round(rechargePlan.finalPrice * 0.15) : 0
+            const surcharge = extraIds > 0 ? roundSubscriptionPrice(rechargePlan.finalPrice * 0.15) : 0
             const baseTotal = rechargePlan.finalPrice + surcharge
             const rzpFee = Math.round(baseTotal * 0.02 * 100) / 100
             const rzpGst = Math.round(rzpFee * 0.18 * 100) / 100
@@ -531,7 +533,7 @@ export function SubscriptionPage() {
                   </div>
                   <div className="flex justify-between text-emerald-600">
                     <span>Discount ({rechargePlan.discountPercent}%)</span>
-                    <span>−₹{rechargePlan.mrp - rechargePlan.finalPrice}</span>
+                    <span>−₹{roundSubscriptionPrice(rechargePlan.mrp - rechargePlan.finalPrice).toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between font-bold border-t pt-2">
                     <span>Base Price</span>

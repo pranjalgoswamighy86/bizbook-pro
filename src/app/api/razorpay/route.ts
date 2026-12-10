@@ -3,6 +3,10 @@ import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndRole } from '@/lib/api-helpers'
 import crypto from 'crypto'
 import Razorpay from 'razorpay'
+import {
+  SUBSCRIPTION_PLANS_BY_HOURS as PLANS,
+  calculateSubscriptionSurcharge,
+} from '@/lib/subscription-plans'
 
 // ============================================================
 // Razorpay Integration
@@ -25,13 +29,20 @@ function getRazorpayInstance(): Razorpay | null {
   return new Razorpay({ key_id: keyId, key_secret: keySecret })
 }
 
-// Plan definitions (must match subscription/route.ts)
-const PLANS: Record<number, { name: string; mrp: number; discountAmount: number; totalSeconds: number; roleAllocation: { MAIN_ADMIN: number; JUNIOR_ADMIN: number; DATA_ENTRY: number; VIEW_ONLY: number } }> = {
-  50:   { name: '50Hrs Plan',   mrp: 749,   discountAmount: 150, totalSeconds: 180000,  roleAllocation: { MAIN_ADMIN: 10, JUNIOR_ADMIN: 15,  DATA_ENTRY: 25,  VIEW_ONLY: 0 } },
-  100:  { name: '100Hrs Plan',  mrp: 1449,  discountAmount: 217, totalSeconds: 360000,  roleAllocation: { MAIN_ADMIN: 20, JUNIOR_ADMIN: 30,  DATA_ENTRY: 50,  VIEW_ONLY: 0 } },
-  200:  { name: '200Hrs Plan',  mrp: 2849,  discountAmount: 285, totalSeconds: 720000,  roleAllocation: { MAIN_ADMIN: 40, JUNIOR_ADMIN: 60,  DATA_ENTRY: 100, VIEW_ONLY: 0 } },
-  500:  { name: '500Hrs Plan',  mrp: 7049,  discountAmount: 493, totalSeconds: 1440000, roleAllocation: { MAIN_ADMIN: 80, JUNIOR_ADMIN: 120, DATA_ENTRY: 200, VIEW_ONLY: 0 } },
-  1000: { name: '1000Hrs Plan', mrp: 14049, discountAmount: 562, totalSeconds: 2880000, roleAllocation: { MAIN_ADMIN: 40, JUNIOR_ADMIN: 60,  DATA_ENTRY: 100, VIEW_ONLY: 0 } },
+const SUBSCRIPTION_PRICING_VERSION = '2026-12-discount-reduction-20'
+const LEGACY_PLAN_BASE_PRICES: Record<number, number> = {
+  50: 150,
+  100: 217,
+  200: 285,
+  500: 493,
+  1000: 562,
+}
+const LEGACY_PLAN_DISCOUNT_PERCENT: Record<number, number> = {
+  50: 80,
+  100: 85,
+  200: 90,
+  500: 93,
+  1000: 96,
 }
 
 export async function POST(req: NextRequest) {
@@ -112,17 +123,35 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Invalid plan' }, { status: 400 })
       }
 
-      // v4.143: `discountAmount` IS the final customer-facing base price (₹150 for 50Hrs).
-      // Do NOT compute it as (mrp - discountAmount) — that was the old broken convention.
-      const basePrice = plan.discountAmount
+      // finalPrice is the discounted plan price before any applicable surcharge or gateway fee.
+      const basePrice = plan.finalPrice
 
       // v4.138: Add 15% surcharge if tenant has extra non-view-only users
       const { rawDb } = await import('@/lib/db-soft-delete')
-      const nonViewOnlyCount = await rawDb.userTenant.count({
-        where: { tenantId, role: { notIn: ['VIEW_ONLY'] } },
+      // Match the subscription page's shared-wallet calculation across every
+      // owner company, and include purchased user slots as well as active users.
+      const ownerUserTenants = await rawDb.userTenant.findMany({
+        where: { userId: access.userId, role: 'MAIN_ADMIN', isOwner: true },
+        select: { tenantId: true },
       })
-      const hasExtraUsers = nonViewOnlyCount > 3
-      const surchargeAmount = hasExtraUsers ? Math.round(basePrice * 0.15) : 0
+      const ownerTenantIds = ownerUserTenants.map(row => row.tenantId)
+      const walletTenantIds = ownerTenantIds.length > 0 ? ownerTenantIds : [access.tenantId]
+      const [nonViewOnlyUsers, walletSubscriptions] = await Promise.all([
+        rawDb.userTenant.findMany({
+          where: { tenantId: { in: walletTenantIds }, role: { notIn: ['VIEW_ONLY'] } },
+          select: { userId: true },
+          distinct: ['userId'],
+        }),
+        rawDb.subscription.findMany({
+          where: { tenantId: { in: walletTenantIds } },
+          select: { maxUsersAllowed: true },
+        }),
+      ])
+      const actualNonViewOnlyCount = nonViewOnlyUsers.length
+      const reservedSlotsCount = walletSubscriptions.reduce((sum, row) => sum + (row.maxUsersAllowed || 0), 0)
+      const effectiveNonViewOnlyCount = Math.max(actualNonViewOnlyCount, reservedSlotsCount)
+      const hasExtraUsers = effectiveNonViewOnlyCount > 3
+      const surchargeAmount = calculateSubscriptionSurcharge(basePrice, hasExtraUsers)
 
       // v4.147: Replace flat ₹30 fee with 2% + 18% GST (matches frontend)
       const subtotal = basePrice + surchargeAmount
@@ -150,6 +179,8 @@ export async function POST(req: NextRequest) {
           purpose: 'subscription',
           planHours: String(planHours),
           planName: plan.name,
+          pricingVersion: SUBSCRIPTION_PRICING_VERSION,
+          discountPercent: String(plan.discountPercent),
           userEmail: access.email,
           basePrice: String(basePrice),
           surcharge: String(surchargeAmount),
@@ -169,7 +200,8 @@ export async function POST(req: NextRequest) {
           name: plan.name,
           hours: planHours,
           mrp: plan.mrp,
-          discountAmount: plan.discountAmount,
+          discountPercent: plan.discountPercent,
+          discountAmount: plan.finalPrice,
           finalPrice,
         },
         prefill: {
@@ -340,12 +372,38 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Razorpay order has an unknown purchase type. No entitlement was credited.' }, { status: 409 })
       }
 
+      let verifiedPlanBasePrice: number | null = null
+      let verifiedPlanDiscountPercent: number | null = null
       if (verifiedPurpose === 'subscription') {
-        const plan = verifiedPlanHours ? PLANS[verifiedPlanHours] : null
-        const allowedSurcharges = plan ? [0, Math.round(plan.discountAmount * 0.15)] : []
-        if (!plan || basePrice !== plan.discountAmount || !allowedSurcharges.includes(surcharge)) {
+        const planHours = verifiedPlanHours
+        const plan = planHours !== null ? PLANS[planHours] : null
+        const pricingVersion = order.notes?.pricingVersion
+        if (planHours === null || !plan || (pricingVersion && pricingVersion !== SUBSCRIPTION_PRICING_VERSION)) {
+          return NextResponse.json({ error: 'Razorpay order uses an unknown subscription pricing version.' }, { status: 409 })
+        }
+
+        // Preserve already-created checkout orders from before the price change.
+        // New orders must carry the current pricing version and exact new amount.
+        const isLegacyOrder = !pricingVersion
+        const expectedBasePrice = isLegacyOrder
+          ? LEGACY_PLAN_BASE_PRICES[planHours]
+          : plan.finalPrice
+        const expectedSurcharge = isLegacyOrder
+          ? Math.round(expectedBasePrice * 0.15)
+          : calculateSubscriptionSurcharge(expectedBasePrice, true)
+        const expectedDiscountPercent = isLegacyOrder
+          ? LEGACY_PLAN_DISCOUNT_PERCENT[planHours]
+          : plan.discountPercent
+        if (
+          !Number.isFinite(expectedBasePrice) ||
+          !Number.isFinite(expectedDiscountPercent) ||
+          basePrice !== expectedBasePrice ||
+          ![0, expectedSurcharge].includes(surcharge)
+        ) {
           return NextResponse.json({ error: 'Razorpay order does not match an approved server-priced subscription plan.' }, { status: 409 })
         }
+        verifiedPlanBasePrice = expectedBasePrice
+        verifiedPlanDiscountPercent = expectedDiscountPercent
       } else if (basePrice !== 149 || surcharge !== 0) {
         return NextResponse.json({ error: 'Extra-ID orders must use the fixed ₹149 price with no plan surcharge.' }, { status: 409 })
       }
@@ -455,8 +513,8 @@ export async function POST(req: NextRequest) {
               planHours: verifiedPlanHours,
               planName: plan.name,
               mrp: plan.mrp,
-              discountPercent: Math.round((plan.discountAmount / plan.mrp) * 100),
-              discountAmount: plan.discountAmount,
+              discountPercent: verifiedPlanDiscountPercent ?? plan.discountPercent,
+              discountAmount: verifiedPlanBasePrice ?? plan.finalPrice,
               totalSeconds: { increment: plan.totalSeconds },
               remainingSeconds: { increment: plan.totalSeconds },
               status: 'ACTIVE',
@@ -473,8 +531,8 @@ export async function POST(req: NextRequest) {
               planHours: verifiedPlanHours,
               planName: plan.name,
               mrp: plan.mrp,
-              discountPercent: Math.round((plan.discountAmount / plan.mrp) * 100),
-              discountAmount: plan.discountAmount,
+              discountPercent: verifiedPlanDiscountPercent ?? plan.discountPercent,
+              discountAmount: verifiedPlanBasePrice ?? plan.finalPrice,
               totalSeconds: plan.totalSeconds,
               paymentMode: 'RAZORPAY',
               paymentRef: razorpayPaymentId,
