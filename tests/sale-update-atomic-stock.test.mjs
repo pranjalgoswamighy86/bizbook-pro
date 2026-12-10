@@ -64,3 +64,20 @@ test('sale update persists a coherent payment status and received amount', () =>
   assert.ok(block.includes("normalizedPaymentStatus === 'RECEIVED'"))
   assert.ok(catchBlock.includes("error?.message === 'SALE_INVALID_RECEIVED_AMOUNT'"))
 })
+
+test('sale update rejects malformed, blank, non-finite and negative monetary fields', () => {
+  assert.ok(block.includes('const numericSaleFields = ['))
+  assert.ok(block.includes("rawValue === null || (typeof rawValue === 'string' && rawValue.trim() === '')"))
+  assert.ok(block.includes('!Number.isFinite(parsed) || parsed < 0'))
+  assert.ok(block.includes("field === 'discountPercent' && parsed > 100"))
+  assert.ok(block.includes("code: 'SALE_INVALID_NUMBER'"))
+})
+
+test('sale update validates replacement item shape, name, finite positive quantity and numeric fields', () => {
+  assert.ok(block.includes("parsedItems = typeof data.items === 'string' ? JSON.parse(data.items) : data.items"))
+  assert.ok(block.includes("if (!Array.isArray(parsedItems))"))
+  assert.ok(block.includes("typeof item.name !== 'string' || !item.name.trim()"))
+  assert.ok(block.includes('!Number.isFinite(quantity) || quantity <= 0'))
+  assert.ok(block.includes("for (const field of ['rate', 'discount', 'amount', 'total'] as const)"))
+  assert.ok(block.includes("if (Array.isArray(data.items)) data.items = JSON.stringify(data.items)"))
+})
