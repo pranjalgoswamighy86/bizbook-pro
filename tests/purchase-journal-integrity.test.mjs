@@ -48,7 +48,7 @@ test('purchase updates and deletes refuse unbalanced historical journal reversal
 test('purchase deletion reverses the actual outstanding due even if stored status says PAID', () => {
   assert.ok(deleteBlock.includes("if (!isCash) {"))
   assert.ok(deleteBlock.includes('const due = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))'))
-  assert.doesNotMatch(deleteBlock, /purchase\\.paymentStatus !== 'PAID'/)
+  assert.doesNotMatch(deleteBlock, /purchase\.paymentStatus !== 'PAID'/)
 })
 
 
