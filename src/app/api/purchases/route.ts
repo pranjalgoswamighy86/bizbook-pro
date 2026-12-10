@@ -121,11 +121,12 @@ export async function POST(req: NextRequest) {
         for (const item of items) {
           if (!item.name || !item.qty || item.qty <= 0) continue
 
-          // Preserve the existing name-first / HSN fallback matching behavior.
-          const existingItem = allItems.find(i =>
-            i.name.toLowerCase() === item.name.toLowerCase() ||
-            (item.hsn && i.hsnCode === item.hsn)
-          )
+          // Match an exact item name first. HSN is only a fallback because
+          // multiple products can legitimately share the same HSN classification.
+          const normalizedItemName = String(item.name).trim().toLowerCase()
+          const exactNameMatch = allItems.find(i => i.name.trim().toLowerCase() === normalizedItemName)
+          const hsnMatches = item.hsn ? allItems.filter(i => i.hsnCode === item.hsn) : []
+          const existingItem = exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)
 
           if (existingItem) {
             // Update existing item: add stock, update purchase price
@@ -439,12 +440,35 @@ export async function POST(req: NextRequest) {
       if (data.gstAmount !== undefined) data.gstAmount = roundTo2(sanitize(data.gstAmount))
       if (data.totalAmount !== undefined) data.totalAmount = roundTo2(sanitize(data.totalAmount))
 
-      // Handle Cash purchase auto-status
-      const partyName = data.partyName || oldPurchase.partyName
-      const isCashPurchase = partyName.trim().toLowerCase() === 'cash'
-      if (isCashPurchase) {
+      // Keep payment status and amount paid coherent on every update, including
+      // edits that change only the supplier, invoice total, or payment status.
+      const partyName = String(data.partyName ?? oldPurchase.partyName).trim()
+      const isCashPurchase = partyName.toLowerCase() === 'cash'
+      const effectiveTotalAmount = roundTo2(sanitize(data.totalAmount ?? oldPurchase.totalAmount))
+      const requestedPaymentStatus = String(data.paymentStatus ?? oldPurchase.paymentStatus ?? 'UNPAID').trim().toUpperCase()
+      if (!['UNPAID', 'PENDING', 'PARTIAL', 'PAID'].includes(requestedPaymentStatus)) {
+        return NextResponse.json({ error: 'Invalid purchase payment status.', code: 'INVALID_PURCHASE_PAYMENT_STATUS' }, { status: 422 })
+      }
+      if (effectiveTotalAmount < 0) {
+        return NextResponse.json({ error: 'Purchase total cannot be negative.', code: 'INVALID_PURCHASE_TOTAL' }, { status: 422 })
+      }
+
+      if (isCashPurchase || requestedPaymentStatus === 'PAID') {
         data.paymentStatus = 'PAID'
-        data.amountPaid = data.totalAmount || oldPurchase.totalAmount
+        data.amountPaid = effectiveTotalAmount
+      } else {
+        const effectiveAmountPaid = roundTo2(sanitize(data.amountPaid ?? oldPurchase.amountPaid))
+        if (effectiveAmountPaid < 0 || effectiveAmountPaid > effectiveTotalAmount) {
+          return NextResponse.json({
+            error: 'Amount paid must be between zero and the purchase total.',
+            code: 'INVALID_PURCHASE_AMOUNT_PAID',
+          }, { status: 422 })
+        }
+        data.amountPaid = effectiveAmountPaid
+        data.paymentStatus = effectiveAmountPaid <= 0.01
+          ? 'UNPAID'
+          : (effectiveTotalAmount > 0 && effectiveAmountPaid >= effectiveTotalAmount - 0.01 ? 'PAID' : 'PARTIAL')
+        if (data.paymentStatus === 'PAID') data.amountPaid = effectiveTotalAmount
       }
 
       let updateResult: { purchase: any; inventoryUpdates: string[] }
@@ -460,22 +484,52 @@ export async function POST(req: NextRequest) {
         throw new Error(`[PURCHASE-INTEGRITY] purchase update ${purchase.invoiceNumber} (${purchase.id}) ${step} failed: ${msg}`, { cause: err })
       }
 
-      // Reverse old inventory only when the full quantity remains available.
-      // If some units were sold/consumed, block purchase edits rather than clamping
-      // stock to zero and silently losing inventory history.
+      // Compare only inventory-affecting fields. The editor submits all purchase lines
+      // on every save, so comparing the raw JSON would reprocess unchanged items and
+      // block harmless metadata edits after some purchased units have been consumed.
+      const parsePurchaseItems = (raw: unknown): any[] => {
+        const parsed = Array.isArray(raw) ? raw : JSON.parse(String(raw || '[]'))
+        if (!Array.isArray(parsed)) throw new Error('PURCHASE_UPDATE_INVALID_ITEMS')
+        return parsed
+      }
+      if (Array.isArray(data.items)) data.items = JSON.stringify(data.items)
+      const inventoryItemsChanged = data.items !== undefined
+        && JSON.stringify(parsePurchaseItems(oldPurchase.items).map((item) => ({
+          name: String(item?.name || '').trim().toLowerCase(),
+          qty: roundTo2(sanitize(item?.qty)),
+          rate: roundTo2(sanitize(item?.rate)),
+          hsn: String(item?.hsn || '').trim(),
+          unit: String(item?.unit || 'PCS').trim().toUpperCase(),
+        }))) !== JSON.stringify(parsePurchaseItems(data.items).map((item) => ({
+          name: String(item?.name || '').trim().toLowerCase(),
+          qty: roundTo2(sanitize(item?.qty)),
+          rate: roundTo2(sanitize(item?.rate)),
+          hsn: String(item?.hsn || '').trim(),
+          unit: String(item?.unit || 'PCS').trim().toUpperCase(),
+        })))
       const inventoryUpdates: string[] = []
-      if (oldPurchase) {
+      // Reuse one tenant-scoped inventory snapshot for both reversal and re-application.
+      // Keep it in sync so duplicate lines and newly created items resolve consistently.
+      const updateInventoryCandidates = await tx.inventoryItem.findMany({
+        where: { tenantId: access.tenantId, isDeleted: false },
+      })
+      const findPurchaseInventoryItem = (item: any) => {
+        const normalizedItemName = String(item.name || '').trim().toLowerCase()
+        const exactNameMatch = updateInventoryCandidates.find((row) => row.name.trim().toLowerCase() === normalizedItemName)
+        if (exactNameMatch) return exactNameMatch
+        const hsnMatches = item.hsn ? updateInventoryCandidates.filter((row) => row.hsnCode === item.hsn) : []
+        return hsnMatches.length === 1 ? hsnMatches[0] : undefined
+      }
+      if (oldPurchase && inventoryItemsChanged) {
         try {
-          const oldItems = JSON.parse(oldPurchase.items || '[]')
+          const oldItems = parsePurchaseItems(oldPurchase.items)
           for (const item of oldItems) {
             if (!item.name || !item.qty || item.qty <= 0) continue
             const quantity = Number(item.qty)
             if (!Number.isFinite(quantity) || quantity <= 0) {
               throw new Error(`PURCHASE_UPDATE_INVALID_QUANTITY: ${item.name}`)
             }
-            const existingItem = await tx.inventoryItem.findFirst({
-              where: { tenantId: access.tenantId, name: { equals: item.name, mode: 'insensitive' }, isDeleted: false },
-            })
+            const existingItem = findPurchaseInventoryItem(item)
             if (!existingItem) {
               throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
             }
@@ -486,6 +540,7 @@ export async function POST(req: NextRequest) {
             if (decrement.count !== 1) {
               throw new Error(`PURCHASE_UPDATE_STOCK_CONFLICT: ${item.name}; required ${quantity}; available ${existingItem.currentStock}`)
             }
+            existingItem.currentStock -= quantity
             const updatedOldItem = await tx.inventoryItem.findFirst({
               where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
             })
@@ -497,16 +552,14 @@ export async function POST(req: NextRequest) {
           }
 
           // Apply the replacement purchase items using atomic increments.
-          const newItems = JSON.parse(data.items || '[]')
+          const newItems = parsePurchaseItems(data.items)
           for (const item of newItems) {
             if (!item.name || !item.qty || item.qty <= 0) continue
             const quantity = Number(item.qty)
             if (!Number.isFinite(quantity) || quantity <= 0) {
               throw new Error(`PURCHASE_UPDATE_INVALID_QUANTITY: ${item.name}`)
             }
-            const existingItem = await tx.inventoryItem.findFirst({
-              where: { tenantId: access.tenantId, name: { equals: item.name, mode: 'insensitive' }, isDeleted: false },
-            })
+            const existingItem = findPurchaseInventoryItem(item)
             if (existingItem) {
               const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
               const increment = await tx.inventoryItem.updateMany({
@@ -514,6 +567,8 @@ export async function POST(req: NextRequest) {
                 data: { currentStock: { increment: quantity }, purchasePrice },
               })
               if (increment.count !== 1) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
+              existingItem.currentStock += quantity
+              existingItem.purchasePrice = purchasePrice
               const updatedItem = await tx.inventoryItem.findFirst({
                 where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
               })
@@ -527,7 +582,7 @@ export async function POST(req: NextRequest) {
               inventoryUpdates.push(`${item.name}: stock adjusted to ${updatedItem.currentStock}`)
             } else {
               const purchasePrice = roundTo2(item.rate || 0)
-              await tx.inventoryItem.create({
+              const createdItem = await tx.inventoryItem.create({
                 data: {
                   tenantId: access.tenantId, name: item.name, category: item.category || null,
                   hsnCode: item.hsn || null, unit: item.unit || 'PCS',
@@ -538,6 +593,7 @@ export async function POST(req: NextRequest) {
                   value: roundTo2(quantity * purchasePrice),
                 },
               })
+              updateInventoryCandidates.push(createdItem)
               inventoryUpdates.push(`${item.name}: created with ${quantity} ${item.unit || 'PCS'}`)
             }
           }
@@ -553,7 +609,7 @@ export async function POST(req: NextRequest) {
       const newIsCash = isCashPurchase
 
       // Reverse the old purchase's payable from both ledgers.
-      if (!oldIsCash && oldPurchase.paymentStatus !== 'PAID') {
+      if (!oldIsCash) {
         const oldDue = roundTo2(oldPurchase.totalAmount - (oldPurchase.amountPaid || 0))
         if (oldDue > 0) {
           const oldCreditor = await tx.creditor.findFirst({
@@ -582,7 +638,7 @@ export async function POST(req: NextRequest) {
       }
 
       // Apply the updated payable to both ledgers.
-      if (!newIsCash && purchase.paymentStatus !== 'PAID') {
+      if (!newIsCash) {
         const newDue = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
         if (newDue > 0) {
           const creditor = await tx.creditor.findFirst({
@@ -798,10 +854,12 @@ export async function POST(req: NextRequest) {
           for (const item of items) {
             const quantity = Number(item?.qty)
             if (!item?.name || !Number.isFinite(quantity) || quantity <= 0) continue
-            const inventoryItem = inventoryRows.find((row) =>
-              row.name.toLowerCase() === String(item.name).toLowerCase() ||
-              (item.hsn && row.hsnCode === item.hsn)
-            )
+            // Keep deletion aligned with purchase creation: exact name first,
+            // then HSN fallback only when no exact name exists.
+            const normalizedItemName = String(item.name).trim().toLowerCase()
+            const exactNameMatch = inventoryRows.find((row) => row.name.trim().toLowerCase() === normalizedItemName)
+            const hsnMatches = item.hsn ? inventoryRows.filter((row) => row.hsnCode === item.hsn) : []
+            const inventoryItem = exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)
             if (!inventoryItem) {
               throw new Error(`PURCHASE_DELETE_INVENTORY_MISSING: ${item.name}`)
             }

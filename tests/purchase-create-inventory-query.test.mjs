@@ -21,6 +21,13 @@ test('duplicate purchase lines reuse updated stock and newly created inventory i
   assert.ok(inventoryBlock.includes('existingItem.currentStock = newStock'))
   assert.ok(inventoryBlock.includes('existingItem.purchasePrice = purchasePrice'))
   assert.ok(inventoryBlock.includes('allItems.push(createdItem)'))
-  assert.ok(inventoryBlock.includes('i.name.toLowerCase() === item.name.toLowerCase()'))
-  assert.ok(inventoryBlock.includes('(item.hsn && i.hsnCode === item.hsn)'))
+})
+
+test('purchase creation prefers exact normalized names and only uses a unique HSN fallback', () => {
+  const nameMatch = inventoryBlock.indexOf('const exactNameMatch = allItems.find(i => i.name.trim().toLowerCase() === normalizedItemName)')
+  const hsnMatch = inventoryBlock.indexOf('const hsnMatches = item.hsn ? allItems.filter(i => i.hsnCode === item.hsn) : []')
+  assert.ok(inventoryBlock.includes('const normalizedItemName = String(item.name).trim().toLowerCase()'))
+  assert.ok(nameMatch >= 0)
+  assert.ok(hsnMatch > nameMatch)
+  assert.ok(inventoryBlock.includes('exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)'))
 })
