@@ -149,7 +149,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { search, category, lowStock } = body
-      const where: Record<string, unknown> = { tenantId, isDeleted: false }
+      const where: Record<string, unknown> = { tenantId: access.tenantId, isDeleted: false }
       if (search) {
         where.OR = [
           { name: { contains: search, mode: 'insensitive' } },
@@ -161,7 +161,8 @@ export async function POST(req: NextRequest) {
         ]
       }
       if (category) where.category = category
-      if (lowStock) where.currentStock = { lte: 0 }
+      // Match the same threshold used by the inventory table: currentStock <= minStock.
+      // Prisma field references keep this comparison in PostgreSQL without loading every row.
 
       // Validate pagination before passing values to Prisma.
       const rawPage = body.page === undefined ? 1 : Number(body.page)
@@ -178,7 +179,12 @@ export async function POST(req: NextRequest) {
       const [valueAggregate, totalItems, lowStockItems] = await Promise.all([
         db.inventoryItem.aggregate({ where, _sum: { value: true } }),
         db.inventoryItem.count({ where }),
-        db.inventoryItem.count({ where: { ...where, currentStock: { lte: 0 } } }),
+        db.inventoryItem.count({
+          where: {
+            ...where,
+            currentStock: { lte: db.inventoryItem.fields.minStock },
+          },
+        }),
       ])
       const totalValue = valueAggregate._sum.value || 0
       return NextResponse.json({ items, totalValue, totalItems, lowStockItems, page, limit, hasMore: skip + items.length < totalItems })
