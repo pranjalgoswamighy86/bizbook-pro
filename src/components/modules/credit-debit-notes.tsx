@@ -9,14 +9,9 @@
  * - Debit Note: Issued by buyer to seller when reversing a purchase
  *   (e.g., goods returned to supplier, price adjustment)
  *
- * Per GST Rule: Once a tax invoice is issued, it cannot be cancelled
- * after 24 hours. A Credit Note (for sales) or Debit Note (for
- * purchases) must be issued instead.
- *
  * This module:
  * 1. Lists all sales/purchases that can be reversed
- * 2. Shows which ones are within 24 hours (can be edited/deleted)
- *    vs. beyond 24 hours (must issue Credit/Debit Note)
+ * 2. Shows source invoices for review; it does not decide statutory eligibility
  * 3. Prints a non-posting draft linked visually to the original invoice
  * 4. Does NOT create a legal note record or post accounting, stock, or GST changes
  */
@@ -118,7 +113,7 @@ export function CreditDebitNotes() {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Credit Note - ${noteNumber}</title>
+        <title>Draft Credit Note - ${noteNumber}</title>
         <style>
           body { font-family: Arial, sans-serif; padding: 20px; max-width: 800px; margin: 0 auto; }
           .header { text-align: center; border-bottom: 2px solid #333; padding-bottom: 10px; margin-bottom: 20px; }
@@ -135,7 +130,7 @@ export function CreditDebitNotes() {
       </head>
       <body>
         <div class="header">
-          <div class="title">CREDIT NOTE</div>
+          <div class="title">DRAFT CREDIT NOTE — NOT POSTED</div>
           <div>${escapeHtml(tenant?.name)}</div>
           ${tenant?.gstNumber ? `<div>GSTIN: ${escapeHtml(tenant.gstNumber)}</div>` : ''}
         </div>
@@ -144,7 +139,7 @@ export function CreditDebitNotes() {
           <span><strong>Date:</strong> ${formatDate(new Date())}</span>
         </div>
         <div class="info">
-          <span><strong>Original Invoice:</strong> ${sale.invoiceNumber}</span>
+          <span><strong>Original Invoice:</strong> ${escapeHtml(sale.invoiceNumber)}</span>
           <span><strong>Invoice Date:</strong> ${formatDate(sale.date)}</span>
         </div>
         <div class="info">
@@ -152,20 +147,20 @@ export function CreditDebitNotes() {
           ${sale.partyGst ? `<span><strong>Party GST:</strong> ${escapeHtml(sale.partyGst)}</span>` : ''}
         </div>
         <div class="reason">
-          <strong>Reason:</strong> Reversal of Sale Invoice ${sale.invoiceNumber} (per GST Section 34 — Credit Note for return/revision)
+          <strong>Reason:</strong> Draft for review in relation to original invoice ${escapeHtml(sale.invoiceNumber)}. Confirm the reason and tax treatment before statutory issuance.
         </div>
         <table>
           <thead>
             <tr><th>Description</th><th>Original Amount</th><th>Reversed Amount</th></tr>
           </thead>
           <tbody>
-            <tr><td>Sale Reversal (Invoice ${sale.invoiceNumber})</td><td>₹${sale.totalAmount.toFixed(2)}</td><td>₹${sale.totalAmount.toFixed(2)}</td></tr>
-            <tr><td>GST Reversed</td><td>₹${sale.gstAmount.toFixed(2)}</td><td>₹${sale.gstAmount.toFixed(2)}</td></tr>
+            <tr><td>Invoice value (inclusive of GST)</td><td>₹${sale.totalAmount.toFixed(2)}</td><td>₹${sale.totalAmount.toFixed(2)}</td></tr>
+            <tr><td>GST component (informational; included above)</td><td>₹${sale.gstAmount.toFixed(2)}</td><td>₹${sale.gstAmount.toFixed(2)}</td></tr>
           </tbody>
         </table>
         <div class="total">Total Credit: ₹${sale.totalAmount.toFixed(2)}</div>
         <div class="footer">
-          <p>This Credit Note is issued as per GST Section 34. The original tax invoice ${sale.invoiceNumber} cannot be cancelled after 24 hours.</p>
+          <p>This is a printable draft only. It is not a statutory credit note and has not changed any accounting, inventory, GST, or IRP records.</p>
           <p>${sale.einvoiceIrn ? `Original IRN: ${escapeHtml(sale.einvoiceIrn)}` : ''}</p>
           <br>
           <p>Authorised Signatory: _______________</p>
@@ -192,7 +187,7 @@ export function CreditDebitNotes() {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Debit Note - ${noteNumber}</title>
+        <title>Draft Debit Note - ${noteNumber}</title>
         <style>
           body { font-family: Arial, sans-serif; padding: 20px; max-width: 800px; margin: 0 auto; }
           .header { text-align: center; border-bottom: 2px solid #333; padding-bottom: 10px; margin-bottom: 20px; }
@@ -209,16 +204,16 @@ export function CreditDebitNotes() {
       </head>
       <body>
         <div class="header">
-          <div class="title">DEBIT NOTE</div>
-          <div>${tenant?.name || ''}</div>
-          ${tenant?.gstNumber ? `<div>GSTIN: ${tenant.gstNumber}</div>` : ''}
+          <div class="title">DRAFT DEBIT NOTE — NOT POSTED</div>
+          <div>${escapeHtml(tenant?.name)}</div>
+          ${tenant?.gstNumber ? `<div>GSTIN: ${escapeHtml(tenant.gstNumber)}</div>` : ''}
         </div>
         <div class="info">
           <span><strong>Debit Note No:</strong> ${noteNumber}</span>
           <span><strong>Date:</strong> ${formatDate(new Date())}</span>
         </div>
         <div class="info">
-          <span><strong>Original Invoice:</strong> ${purchase.invoiceNumber}</span>
+          <span><strong>Original Invoice:</strong> ${escapeHtml(purchase.invoiceNumber)}</span>
           <span><strong>Invoice Date:</strong> ${formatDate(purchase.date)}</span>
         </div>
         <div class="info">
@@ -226,20 +221,20 @@ export function CreditDebitNotes() {
           ${purchase.partyGst ? `<span><strong>Supplier GST:</strong> ${escapeHtml(purchase.partyGst)}</span>` : ''}
         </div>
         <div class="reason">
-          <strong>Reason:</strong> Reversal of Purchase Invoice ${purchase.invoiceNumber} (goods returned / price adjustment)
+          <strong>Reason:</strong> Draft for review in relation to original invoice ${escapeHtml(purchase.invoiceNumber)}. Confirm the reason and tax treatment before statutory issuance.
         </div>
         <table>
           <thead>
             <tr><th>Description</th><th>Original Amount</th><th>Reversed Amount</th></tr>
           </thead>
           <tbody>
-            <tr><td>Purchase Reversal (Invoice ${purchase.invoiceNumber})</td><td>₹${purchase.totalAmount.toFixed(2)}</td><td>₹${purchase.totalAmount.toFixed(2)}</td></tr>
-            <tr><td>GST Reversed (ITC)</td><td>₹${purchase.gstAmount.toFixed(2)}</td><td>₹${purchase.gstAmount.toFixed(2)}</td></tr>
+            <tr><td>Invoice value (inclusive of GST)</td><td>₹${purchase.totalAmount.toFixed(2)}</td><td>₹${purchase.totalAmount.toFixed(2)}</td></tr>
+            <tr><td>GST component (informational; included above)</td><td>₹${purchase.gstAmount.toFixed(2)}</td><td>₹${purchase.gstAmount.toFixed(2)}</td></tr>
           </tbody>
         </table>
         <div class="total">Total Debit: ₹${purchase.totalAmount.toFixed(2)}</div>
         <div class="footer">
-          <p>This Debit Note is issued for reversal of purchase. Input Tax Credit (ITC) will be reversed accordingly.</p>
+          <p>This is a printable draft only. It is not a statutory debit note and has not changed any accounting, inventory, GST, or supplier records.</p>
           <br>
           <p>Authorised Signatory: _______________</p>
         </div>
