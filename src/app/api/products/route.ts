@@ -275,107 +275,162 @@ export async function POST(req: NextRequest) {
     // PRODUCE - Convert raw materials into finished product
     // -------------------------------------------------------
     if (action === 'produce') {
-      const { tenantId, productId, quantity } = body
-
-      // ---- SECURITY PATCH v1: auth + tenant access ----
+      const { tenantId, productId } = body
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
-      if (!productId || !quantity || quantity <= 0) {
+      const productionQuantity = Number(body.quantity)
+      if (!productId || !Number.isFinite(productionQuantity) || productionQuantity <= 0) {
         return NextResponse.json(
-          { error: 'productId and a positive quantity are required' },
+          { error: 'productId and a finite positive quantity are required' },
           { status: 400 }
         )
       }
 
-      // Get the product with its BOM ingredients
-      const product = await db.product.findFirst({
-        where: { id: productId, tenantId: access.tenantId, isDeleted: false },
-        include: {
-          ingredients: {
+      try {
+        const production = await db.$transaction(async (tx) => {
+          const product = await tx.product.findFirst({
+            where: { id: productId, tenantId: access.tenantId, isDeleted: false },
             include: {
-              inventoryItem: true,
+              ingredients: {
+                include: { inventoryItem: true },
+              },
             },
-          },
-        },
-      })
-
-      if (!product || product.isDeleted) {
-        return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-      }
-
-      // Tenant-scoped product lookup ensures this product is owned by the caller.
-
-      // Validate ingredient inventory ownership and active status.
-      if (product.ingredients.some(ingredient => ingredient.inventoryItem.tenantId !== access.tenantId || ingredient.inventoryItem.isDeleted)) {
-        return NextResponse.json({ error: 'Product BOM contains invalid inventory references' }, { status: 400 })
-      }
-
-      // Validate sufficient stock for each raw material
-      const shortages: { name: string; required: number; available: number; shortBy: number }[] = []
-      for (const ingredient of product.ingredients) {
-        const requiredQty = quantity * ingredient.quantity
-        const availableQty = ingredient.inventoryItem.currentStock
-        if (availableQty < requiredQty) {
-          shortages.push({
-            name: ingredient.inventoryItem.name,
-            required: requiredQty,
-            available: availableQty,
-            shortBy: requiredQty - availableQty,
           })
+
+          if (!product) throw new Error('PRODUCTION_PRODUCT_NOT_FOUND')
+          if (product.ingredients.length === 0) throw new Error('PRODUCTION_BOM_EMPTY')
+
+          const invalidIngredient = product.ingredients.find(
+            ingredient =>
+              ingredient.inventoryItem.tenantId !== access.tenantId ||
+              ingredient.inventoryItem.isDeleted
+          )
+          if (invalidIngredient) throw new Error('PRODUCTION_BOM_INVALID_INVENTORY')
+
+          const shortages: { name: string; required: number; available: number; shortBy: number }[] = []
+          for (const ingredient of product.ingredients) {
+            const requiredQty = productionQuantity * ingredient.quantity
+            if (!Number.isFinite(requiredQty) || requiredQty <= 0) {
+              throw new Error('PRODUCTION_BOM_INVALID_QUANTITY')
+            }
+            if (ingredient.inventoryItem.currentStock < requiredQty) {
+              shortages.push({
+                name: ingredient.inventoryItem.name,
+                required: requiredQty,
+                available: ingredient.inventoryItem.currentStock,
+                shortBy: requiredQty - ingredient.inventoryItem.currentStock,
+              })
+            }
+          }
+          if (shortages.length > 0) {
+            return { shortages } as const
+          }
+
+          const finishedItem = await tx.inventoryItem.findFirst({
+            where: {
+              tenantId: access.tenantId,
+              itemType: 'FINISHED_PRODUCT',
+              name: product.name,
+              isDeleted: false,
+            },
+          })
+          if (!finishedItem) throw new Error('PRODUCTION_FINISHED_ITEM_MISSING')
+
+          // Every raw-material deduction and finished-stock increment belongs
+          // to this transaction. Conditional updates prevent negative stock;
+          // Serializable isolation rejects overlapping production snapshots.
+          for (const ingredient of product.ingredients) {
+            const deductQty = productionQuantity * ingredient.quantity
+            const changed = await tx.inventoryItem.updateMany({
+              where: {
+                id: ingredient.inventoryItemId,
+                tenantId: access.tenantId,
+                isDeleted: false,
+                currentStock: { gte: deductQty },
+              },
+              data: { currentStock: { decrement: deductQty } },
+            })
+            if (changed.count !== 1) throw new Error('PRODUCTION_STOCK_CONFLICT')
+
+            const updatedRaw = await tx.inventoryItem.findFirst({
+              where: {
+                id: ingredient.inventoryItemId,
+                tenantId: access.tenantId,
+                isDeleted: false,
+              },
+              select: { id: true, currentStock: true, purchasePrice: true },
+            })
+            if (!updatedRaw) throw new Error('PRODUCTION_STOCK_CONFLICT')
+            await tx.inventoryItem.updateMany({
+              where: {
+                id: updatedRaw.id,
+                tenantId: access.tenantId,
+                isDeleted: false,
+                currentStock: updatedRaw.currentStock,
+              },
+              data: {
+                value: Math.round(updatedRaw.currentStock * updatedRaw.purchasePrice * 100) / 100,
+              },
+            })
+          }
+
+          const finishedStock = await tx.inventoryItem.updateMany({
+            where: {
+              id: finishedItem.id,
+              tenantId: access.tenantId,
+              isDeleted: false,
+              currentStock: finishedItem.currentStock,
+            },
+            data: {
+              currentStock: { increment: productionQuantity },
+              value: Math.round((finishedItem.currentStock + productionQuantity) * finishedItem.purchasePrice * 100) / 100,
+            },
+          })
+          if (finishedStock.count !== 1) throw new Error('PRODUCTION_STOCK_CONFLICT')
+
+          return {
+            shortages: [],
+            finishedProductStock: finishedItem.currentStock + productionQuantity,
+            productName: product.name,
+          } as const
+        }, { isolationLevel: 'Serializable' })
+
+        if (production.shortages.length > 0) {
+          return NextResponse.json(
+            { error: 'Insufficient raw material stock', shortages: production.shortages },
+            { status: 409 }
+          )
         }
-      }
 
-      if (shortages.length > 0) {
-        return NextResponse.json(
-          { error: 'Insufficient raw material stock', shortages },
-          { status: 400 }
-        )
-      }
-
-      // Deduct raw materials from inventory
-      for (const ingredient of product.ingredients) {
-        const deductQty = quantity * ingredient.quantity
-        const newStock = ingredient.inventoryItem.currentStock - deductQty
-        await db.inventoryItem.update({
-          where: { id: ingredient.inventoryItemId },
-          data: {
-            currentStock: newStock,
-            value: newStock * ingredient.inventoryItem.purchasePrice,
-          },
+        return NextResponse.json({
+          success: true,
+          produced: productionQuantity,
+          finishedProductStock: production.finishedProductStock,
+          message: `Successfully produced ${productionQuantity} unit(s) of ${production.productName}`,
         })
+      } catch (error) {
+        const code = error instanceof Error ? error.message : ''
+        if (code === 'PRODUCTION_PRODUCT_NOT_FOUND') {
+          return NextResponse.json({ error: 'Product not found' }, { status: 404 })
+        }
+        if (code === 'PRODUCTION_BOM_EMPTY') {
+          return NextResponse.json({ error: 'This product has no BOM ingredients to produce' }, { status: 400 })
+        }
+        if (code === 'PRODUCTION_BOM_INVALID_INVENTORY') {
+          return NextResponse.json({ error: 'Product BOM contains invalid inventory references' }, { status: 400 })
+        }
+        if (code === 'PRODUCTION_BOM_INVALID_QUANTITY') {
+          return NextResponse.json({ error: 'Product BOM contains an invalid ingredient quantity' }, { status: 400 })
+        }
+        if (code === 'PRODUCTION_FINISHED_ITEM_MISSING') {
+          return NextResponse.json({ error: 'Finished-product inventory item is missing. Create or repair it before production.' }, { status: 409 })
+        }
+        if (code === 'PRODUCTION_STOCK_CONFLICT' || code.includes('P2034')) {
+          return NextResponse.json({ error: 'Inventory changed during production. No stock was changed; please retry.' }, { status: 409 })
+        }
+        throw error
       }
-
-      // Add to finished product inventory item
-      const finishedItem = await db.inventoryItem.findFirst({
-        where: {
-          tenantId,
-          itemType: 'FINISHED_PRODUCT',
-          name: product.name,
-          isDeleted: false,
-        },
-      })
-
-      let updatedFinishedStock = 0
-      if (finishedItem) {
-        const newStock = finishedItem.currentStock + quantity
-        await db.inventoryItem.update({
-          where: { id: finishedItem.id },
-          data: {
-            currentStock: newStock,
-            value: newStock * finishedItem.purchasePrice,
-          },
-        })
-        updatedFinishedStock = newStock
-      }
-
-      return NextResponse.json({
-        success: true,
-        produced: quantity,
-        finishedProductStock: updatedFinishedStock,
-        message: `Successfully produced ${quantity} unit(s) of ${product.name}`,
-      })
     }
 
     // -------------------------------------------------------
