@@ -195,7 +195,7 @@ def generate_blueprint():
     add_heading_styled(doc, "2. Product Vision & Mission", level=1)
     add_paragraph_styled(doc, "Vision: To be the go-to business management platform for Indian SMEs.", bold=True)
     add_paragraph_styled(doc,
-        "BizBook Pro aims to replace fragmented tools (Tally, Excel, WhatsApp) with a "
+        "BizBook Pro aims to replace fragmented tools (spreadsheets, messaging tools, and disconnected business apps) with a "
         "single cloud-based platform that handles sales, purchases, inventory, accounting, "
         "payroll, and compliance. The mission is to make professional-grade business "
         "management accessible to every small business owner in India, regardless of "
@@ -448,7 +448,7 @@ def generate_blueprint():
     add_bullet(doc, "Bank Reconciliation: Journal entry posting on reconcile/unreconcile")
     add_bullet(doc, "COGS/Inventory Relief: Dr COGS / Cr Inventory on sale (currently not journaled)")
     add_bullet(doc, "Partial Payment GL: Split Dr Debtor/Dr Cash for partial-payment credit sales")
-    add_bullet(doc, "Tally Export: One-click export to Tally-compatible XML format")
+    add_bullet(doc, "Accounting XML Export: One-click export to a supported accounting XML format")
     add_bullet(doc, "Mobile App: React Native app for field staff attendance + order entry")
     add_bullet(doc, "WhatsApp Integration: Send invoices + receipts via WhatsApp Business API")
     add_bullet(doc, "Multi-currency: Support for USD, EUR, AED for export businesses")
