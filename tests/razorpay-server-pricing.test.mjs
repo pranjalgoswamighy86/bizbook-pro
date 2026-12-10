@@ -25,8 +25,8 @@ test('Razorpay verification recalculates gateway fee and GST from validated pric
 
 test('subscription pricing is checked against the approved plan table', () => {
   const route = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
-  assert.match(route, /basePrice !== plan\.discountAmount/)
-  assert.match(route, /allowedSurcharges\.includes\(surcharge\)/)
+  assert.match(route, /basePrice !== expectedBasePrice/)
+  assert.match(route, /\[0, expectedSurcharge\]\.includes\(surcharge\)/)
 })
 
 test('price validation completes before any paid entitlement update', () => {
