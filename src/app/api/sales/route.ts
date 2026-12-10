@@ -558,15 +558,72 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
       }
 
+      // Reject malformed numeric input instead of silently coercing it to zero.
+      // This prevents NaN, blank strings and negative amounts from reaching the
+      // accounting, payment and inventory side-effects below.
+      const numericSaleFields = [
+        'amountReceived', 'amountPaid', 'subtotal', 'gstAmount',
+        'totalAmount', 'upiAmount', 'discountPercent',
+      ] as const
+      for (const field of numericSaleFields) {
+        if (data[field] === undefined) continue
+        const rawValue = data[field]
+        if (rawValue === null || (typeof rawValue === 'string' && rawValue.trim() === '')) {
+          return NextResponse.json({ error: `Invalid numeric value for ${field}`, code: 'SALE_INVALID_NUMBER', field }, { status: 422 })
+        }
+        const parsed = typeof rawValue === 'number' ? rawValue : Number(rawValue)
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          return NextResponse.json({ error: `Invalid numeric value for ${field}; a finite non-negative number is required`, code: 'SALE_INVALID_NUMBER', field }, { status: 422 })
+        }
+        if (field === 'discountPercent' && parsed > 100) {
+          return NextResponse.json({ error: 'Discount percentage must be between 0 and 100', code: 'SALE_INVALID_DISCOUNT' }, { status: 422 })
+        }
+        data[field] = roundTo2(parsed)
+      }
+
+      // Validate replacement items before any database write. A string quantity
+      // such as "abc" previously passed the truthy/<= 0 checks and later became
+      // NaN during stock calculations.
+      if (data.items !== undefined) {
+        let parsedItems: unknown
+        try {
+          parsedItems = typeof data.items === 'string' ? JSON.parse(data.items) : data.items
+        } catch {
+          return NextResponse.json({ error: 'Sale items must contain valid JSON', code: 'SALE_INVALID_ITEMS' }, { status: 400 })
+        }
+        if (!Array.isArray(parsedItems)) {
+          return NextResponse.json({ error: 'Sale items must be an array', code: 'SALE_INVALID_ITEMS' }, { status: 422 })
+        }
+        for (let index = 0; index < parsedItems.length; index++) {
+          const item = parsedItems[index]
+          if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            return NextResponse.json({ error: `Invalid sale item at row ${index + 1}`, code: 'SALE_INVALID_ITEMS', index }, { status: 422 })
+          }
+          if (typeof item.name !== 'string' || !item.name.trim()) {
+            return NextResponse.json({ error: `Sale item name is required at row ${index + 1}`, code: 'SALE_INVALID_ITEMS', index }, { status: 422 })
+          }
+          const quantity = typeof item.qty === 'number' ? item.qty : (typeof item.qty === 'string' && item.qty.trim() !== '' ? Number(item.qty) : Number.NaN)
+          if (!Number.isFinite(quantity) || quantity <= 0) {
+            return NextResponse.json({ error: `Sale item quantity must be a finite number greater than zero at row ${index + 1}`, code: 'SALE_INVALID_ITEM_QUANTITY', index }, { status: 422 })
+          }
+          for (const field of ['rate', 'discount', 'amount', 'total'] as const) {
+            if (item[field] === undefined) continue
+            const rawValue = item[field]
+            const parsed = typeof rawValue === 'number' ? rawValue
+              : typeof rawValue === 'string' && rawValue.trim() !== '' ? Number(rawValue)
+              : Number.NaN
+            if (!Number.isFinite(parsed) || parsed < 0) {
+              return NextResponse.json({ error: `Sale item ${field} must be a finite non-negative number at row ${index + 1}`, code: 'SALE_INVALID_ITEMS', index, field }, { status: 422 })
+            }
+          }
+        }
+        if (Array.isArray(data.items)) data.items = JSON.stringify(data.items)
+      }
+
       const sanitize = (v: unknown, fallback = 0): number => {
         const n = typeof v === 'number' ? v : Number(v)
         return Number.isFinite(n) ? n : fallback
       }
-      if (data.amountReceived !== undefined) data.amountReceived = roundTo2(sanitize(data.amountReceived))
-      if (data.amountPaid !== undefined) data.amountPaid = roundTo2(sanitize(data.amountPaid))
-      if (data.subtotal !== undefined) data.subtotal = roundTo2(sanitize(data.subtotal))
-      if (data.gstAmount !== undefined) data.gstAmount = roundTo2(sanitize(data.gstAmount))
-      if (data.totalAmount !== undefined) data.totalAmount = roundTo2(sanitize(data.totalAmount))
 
       // ---- SECURITY PATCH v1: transaction + audit log ----
       // Read the authoritative old sale inside a serializable transaction. The
