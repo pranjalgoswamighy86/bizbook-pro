@@ -7,6 +7,7 @@ const INVENTORY_NON_NEGATIVE_FIELDS = ['purchasePrice', 'salePrice', 'mrp', 'ope
 function validateInventoryNumbers(input: Record<string, unknown>, fields: readonly string[]): string | null {
   for (const field of fields) {
     if (input[field] === undefined) continue
+    if ((typeof input[field] !== 'number' && typeof input[field] !== 'string') || (typeof input[field] === 'string' && input[field].trim() === '')) return `${field} must be a finite, non-negative number.`
     const value = Number(input[field])
     if (!Number.isFinite(value) || value < 0) return `${field} must be a finite, non-negative number.`
     if (field === 'gstRate' && value > 100) return 'gstRate must be between 0 and 100.'
@@ -26,7 +27,8 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       // v4.90: Whitelist allowed fields to prevent Prisma errors
-      const rawData = body.data || {}
+      const rawData = body.data
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Inventory item data is required.' }, { status: 400 })
       const data: Record<string, unknown> = { tenantId: access.tenantId }
       const numericError = validateInventoryNumbers(rawData, INVENTORY_NON_NEGATIVE_FIELDS)
       if (numericError) return NextResponse.json({ error: numericError }, { status: 400 })
@@ -37,7 +39,7 @@ export async function POST(req: NextRequest) {
           if (['purchasePrice', 'salePrice', 'mrp', 'openingStock', 'currentStock', 'minStock', 'gstRate'].includes(field)) {
             data[field] = Number(rawData[field]) || 0
           } else {
-            data[field] = rawData[field]
+            data[field] = field === 'name' ? String(rawData[field]).trim() : rawData[field]
           }
         }
       }
@@ -52,7 +54,7 @@ export async function POST(req: NextRequest) {
         const { rawDb } = await import('@/lib/db-soft-delete')
         // Case-insensitive dedup check
         const existingItems = await rawDb.inventoryItem.findMany({
-          where: { tenantId, isDeleted: false },
+          where: { tenantId: access.tenantId, isDeleted: false },
           select: { id: true, name: true },
         })
         const duplicate = existingItems.find(i => i.name.trim().toLowerCase() === itemName.toLowerCase())
@@ -80,6 +82,7 @@ export async function POST(req: NextRequest) {
       if (!id || !rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'A valid item ID and update data are required.' }, { status: 400 })
       const numericError = validateInventoryNumbers(rawData, INVENTORY_NON_NEGATIVE_FIELDS)
       if (numericError) return NextResponse.json({ error: numericError }, { status: 400 })
+      if (rawData.name !== undefined && (typeof rawData.name !== 'string' || !rawData.name.trim())) return NextResponse.json({ error: 'Item name cannot be empty.' }, { status: 400 })
       // v6.30.3: SECURITY FIX — verify the inventory item belongs to this
       // tenant before updating. Was: db.inventoryItem.update({ where: { id } })
       // with no tenant check → cross-tenant mutation hole. The findUnique
