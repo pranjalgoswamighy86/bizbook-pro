@@ -234,10 +234,13 @@ export async function POST(req: NextRequest) {
               where: { name: data.partyName, tenantId }
             })
             if (existingParty) {
-              await tx.party.update({
-                where: { id: existingParty.id },
-                data: { currentBalance: roundTo2(existingParty.currentBalance + amountDue) }
+              const partyUpdate = await tx.party.updateMany({
+                where: { id: existingParty.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { increment: amountDue } }
               })
+              if (partyUpdate.count !== 1) {
+                throw new Error('PURCHASE_LEDGER_CONFLICT: Supplier party changed during transaction')
+              }
             }
           }
         } catch (payableError) {
