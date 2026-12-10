@@ -187,7 +187,7 @@ export async function POST(req: NextRequest) {
           ? Math.max(Number(record.amountReceived ?? 0), Number(record.amountPaid ?? 0))
           : Number(record.amountPaid ?? 0)
         const outstanding = Math.max(0, Number(record.totalAmount) - paid)
-        if (outstanding <= 0.01) return null
+        if (outstanding <= 0.01 || bankAmount > outstanding + 0.01) return null
         const difference = Math.abs(outstanding - bankAmount)
         const ratio = difference / Math.max(outstanding, bankAmount, 1)
         let score = difference <= 1 ? 75 : ratio <= 0.1 ? 45 : ratio <= 0.25 ? 25 : 0
