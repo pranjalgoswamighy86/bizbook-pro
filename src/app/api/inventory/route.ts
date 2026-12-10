@@ -2,6 +2,19 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 
+const INVENTORY_NON_NEGATIVE_FIELDS = ['purchasePrice', 'salePrice', 'mrp', 'openingStock', 'currentStock', 'minStock', 'gstRate', 'value'] as const
+
+function validateInventoryNumbers(input: Record<string, unknown>, fields: readonly string[]): string | null {
+  for (const field of fields) {
+    if (input[field] === undefined) continue
+    if ((typeof input[field] !== 'number' && typeof input[field] !== 'string') || (typeof input[field] === 'string' && input[field].trim() === '')) return `${field} must be a finite, non-negative number.`
+    const value = Number(input[field])
+    if (!Number.isFinite(value) || value < 0) return `${field} must be a finite, non-negative number.`
+    if (field === 'gstRate' && value > 100) return 'gstRate must be between 0 and 100.'
+  }
+  return null
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
@@ -14,15 +27,19 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       // v4.90: Whitelist allowed fields to prevent Prisma errors
-      const rawData = body.data || {}
-      const data: Record<string, unknown> = { tenantId }
+      const rawData = body.data
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Inventory item data is required.' }, { status: 400 })
+      const data: Record<string, unknown> = { tenantId: access.tenantId }
+      const numericError = validateInventoryNumbers(rawData, INVENTORY_NON_NEGATIVE_FIELDS)
+      if (numericError) return NextResponse.json({ error: numericError }, { status: 400 })
+      if (typeof rawData.name !== 'string' || !rawData.name.trim()) return NextResponse.json({ error: 'Item name is required.' }, { status: 400 })
       const allowedFields = ['name', 'sku', 'barcode', 'hsnCode', 'unit', 'category', 'brand', 'itemType', 'purchasePrice', 'salePrice', 'mrp', 'openingStock', 'currentStock', 'minStock', 'gstRate']
       for (const field of allowedFields) {
         if (rawData[field] !== undefined) {
           if (['purchasePrice', 'salePrice', 'mrp', 'openingStock', 'currentStock', 'minStock', 'gstRate'].includes(field)) {
             data[field] = Number(rawData[field]) || 0
           } else {
-            data[field] = rawData[field]
+            data[field] = field === 'name' ? String(rawData[field]).trim() : rawData[field]
           }
         }
       }
@@ -37,7 +54,7 @@ export async function POST(req: NextRequest) {
         const { rawDb } = await import('@/lib/db-soft-delete')
         // Case-insensitive dedup check
         const existingItems = await rawDb.inventoryItem.findMany({
-          where: { tenantId, isDeleted: false },
+          where: { tenantId: access.tenantId, isDeleted: false },
           select: { id: true, name: true },
         })
         const duplicate = existingItems.find(i => i.name.trim().toLowerCase() === itemName.toLowerCase())
@@ -62,6 +79,10 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { id, data: rawData } = body
+      if (!id || !rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'A valid item ID and update data are required.' }, { status: 400 })
+      const numericError = validateInventoryNumbers(rawData, INVENTORY_NON_NEGATIVE_FIELDS)
+      if (numericError) return NextResponse.json({ error: numericError }, { status: 400 })
+      if (rawData.name !== undefined && (typeof rawData.name !== 'string' || !rawData.name.trim())) return NextResponse.json({ error: 'Item name cannot be empty.' }, { status: 400 })
       // v6.30.3: SECURITY FIX — verify the inventory item belongs to this
       // tenant before updating. Was: db.inventoryItem.update({ where: { id } })
       // with no tenant check → cross-tenant mutation hole. The findUnique
@@ -81,7 +102,7 @@ export async function POST(req: NextRequest) {
           if (field === 'purchasePrice' || field === 'salePrice' || field === 'mrp' || field === 'openingStock' || field === 'currentStock' || field === 'minStock' || field === 'gstRate' || field === 'value') {
             data[field] = Number(rawData[field]) || 0
           } else {
-            data[field] = rawData[field]
+            data[field] = field === 'name' ? String(rawData[field]).trim() : rawData[field]
           }
         }
       }
@@ -95,7 +116,10 @@ export async function POST(req: NextRequest) {
         const price = data.purchasePrice !== undefined ? Number(data.purchasePrice) : existing.purchasePrice
         data.value = stock * price
       }
-      const item = await db.inventoryItem.update({ where: { id }, data: data as any })
+      const changed = await db.inventoryItem.updateMany({ where: { id, tenantId: access.tenantId, isDeleted: false }, data: data as any })
+      if (changed.count !== 1) return NextResponse.json({ error: 'Inventory item changed or is no longer available. Refresh and retry.' }, { status: 409 })
+      const item = await db.inventoryItem.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
+      if (!item) return NextResponse.json({ error: 'Inventory item not found' }, { status: 404 })
       return NextResponse.json({ item })
     }
 
@@ -125,7 +149,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { search, category, lowStock } = body
-      const where: Record<string, unknown> = { tenantId, isDeleted: false }
+      const where: Record<string, unknown> = { tenantId: access.tenantId, isDeleted: false }
       if (search) {
         where.OR = [
           { name: { contains: search, mode: 'insensitive' } },
@@ -137,17 +161,32 @@ export async function POST(req: NextRequest) {
         ]
       }
       if (category) where.category = category
-      if (lowStock) where.currentStock = { lte: 0 }
+      // Match the same threshold used by the inventory table: currentStock <= minStock.
+      // Prisma field references keep this comparison in PostgreSQL without loading every row.
 
-      // v4.176: Remove 100-item pagination limit — load ALL items
-      // Default: no limit (load all). If client specifies a limit, cap at 10000.
-      const page = Number(body.page) || 1
-      const limit = body.limit ? Math.min(Number(body.limit), 10000) : 10000
+      // Validate pagination before passing values to Prisma.
+      const rawPage = body.page === undefined ? 1 : Number(body.page)
+      const rawLimit = body.limit === undefined ? 10000 : Number(body.limit)
+      if (!Number.isSafeInteger(rawPage) || rawPage < 1 || !Number.isSafeInteger(rawLimit) || rawLimit < 1) {
+        return NextResponse.json({ error: 'Page and limit must be positive whole numbers.' }, { status: 400 })
+      }
+      const page = rawPage
+      const limit = Math.min(rawLimit, 10000)
       const skip = (page - 1) * limit
+      if (!Number.isSafeInteger(skip)) return NextResponse.json({ error: 'Requested inventory page is out of range.' }, { status: 400 })
       const items = await db.inventoryItem.findMany({ where, orderBy: { name: 'asc' }, take: limit, skip })
-      const totalValue = items.reduce((sum, i) => sum + i.value, 0)
-      const totalItems = await db.inventoryItem.count({ where })
-      const lowStockItems = await db.inventoryItem.count({ where: { ...where, currentStock: { lte: 0 } } })
+      // Inventory valuation is a report total, not a page subtotal.
+      const [valueAggregate, totalItems, lowStockItems] = await Promise.all([
+        db.inventoryItem.aggregate({ where, _sum: { value: true } }),
+        db.inventoryItem.count({ where }),
+        db.inventoryItem.count({
+          where: {
+            ...where,
+            currentStock: { lte: db.inventoryItem.fields.minStock },
+          },
+        }),
+      ])
+      const totalValue = valueAggregate._sum.value || 0
       return NextResponse.json({ items, totalValue, totalItems, lowStockItems, page, limit, hasMore: skip + items.length < totalItems })
     }
 

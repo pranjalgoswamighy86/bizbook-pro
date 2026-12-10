@@ -816,7 +816,7 @@ async function handleSearchQuery(req: NextRequest) {
 
   if (!searchResults || searchResults.includes('sales')) {
     const sales = await db.sale.findMany({
-      where: { tenantId, OR: [
+      where: { tenantId: auth.tenantId, isDeleted: false, OR: [
         { invoiceNumber: { contains: query, mode: 'insensitive' } },
         { partyName: { contains: query, mode: 'insensitive' } },
       ]},
@@ -828,7 +828,7 @@ async function handleSearchQuery(req: NextRequest) {
 
   if (!searchResults || searchResults.includes('purchases')) {
     const purchases = await db.purchase.findMany({
-      where: { tenantId, OR: [
+      where: { tenantId: auth.tenantId, isDeleted: false, OR: [
         { invoiceNumber: { contains: query, mode: 'insensitive' } },
         { partyName: { contains: query, mode: 'insensitive' } },
       ]},
@@ -840,7 +840,7 @@ async function handleSearchQuery(req: NextRequest) {
 
   if (!searchResults || searchResults.includes('inventory')) {
     const items = await db.inventoryItem.findMany({
-      where: { tenantId, name: { contains: query, mode: 'insensitive' } },
+      where: { tenantId: auth.tenantId, isDeleted: false, name: { contains: query, mode: 'insensitive' } },
       take: 5,
       select: { id: true, name: true, sku: true, currentStock: true, salePrice: true },
     })
@@ -849,7 +849,7 @@ async function handleSearchQuery(req: NextRequest) {
 
   if (!searchResults || searchResults.includes('parties')) {
     const parties = await db.party.findMany({
-      where: { tenantId, name: { contains: query, mode: 'insensitive' } },
+      where: { tenantId: auth.tenantId, isDeleted: false, name: { contains: query, mode: 'insensitive' } },
       take: 5,
       select: { id: true, name: true, phone: true, gstNumber: true },
     })
