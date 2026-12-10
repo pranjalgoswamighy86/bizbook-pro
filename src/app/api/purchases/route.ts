@@ -943,7 +943,9 @@ export async function POST(req: NextRequest) {
 
           // Reverse both supplier ledgers; omitting either leaves balances wrong.
           const isCash = purchase.partyName.trim().toLowerCase() === 'cash'
-          if (!isCash && purchase.paymentStatus !== 'PAID') {
+          // Reconcile the actual outstanding amount, not a potentially stale
+          // paymentStatus label on older purchase records.
+          if (!isCash) {
             const due = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
             if (due > 0) {
               const creditor = await tx.creditor.findFirst({
