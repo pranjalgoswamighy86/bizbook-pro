@@ -23,3 +23,9 @@ test('purchase supplier address and GST updates do not overwrite existing values
   assert.match(purchases, /address: data\.partyAddress \|\| undefined/)
   assert.match(purchases, /gstNumber: data\.partyGst \|\| undefined/)
 })
+
+test('purchase stock creation and deletion prefer exact item names before HSN fallback', () => {
+  assert.match(purchases, /const normalizedItemName = String\(item\.name\)\.trim\(\)\.toLowerCase\(\)[\s\S]{0,220}?allItems\.find\(i => i\.name\.trim\(\)\.toLowerCase\(\) === normalizedItemName\)[\s\S]{0,140}?\?\? \(item\.hsn \? allItems\.find\(i => i\.hsnCode === item\.hsn\)/)
+  assert.match(purchases, /const normalizedItemName = String\(item\.name\)\.trim\(\)\.toLowerCase\(\)[\s\S]{0,220}?inventoryRows\.find\(\(row\) => row\.name\.trim\(\)\.toLowerCase\(\) === normalizedItemName\)[\s\S]{0,140}?\?\? \(item\.hsn \? inventoryRows\.find\(\(row\) => row\.hsnCode === item\.hsn\)/)
+  assert.doesNotMatch(purchases, /\.find\(\w+ =>[\s\S]{0,180}?\.name\.toLowerCase\(\)[\s\S]{0,100}?\|\|[\s\S]{0,100}?\.hsnCode/)
+})
