@@ -38,11 +38,28 @@ test('purchase update uses exact normalized names before HSN fallback for revers
   assert.match(purchases, /updateInventoryCandidates\.push\(createdItem\)/)
 })
 
-test('metadata-only purchase updates leave existing inventory untouched', () => {
+test('purchase updates only reconcile stock when inventory-affecting item fields change', () => {
   const updateStart = purchases.indexOf("if (action === 'update')")
   const deleteStart = purchases.indexOf("if (action === 'delete')", updateStart)
   const updateBlock = purchases.slice(updateStart, deleteStart)
-  assert.ok(updateBlock.includes('if (oldPurchase && data.items !== undefined)'))
-  assert.ok(updateBlock.includes("const newItems = JSON.parse(data.items || '[]')"))
-  assert.ok(updateBlock.indexOf('if (oldPurchase && data.items !== undefined)') < updateBlock.indexOf('const oldItems = JSON.parse(oldPurchase.items || \'[]\')'))
+  assert.ok(updateBlock.includes('const inventoryItemsChanged = data.items !== undefined'))
+  assert.ok(updateBlock.includes('if (oldPurchase && inventoryItemsChanged)'))
+  assert.ok(updateBlock.includes('const parsePurchaseItems = (raw: unknown): any[] =>'))
+  assert.ok(updateBlock.includes('rate: roundTo2(sanitize(item?.rate))'))
+  assert.ok(updateBlock.includes('qty: roundTo2(sanitize(item?.qty))'))
+  assert.ok(updateBlock.includes("const oldItems = parsePurchaseItems(oldPurchase.items)"))
+  assert.ok(updateBlock.includes('const newItems = parsePurchaseItems(data.items)'))
+})
+
+test('purchase updates keep payment amount and status coherent', () => {
+  const updateStart = purchases.indexOf("if (action === 'update')")
+  const deleteStart = purchases.indexOf("if (action === 'delete')", updateStart)
+  const updateBlock = purchases.slice(updateStart, deleteStart)
+  assert.ok(updateBlock.includes("const requestedPaymentStatus = String(data.paymentStatus ?? oldPurchase.paymentStatus ?? 'UNPAID').trim().toUpperCase()"))
+  assert.ok(updateBlock.includes("!['UNPAID', 'PENDING', 'PARTIAL', 'PAID'].includes(requestedPaymentStatus)"))
+  assert.ok(updateBlock.includes("if (isCashPurchase || requestedPaymentStatus === 'PAID')"))
+  assert.ok(updateBlock.includes('data.amountPaid = effectiveTotalAmount'))
+  assert.ok(updateBlock.includes('effectiveAmountPaid < 0 || effectiveAmountPaid > effectiveTotalAmount'))
+  assert.ok(updateBlock.includes("? 'UNPAID'"))
+  assert.ok(updateBlock.includes(": 'PARTIAL')"))
 })
