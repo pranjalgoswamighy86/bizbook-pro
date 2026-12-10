@@ -9,10 +9,14 @@ test('inventory create and update reject non-finite and negative numeric values'
   assert.match(inventory, /Number\.isFinite\(value\) \|\| value < 0/)
   assert.match(inventory, /field === 'gstRate' && value > 100/)
   assert.match(inventory, /validateInventoryNumbers\(rawData, INVENTORY_NON_NEGATIVE_FIELDS\)/)
+  assert.match(inventory, /typeof input\[field\] === 'string' && input\[field\]\.trim\(\) === ''/)
+  assert.match(inventory, /Inventory item data is required/)
+  assert.match(inventory, /Item name cannot be empty/)
 })
 
 test('inventory writes use authenticated tenant scope and conditional update', () => {
   assert.match(inventory, /tenantId: access\.tenantId/)
+  assert.match(inventory, /where: \{ tenantId: access\.tenantId, isDeleted: false \}/)
   assert.match(inventory, /updateMany\(\{ where: \{ id, tenantId: access\.tenantId, isDeleted: false \}/)
 })
 
