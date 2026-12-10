@@ -690,7 +690,7 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
 
     const creditorsToFix = await prisma.creditor.findMany({
       where: { id: { in: Array.from(creditorIdsToFix) }, tenantId, isDeleted: false },
-      select: { id: true, name: true, openingBalance: true },
+      select: { id: true, name: true, openingBalance: true, currentBalance: true, version: true },
     })
 
     for (const creditor of creditorsToFix) {
@@ -759,9 +759,8 @@ export async function runRemediation(tenantId: string, dryRun = false): Promise<
             isDeleted: false,
             status: 'DUE',
             creditorId: null,
-            version: sp.version,
           },
-          data: { creditorId: creditor.id, version: { increment: 1 } },
+          data: { creditorId: creditor.id },
         })
         if (link.count !== 1) {
           throw new Error('Salary payment was already linked; retry the reconciliation')
