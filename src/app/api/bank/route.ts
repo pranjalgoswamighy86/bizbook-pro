@@ -101,10 +101,13 @@ export async function POST(req: NextRequest) {
 
           // 5. Verify amounts roughly match (within tolerance)
           const tolerance = 1.0
-          if (Math.abs(transaction.deposit - sale.totalAmount) > tolerance) {
+          const alreadyReceived = Number(sale.amountReceived ?? sale.amountPaid ?? 0)
+          const alreadyPaid = Number(sale.amountPaid ?? sale.amountReceived ?? 0)
+          const outstanding = Math.max(0, Number(sale.totalAmount) - Math.max(alreadyReceived, alreadyPaid))
+          if (transaction.deposit <= 0 || Math.abs(transaction.deposit - outstanding) > tolerance) {
             throw new ReconcileError(
               `Amount mismatch: bank deposit is ₹${transaction.deposit.toFixed(2)} ` +
-              `but sale total is ₹${sale.totalAmount.toFixed(2)}. ` +
+              `but the outstanding sale balance is ₹${outstanding.toFixed(2)}. ` +
               `Difference exceeds ₹${tolerance} tolerance.`,
               400
             )
@@ -124,9 +127,9 @@ export async function POST(req: NextRequest) {
           await tx.sale.update({
             where: { id: matchId },
             data: {
-              paymentStatus: 'RECEIVED',
-              amountReceived: sale.totalAmount,
-              amountPaid: sale.totalAmount,
+              paymentStatus: alreadyPaid + transaction.deposit >= sale.totalAmount - tolerance ? 'RECEIVED' : 'PARTIAL',
+              amountReceived: alreadyReceived + transaction.deposit,
+              amountPaid: alreadyPaid + transaction.deposit,
             },
           })
 
@@ -140,7 +143,7 @@ export async function POST(req: NextRequest) {
               data: {
                 currentBalance: Math.max(
                   0,
-                  debtor.currentBalance - sale.totalAmount
+                  debtor.currentBalance - transaction.deposit
                 ),
               },
             })
@@ -193,10 +196,12 @@ export async function POST(req: NextRequest) {
 
           // Verify amounts
           const tolerance = 1.0
-          if (Math.abs(transaction.withdrawal - purchase.totalAmount) > tolerance) {
+          const alreadyPaid = Number(purchase.amountPaid || 0)
+          const outstanding = Math.max(0, Number(purchase.totalAmount) - alreadyPaid)
+          if (transaction.withdrawal <= 0 || Math.abs(transaction.withdrawal - outstanding) > tolerance) {
             throw new ReconcileError(
               `Amount mismatch: bank withdrawal is ₹${transaction.withdrawal.toFixed(2)} ` +
-              `but purchase total is ₹${purchase.totalAmount.toFixed(2)}.`,
+              `but the outstanding purchase balance is ₹${outstanding.toFixed(2)}.`,
               400
             )
           }
@@ -215,8 +220,8 @@ export async function POST(req: NextRequest) {
           await tx.purchase.update({
             where: { id: matchId },
             data: {
-              paymentStatus: 'PAID',
-              amountPaid: purchase.totalAmount,
+              paymentStatus: alreadyPaid + transaction.withdrawal >= purchase.totalAmount - tolerance ? 'PAID' : 'PARTIAL',
+              amountPaid: alreadyPaid + transaction.withdrawal,
             },
           })
 
@@ -230,7 +235,7 @@ export async function POST(req: NextRequest) {
               data: {
                 currentBalance: Math.max(
                   0,
-                  creditor.currentBalance - purchase.totalAmount
+                  creditor.currentBalance - transaction.withdrawal
                 ),
               },
             })
@@ -300,9 +305,11 @@ export async function POST(req: NextRequest) {
             await tx.sale.update({
               where: { id: sale.id },
               data: {
-                paymentStatus: 'PENDING',
-                amountReceived: 0,
-                amountPaid: 0,
+                paymentStatus: Math.max(0, Number(sale.amountPaid ?? sale.amountReceived ?? 0) - transaction.deposit) <= 0
+                  ? 'PENDING'
+                  : (Number(sale.amountPaid ?? sale.amountReceived ?? 0) - transaction.deposit >= sale.totalAmount ? 'RECEIVED' : 'PARTIAL'),
+                amountReceived: Math.max(0, Number(sale.amountReceived ?? sale.amountPaid ?? 0) - transaction.deposit),
+                amountPaid: Math.max(0, Number(sale.amountPaid ?? sale.amountReceived ?? 0) - transaction.deposit),
               },
             })
             // Restore debtor balance
@@ -312,7 +319,7 @@ export async function POST(req: NextRequest) {
             if (debtor) {
               await tx.debtor.update({
                 where: { id: debtor.id },
-                data: { currentBalance: debtor.currentBalance + sale.totalAmount },
+                data: { currentBalance: debtor.currentBalance + transaction.deposit },
               })
             }
           }
@@ -323,8 +330,10 @@ export async function POST(req: NextRequest) {
             await tx.purchase.update({
               where: { id: purchase.id },
               data: {
-                paymentStatus: 'UNPAID',
-                amountPaid: 0,
+                paymentStatus: Math.max(0, Number(purchase.amountPaid || 0) - transaction.withdrawal) <= 0
+                  ? 'UNPAID'
+                  : (Number(purchase.amountPaid || 0) - transaction.withdrawal >= purchase.totalAmount ? 'PAID' : 'PARTIAL'),
+                amountPaid: Math.max(0, Number(purchase.amountPaid || 0) - transaction.withdrawal),
               },
             })
             const creditor = await tx.creditor.findFirst({
@@ -333,7 +342,7 @@ export async function POST(req: NextRequest) {
             if (creditor) {
               await tx.creditor.update({
                 where: { id: creditor.id },
-                data: { currentBalance: creditor.currentBalance + purchase.totalAmount },
+                data: { currentBalance: creditor.currentBalance + transaction.withdrawal },
               })
             }
           }
