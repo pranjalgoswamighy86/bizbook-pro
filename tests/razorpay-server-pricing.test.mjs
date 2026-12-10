@@ -38,3 +38,57 @@ test('price validation completes before any paid entitlement update', () => {
   assert.ok(extraIdCredit > validationEnd, 'Extra-ID credit must happen after validation')
   assert.ok(planCredit > validationEnd, 'subscription credit must happen after validation')
 })
+
+
+test('subscription plan discount is reduced by 20% for every plan', () => {
+  const plans = readFileSync('src/lib/subscription-plans.ts', 'utf8')
+  const expected = [
+    { hours: 50, mrp: 749, discount: 64, finalPrice: 269.64 },
+    { hours: 100, mrp: 1449, discount: 68, finalPrice: 463.68 },
+    { hours: 200, mrp: 2849, discount: 72, finalPrice: 797.72 },
+    { hours: 500, mrp: 7049, discount: 74.4, finalPrice: 1804.54 },
+    { hours: 1000, mrp: 14049, discount: 76.8, finalPrice: 3259.37 },
+  ]
+  for (const plan of expected) {
+    const block = plans.slice(plans.indexOf(`hours: ${plan.hours},`))
+    assert.ok(block.includes(`mrp: ${plan.mrp},`))
+    assert.ok(block.includes(`discountPercent: ${plan.discount},`))
+    assert.ok(block.includes(`finalPrice: ${plan.finalPrice},`))
+    const calculated = Math.round((plan.mrp * (1 - plan.discount / 100) + Number.EPSILON) * 100) / 100
+    assert.equal(plan.finalPrice, calculated, `plan ${plan.hours}h must match the reduced discount`)
+  }
+})
+
+test('subscription display and Razorpay use one shared server-side pricing source', () => {
+  const subscription = readFileSync('src/app/api/subscription/route.ts', 'utf8')
+  const razorpay = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
+  const ui = readFileSync('src/components/modules/subscription.tsx', 'utf8')
+  assert.match(subscription, /SUBSCRIPTION_PLANS as PLANS/)
+  assert.match(razorpay, /SUBSCRIPTION_PLANS_BY_HOURS as PLANS/)
+  assert.match(razorpay, /const basePrice = plan\.finalPrice/)
+  assert.match(razorpay, /calculateSubscriptionSurcharge\(basePrice, hasExtraUsers\)/)
+  assert.match(ui, /const finalPrice = plan\.finalPrice/)
+})
+
+test('subscription checkout stores the true discount percentage and final base price', () => {
+  const razorpay = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
+  assert.ok((razorpay.match(/discountPercent: plan\.discountPercent/g) || []).length >= 3)
+  assert.ok(razorpay.includes('discountAmount: plan.finalPrice'))
+  assert.doesNotMatch(razorpay, /Math\.round\(\(plan\.discountAmount \/ plan\.mrp\) \* 100\)/)
+})
+
+test('old pending checkout orders remain verifiable after the subscription price change', () => {
+  const razorpay = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
+  assert.match(razorpay, /const LEGACY_PLAN_BASE_PRICES/)
+  assert.match(razorpay, /const isLegacyOrder = !pricingVersion/)
+  assert.match(razorpay, /const expectedBasePrice = isLegacyOrder/)
+  assert.match(razorpay, /pricingVersion: SUBSCRIPTION_PRICING_VERSION/)
+})
+
+test('subscription surcharge is rounded to paise identically for checkout and verification', () => {
+  const pricing = readFileSync('src/lib/subscription-plans.ts', 'utf8')
+  const razorpay = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
+  assert.match(pricing, /Math\.round\(\(amount \+ Number\.EPSILON\) \* 100\) \/ 100/)
+  assert.match(pricing, /roundSubscriptionPrice\(finalPrice \* 0\.15\)/)
+  assert.ok((razorpay.match(/calculateSubscriptionSurcharge\(/g) || []).length >= 2)
+})
