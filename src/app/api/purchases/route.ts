@@ -747,9 +747,17 @@ export async function POST(req: NextRequest) {
           include: { lines: true },
         })
         for (const originalPurchaseJE of originalPurchaseJEs) {
+          // Prisma descriptions are nullable; normalize them to the balance
+          // helper's input type before validating the historical journal entry.
+          const originalLines = originalPurchaseJE.lines.map((line: any) => ({
+            accountId: line.accountId,
+            debit: line.debit,
+            credit: line.credit,
+            description: line.description ?? undefined,
+          }))
           // Refuse to compound historical imbalance. A reversal must itself be balanced.
-          assertJEBalance(originalPurchaseJE.lines, `Purchase UPDATE original JE ${originalPurchaseJE.id}`)
-          const reversalLines = originalPurchaseJE.lines.map((l: any) => ({
+          assertJEBalance(originalLines, `Purchase UPDATE original JE ${originalPurchaseJE.id}`)
+          const reversalLines = originalLines.map((l: any) => ({
             accountId: l.accountId,
             debit: l.credit,
             credit: l.debit,
@@ -980,8 +988,16 @@ export async function POST(req: NextRequest) {
             include: { lines: true },
           })
           for (const originalJE of originalJEs) {
-            assertJEBalance(originalJE.lines, `Purchase DELETE original JE ${originalJE.id}`)
-            const reversalLines = originalJE.lines.map((line: any) => ({
+            // Normalize nullable Prisma descriptions before passing lines to the
+            // shared balance validator.
+            const originalLines = originalJE.lines.map((line: any) => ({
+              accountId: line.accountId,
+              debit: line.debit,
+              credit: line.credit,
+              description: line.description ?? undefined,
+            }))
+            assertJEBalance(originalLines, `Purchase DELETE original JE ${originalJE.id}`)
+            const reversalLines = originalLines.map((line: any) => ({
               accountId: line.accountId,
               debit: line.credit,
               credit: line.debit,
