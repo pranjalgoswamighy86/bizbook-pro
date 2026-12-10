@@ -71,7 +71,10 @@ export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
 ]
 
 export const SUBSCRIPTION_PLANS_BY_HOURS: Readonly<Record<number, SubscriptionPlan>> =
-  Object.freeze(Object.fromEntries(SUBSCRIPTION_PLANS.map(plan => [plan.hours, plan])))
+  Object.freeze(SUBSCRIPTION_PLANS.reduce<Record<number, SubscriptionPlan>>((lookup, plan) => {
+    lookup[plan.hours] = plan
+    return lookup
+  }, {}))
 
 export function roundSubscriptionPrice(amount: number): number {
   return Math.round((amount + Number.EPSILON) * 100) / 100
