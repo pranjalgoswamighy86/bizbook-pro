@@ -121,11 +121,11 @@ export async function POST(req: NextRequest) {
         for (const item of items) {
           if (!item.name || !item.qty || item.qty <= 0) continue
 
-          // Preserve the existing name-first / HSN fallback matching behavior.
-          const existingItem = allItems.find(i =>
-            i.name.toLowerCase() === item.name.toLowerCase() ||
-            (item.hsn && i.hsnCode === item.hsn)
-          )
+          // Match an exact item name first. HSN is only a fallback because
+          // multiple products can legitimately share the same HSN classification.
+          const normalizedItemName = String(item.name).trim().toLowerCase()
+          const existingItem = allItems.find(i => i.name.trim().toLowerCase() === normalizedItemName)
+            ?? (item.hsn ? allItems.find(i => i.hsnCode === item.hsn) : undefined)
 
           if (existingItem) {
             // Update existing item: add stock, update purchase price
@@ -798,10 +798,11 @@ export async function POST(req: NextRequest) {
           for (const item of items) {
             const quantity = Number(item?.qty)
             if (!item?.name || !Number.isFinite(quantity) || quantity <= 0) continue
-            const inventoryItem = inventoryRows.find((row) =>
-              row.name.toLowerCase() === String(item.name).toLowerCase() ||
-              (item.hsn && row.hsnCode === item.hsn)
-            )
+            // Keep deletion aligned with purchase creation: exact name first,
+            // then HSN fallback only when no exact name exists.
+            const normalizedItemName = String(item.name).trim().toLowerCase()
+            const inventoryItem = inventoryRows.find((row) => row.name.trim().toLowerCase() === normalizedItemName)
+              ?? (item.hsn ? inventoryRows.find((row) => row.hsnCode === item.hsn) : undefined)
             if (!inventoryItem) {
               throw new Error(`PURCHASE_DELETE_INVENTORY_MISSING: ${item.name}`)
             }
