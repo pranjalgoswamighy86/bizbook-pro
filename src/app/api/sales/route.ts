@@ -688,7 +688,7 @@ export async function POST(req: NextRequest) {
             // v4.159: If this was a FINISHED_PRODUCT, also restore the raw materials that were consumed via BOM
             if (existingItem.itemType === 'FINISHED_PRODUCT') {
               const product = await tx.product.findFirst({
-                where: { name: { equals: item.name }, tenantId: access.tenantId },
+                where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
                 include: { ingredients: true },
               })
               if (product && product.ingredients.length > 0) {
@@ -698,21 +698,40 @@ export async function POST(req: NextRequest) {
                   })
                   if (!rawItem) throw new Error(`SALE_BOM_INVENTORY_MISSING: ingredient ${ingredient.inventoryItemId} is missing or unavailable in this tenant`)
                   {
-                    const restoreQty = ingredient.quantity * (item.qty || 0)
-                    const newRawStock = rawItem.currentStock + restoreQty
+                    const restoreQty = ingredient.quantity * Number(item.qty)
+                    if (!Number.isFinite(restoreQty) || restoreQty <= 0) throw new Error(`SALE_INVENTORY_MISSING: Invalid stored BOM quantity for "${rawItem.name}"`)
+                    const restored = await tx.inventoryItem.updateMany({
+                      where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false },
+                      data: { currentStock: { increment: restoreQty } },
+                    })
+                    if (restored.count !== 1) throw new Error(`SALE_INVENTORY_MISSING: Cannot restore BOM ingredient "${rawItem.name}"`)
+                    const restoredRaw = await tx.inventoryItem.findFirst({
+                      where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false },
+                    })
+                    if (!restoredRaw) throw new Error(`SALE_INVENTORY_MISSING: BOM ingredient "${rawItem.name}" disappeared during restoration`)
                     await tx.inventoryItem.update({
-                      where: { id: rawItem.id },
-                      data: { currentStock: newRawStock, value: roundTo2(newRawStock * rawItem.purchasePrice) },
+                      where: { id: restoredRaw.id },
+                      data: { value: roundTo2(restoredRaw.currentStock * restoredRaw.purchasePrice) },
                     })
                   }
                 }
               }
             }
             // Restore the finished product / raw material itself
-            const newStock = existingItem.currentStock + (item.qty || 0)
+            const restoreQty = Number(item.qty)
+            if (!Number.isFinite(restoreQty) || restoreQty <= 0) throw new Error(`SALE_INVENTORY_MISSING: Invalid stored quantity for "${existingItem.name}"`)
+            const restored = await tx.inventoryItem.updateMany({
+              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+              data: { currentStock: { increment: restoreQty } },
+            })
+            if (restored.count !== 1) throw new Error(`SALE_INVENTORY_MISSING: Cannot restore stock for "${existingItem.name}"`)
+            const restoredItem = await tx.inventoryItem.findFirst({
+              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (!restoredItem) throw new Error(`SALE_INVENTORY_MISSING: Inventory item "${existingItem.name}" disappeared during restoration`)
             await tx.inventoryItem.update({
-              where: { id: existingItem.id },
-              data: { currentStock: newStock, value: roundTo2(newStock * existingItem.purchasePrice) },
+              where: { id: restoredItem.id },
+              data: { value: roundTo2(restoredItem.currentStock * restoredItem.purchasePrice) },
             })
           }
         }
@@ -740,29 +759,41 @@ export async function POST(req: NextRequest) {
                   })
                   if (!rawItem) throw new Error(`SALE_BOM_INVENTORY_MISSING: ingredient ${ingredient.inventoryItemId} is missing or unavailable in this tenant`)
                   {
-                    const consumeQty = ingredient.quantity * (item.qty || 0)
-                    const newRawStock = rawItem.currentStock - consumeQty
-                    if (newRawStock < 0) {
-                      throw new Error(`CRITICAL_BLOCK_422: Insufficient raw material "${rawItem.name}" for BOM. Need ${consumeQty}, have ${rawItem.currentStock}`)
-                    }
+                    const consumeQty = ingredient.quantity * Number(item.qty)
+                    if (!Number.isFinite(consumeQty) || consumeQty <= 0) throw new Error(`CRITICAL_BLOCK_422: Invalid BOM quantity for ingredient "${rawItem.name}"`)
+                    const consumed = await tx.inventoryItem.updateMany({
+                      where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: consumeQty } },
+                      data: { currentStock: { decrement: consumeQty } },
+                    })
+                    if (consumed.count !== 1) throw new Error(`CRITICAL_BLOCK_422: Insufficient raw material "${rawItem.name}" for BOM. Requested: ${consumeQty}, available: ${rawItem.currentStock}`)
+                    const consumedRaw = await tx.inventoryItem.findFirst({
+                      where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false },
+                    })
+                    if (!consumedRaw) throw new Error(`SALE_BOM_INVENTORY_MISSING: ingredient "${rawItem.name}" disappeared during sale update`)
                     await tx.inventoryItem.update({
-                      where: { id: rawItem.id },
-                      data: { currentStock: newRawStock, value: roundTo2(newRawStock * rawItem.purchasePrice) },
+                      where: { id: consumedRaw.id },
+                      data: { value: roundTo2(consumedRaw.currentStock * consumedRaw.purchasePrice) },
                     })
                   }
                 }
               }
             }
             // Deduct the finished product / raw material itself
-            const newStock = existingItem.currentStock - (item.qty || 0)
-            if (newStock < 0) {
-              throw new Error(`CRITICAL_BLOCK_422: Insufficient stock for "${item.name}". Need ${item.qty}, have ${existingItem.currentStock}`)
-            }
+            const consumeQty = Number(item.qty)
+            if (!Number.isFinite(consumeQty) || consumeQty <= 0) throw new Error(`CRITICAL_BLOCK_422: Invalid sale quantity for "${item.name}"`)
+            const consumed = await tx.inventoryItem.updateMany({
+              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: consumeQty } },
+              data: { currentStock: { decrement: consumeQty } },
+            })
+            if (consumed.count !== 1) throw new Error(`CRITICAL_BLOCK_422: Insufficient stock for "${item.name}". Requested: ${consumeQty}, available: ${existingItem.currentStock}`)
+            const consumedItem = await tx.inventoryItem.findFirst({
+              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (!consumedItem) throw new Error(`SALE_INVENTORY_MISSING: Inventory item "${item.name}" disappeared during sale update`)
             await tx.inventoryItem.update({
-              where: { id: existingItem.id },
+              where: { id: consumedItem.id },
               data: {
-                currentStock: newStock,
-                value: roundTo2(newStock * existingItem.purchasePrice),
+                value: roundTo2(consumedItem.currentStock * consumedItem.purchasePrice),
                 ...(item.rate && item.rate > 0 ? { salePrice: roundTo2(item.rate) } : {}),
               },
             })
