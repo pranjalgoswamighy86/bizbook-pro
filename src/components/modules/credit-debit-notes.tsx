@@ -9,17 +9,11 @@
  * - Debit Note: Issued by buyer to seller when reversing a purchase
  *   (e.g., goods returned to supplier, price adjustment)
  *
- * Per GST Rule: Once a tax invoice is issued, it cannot be cancelled
- * after 24 hours. A Credit Note (for sales) or Debit Note (for
- * purchases) must be issued instead.
- *
  * This module:
  * 1. Lists all sales/purchases that can be reversed
- * 2. Shows which ones are within 24 hours (can be edited/deleted)
- *    vs. beyond 24 hours (must issue Credit/Debit Note)
- * 3. Generates Credit/Debit Notes with proper GST formatting
- * 4. Links the note to the original invoice
- * 5. Creates accounting entries (reverses original journal entries)
+ * 2. Shows source invoices for review; it does not decide statutory eligibility
+ * 3. Prints a non-posting draft linked visually to the original invoice
+ * 4. Does NOT create a legal note record or post accounting, stock, or GST changes
  */
 
 import { useState, useEffect, useCallback } from 'react'
@@ -31,7 +25,7 @@ import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatCurrency, formatDate } from '@/lib/formulas'
-import { ArrowRightLeft, FileText, Clock, CheckCircle2, AlertCircle, Printer } from 'lucide-react'
+import { ArrowRightLeft, FileText, CheckCircle2, AlertCircle } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { authFetch } from '@/lib/auth-fetch'
 
@@ -47,6 +41,19 @@ interface SaleRecord {
   einvoiceStatus: string
   einvoiceIrn: string | null
 }
+
+// Escape user-controlled values before inserting them into the printable HTML document.
+const escapeHtml = (value: unknown): string =>
+  String(value ?? '').replace(/[&<>"']/g, (char) => {
+    const entities: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    }
+    return entities[char] || char
+  })
 
 interface PurchaseRecord {
   id: string
@@ -99,17 +106,9 @@ export function CreditDebitNotes() {
 
   useEffect(() => { loadData() }, [loadData])
 
-  // Check if an invoice is within 24 hours (can still be edited/deleted)
-  const isWithin24Hours = (dateStr: string): boolean => {
-    const invoiceDate = new Date(dateStr)
-    const now = new Date()
-    const hoursDiff = (now.getTime() - invoiceDate.getTime()) / (1000 * 60 * 60)
-    return hoursDiff < 24
-  }
-
   const handleGenerateCreditNote = (sale: SaleRecord) => {
     // Generate a printable Credit Note
-    const noteNumber = `CN-${sale.invoiceNumber}`
+    const noteNumber = `DRAFT-CN-${escapeHtml(sale.invoiceNumber)}`
     const printWindow = window.open('', '_blank', 'width=800,height=600')
     if (!printWindow) return
 
@@ -117,7 +116,7 @@ export function CreditDebitNotes() {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Credit Note - ${noteNumber}</title>
+        <title>Draft Credit Note - ${noteNumber}</title>
         <style>
           body { font-family: Arial, sans-serif; padding: 20px; max-width: 800px; margin: 0 auto; }
           .header { text-align: center; border-bottom: 2px solid #333; padding-bottom: 10px; margin-bottom: 20px; }
@@ -134,38 +133,38 @@ export function CreditDebitNotes() {
       </head>
       <body>
         <div class="header">
-          <div class="title">CREDIT NOTE</div>
-          <div>${tenant?.name || ''}</div>
-          ${tenant?.gstNumber ? `<div>GSTIN: ${tenant.gstNumber}</div>` : ''}
+          <div class="title">DRAFT CREDIT NOTE — NOT POSTED</div>
+          <div>${escapeHtml(tenant?.name)}</div>
+          ${tenant?.gstNumber ? `<div>GSTIN: ${escapeHtml(tenant.gstNumber)}</div>` : ''}
         </div>
         <div class="info">
           <span><strong>Credit Note No:</strong> ${noteNumber}</span>
           <span><strong>Date:</strong> ${formatDate(new Date())}</span>
         </div>
         <div class="info">
-          <span><strong>Original Invoice:</strong> ${sale.invoiceNumber}</span>
+          <span><strong>Original Invoice:</strong> ${escapeHtml(sale.invoiceNumber)}</span>
           <span><strong>Invoice Date:</strong> ${formatDate(sale.date)}</span>
         </div>
         <div class="info">
-          <span><strong>Party:</strong> ${sale.partyName}</span>
-          ${sale.partyGst ? `<span><strong>Party GST:</strong> ${sale.partyGst}</span>` : ''}
+          <span><strong>Party:</strong> ${escapeHtml(sale.partyName)}</span>
+          ${sale.partyGst ? `<span><strong>Party GST:</strong> ${escapeHtml(sale.partyGst)}</span>` : ''}
         </div>
         <div class="reason">
-          <strong>Reason:</strong> Reversal of Sale Invoice ${sale.invoiceNumber} (per GST Section 34 — Credit Note for return/revision)
+          <strong>Reason:</strong> Draft for review in relation to original invoice ${escapeHtml(sale.invoiceNumber)}. Confirm the reason and tax treatment before statutory issuance.
         </div>
         <table>
           <thead>
             <tr><th>Description</th><th>Original Amount</th><th>Reversed Amount</th></tr>
           </thead>
           <tbody>
-            <tr><td>Sale Reversal (Invoice ${sale.invoiceNumber})</td><td>₹${sale.totalAmount.toFixed(2)}</td><td>₹${sale.totalAmount.toFixed(2)}</td></tr>
-            <tr><td>GST Reversed</td><td>₹${sale.gstAmount.toFixed(2)}</td><td>₹${sale.gstAmount.toFixed(2)}</td></tr>
+            <tr><td>Invoice value (inclusive of GST)</td><td>₹${sale.totalAmount.toFixed(2)}</td><td>₹${sale.totalAmount.toFixed(2)}</td></tr>
+            <tr><td>GST component (informational; included above)</td><td>₹${sale.gstAmount.toFixed(2)}</td><td>₹${sale.gstAmount.toFixed(2)}</td></tr>
           </tbody>
         </table>
         <div class="total">Total Credit: ₹${sale.totalAmount.toFixed(2)}</div>
         <div class="footer">
-          <p>This Credit Note is issued as per GST Section 34. The original tax invoice ${sale.invoiceNumber} cannot be cancelled after 24 hours.</p>
-          <p>${sale.einvoiceIrn ? `Original IRN: ${sale.einvoiceIrn}` : ''}</p>
+          <p>This is a printable draft only. It is not a statutory credit note and has not changed any accounting, inventory, GST, or IRP records.</p>
+          <p>${sale.einvoiceIrn ? `Original IRN: ${escapeHtml(sale.einvoiceIrn)}` : ''}</p>
           <br>
           <p>Authorised Signatory: _______________</p>
         </div>
@@ -176,14 +175,14 @@ export function CreditDebitNotes() {
     printWindow.document.close()
 
     toast({
-      title: 'Credit Note Generated',
-      description: `${noteNumber} for invoice ${sale.invoiceNumber}. Print and save for your records.`,
+      title: 'Credit note draft printed',
+      description: `${noteNumber} is only a printable draft. No accounting, stock, party-balance, GST-return, or IRP transaction was posted.`,
       duration: 8000,
     })
   }
 
   const handleGenerateDebitNote = (purchase: PurchaseRecord) => {
-    const noteNumber = `DN-${purchase.invoiceNumber}`
+    const noteNumber = `DRAFT-DN-${escapeHtml(purchase.invoiceNumber)}`
     const printWindow = window.open('', '_blank', 'width=800,height=600')
     if (!printWindow) return
 
@@ -191,7 +190,7 @@ export function CreditDebitNotes() {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Debit Note - ${noteNumber}</title>
+        <title>Draft Debit Note - ${noteNumber}</title>
         <style>
           body { font-family: Arial, sans-serif; padding: 20px; max-width: 800px; margin: 0 auto; }
           .header { text-align: center; border-bottom: 2px solid #333; padding-bottom: 10px; margin-bottom: 20px; }
@@ -208,37 +207,37 @@ export function CreditDebitNotes() {
       </head>
       <body>
         <div class="header">
-          <div class="title">DEBIT NOTE</div>
-          <div>${tenant?.name || ''}</div>
-          ${tenant?.gstNumber ? `<div>GSTIN: ${tenant.gstNumber}</div>` : ''}
+          <div class="title">DRAFT DEBIT NOTE — NOT POSTED</div>
+          <div>${escapeHtml(tenant?.name)}</div>
+          ${tenant?.gstNumber ? `<div>GSTIN: ${escapeHtml(tenant.gstNumber)}</div>` : ''}
         </div>
         <div class="info">
           <span><strong>Debit Note No:</strong> ${noteNumber}</span>
           <span><strong>Date:</strong> ${formatDate(new Date())}</span>
         </div>
         <div class="info">
-          <span><strong>Original Invoice:</strong> ${purchase.invoiceNumber}</span>
+          <span><strong>Original Invoice:</strong> ${escapeHtml(purchase.invoiceNumber)}</span>
           <span><strong>Invoice Date:</strong> ${formatDate(purchase.date)}</span>
         </div>
         <div class="info">
-          <span><strong>Supplier:</strong> ${purchase.partyName}</span>
-          ${purchase.partyGst ? `<span><strong>Supplier GST:</strong> ${purchase.partyGst}</span>` : ''}
+          <span><strong>Supplier:</strong> ${escapeHtml(purchase.partyName)}</span>
+          ${purchase.partyGst ? `<span><strong>Supplier GST:</strong> ${escapeHtml(purchase.partyGst)}</span>` : ''}
         </div>
         <div class="reason">
-          <strong>Reason:</strong> Reversal of Purchase Invoice ${purchase.invoiceNumber} (goods returned / price adjustment)
+          <strong>Reason:</strong> Draft for review in relation to original invoice ${escapeHtml(purchase.invoiceNumber)}. Confirm the reason and tax treatment before statutory issuance.
         </div>
         <table>
           <thead>
             <tr><th>Description</th><th>Original Amount</th><th>Reversed Amount</th></tr>
           </thead>
           <tbody>
-            <tr><td>Purchase Reversal (Invoice ${purchase.invoiceNumber})</td><td>₹${purchase.totalAmount.toFixed(2)}</td><td>₹${purchase.totalAmount.toFixed(2)}</td></tr>
-            <tr><td>GST Reversed (ITC)</td><td>₹${purchase.gstAmount.toFixed(2)}</td><td>₹${purchase.gstAmount.toFixed(2)}</td></tr>
+            <tr><td>Invoice value (inclusive of GST)</td><td>₹${purchase.totalAmount.toFixed(2)}</td><td>₹${purchase.totalAmount.toFixed(2)}</td></tr>
+            <tr><td>GST component (informational; included above)</td><td>₹${purchase.gstAmount.toFixed(2)}</td><td>₹${purchase.gstAmount.toFixed(2)}</td></tr>
           </tbody>
         </table>
         <div class="total">Total Debit: ₹${purchase.totalAmount.toFixed(2)}</div>
         <div class="footer">
-          <p>This Debit Note is issued for reversal of purchase. Input Tax Credit (ITC) will be reversed accordingly.</p>
+          <p>This is a printable draft only. It is not a statutory debit note and has not changed any accounting, inventory, GST, or supplier records.</p>
           <br>
           <p>Authorised Signatory: _______________</p>
         </div>
@@ -249,8 +248,8 @@ export function CreditDebitNotes() {
     printWindow.document.close()
 
     toast({
-      title: 'Debit Note Generated',
-      description: `${noteNumber} for invoice ${purchase.invoiceNumber}. Print and save for your records.`,
+      title: 'Debit note draft printed',
+      description: `${noteNumber} is only a printable draft. No accounting, stock, party-balance, GST-return, or IRP transaction was posted.`,
       duration: 8000,
     })
   }
@@ -265,7 +264,7 @@ export function CreditDebitNotes() {
             <AlertCircle className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
             <div className="text-sm text-amber-800 dark:text-amber-300 space-y-1">
               <p className="font-semibold">GST Rule — Credit/Debit Notes (Section 34)</p>
-              <p>Once a tax invoice is issued, it <strong>cannot be cancelled after 24 hours</strong>. To reverse a sale, issue a <strong>Credit Note</strong>. To reverse a purchase, issue a <strong>Debit Note</strong>. Invoices within 24 hours can still be edited/deleted directly from the Sale/Purchase Register.</p>
+              <p>This screen prints draft documents only. It does not issue or record a statutory credit/debit note and does not reverse journal entries, stock, party balances, GST returns, or e-invoice records. IRP cancellation eligibility is separate from GST credit/debit-note requirements; verify the applicable rules and acknowledgement details before acting.</p>
             </div>
           </div>
         </div>
@@ -306,7 +305,6 @@ export function CreditDebitNotes() {
                       </TableHeader>
                       <TableBody>
                         {sales.map((s) => {
-                          const within24h = isWithin24Hours(s.date)
                           return (
                             <TableRow key={s.id}>
                               <TableCell className="font-medium">{s.invoiceNumber}</TableCell>
@@ -315,15 +313,7 @@ export function CreditDebitNotes() {
                               <TableCell className="text-right">{formatCurrency(s.totalAmount, tenant?.currency)}</TableCell>
                               <TableCell className="text-right">{formatCurrency(s.gstAmount, tenant?.currency)}</TableCell>
                               <TableCell>
-                                {within24h ? (
-                                  <Badge className="bg-emerald-100 text-emerald-700 text-xs">
-                                    <Clock className="h-3 w-3 mr-1" /> Editable
-                                  </Badge>
-                                ) : (
-                                  <Badge className="bg-rose-100 text-rose-700 text-xs">
-                                    <AlertCircle className="h-3 w-3 mr-1" /> Needs Credit Note
-                                  </Badge>
-                                )}
+                                <Badge variant="outline" className="text-xs">Draft only — not posted</Badge>
                                 {s.einvoiceStatus === 'GENERATED' && (
                                   <Badge className="bg-blue-100 text-blue-700 text-xs ml-1">E-Invoice ✓</Badge>
                                 )}
@@ -336,7 +326,7 @@ export function CreditDebitNotes() {
                                   onClick={() => handleGenerateCreditNote(s)}
                                 >
                                   <FileText className="h-3.5 w-3.5 mr-1" />
-                                  Credit Note
+                                  Print draft
                                 </Button>
                               </TableCell>
                             </TableRow>
@@ -374,7 +364,6 @@ export function CreditDebitNotes() {
                       </TableHeader>
                       <TableBody>
                         {purchases.map((p) => {
-                          const within24h = isWithin24Hours(p.date)
                           return (
                             <TableRow key={p.id}>
                               <TableCell className="font-medium">{p.invoiceNumber}</TableCell>
@@ -383,15 +372,7 @@ export function CreditDebitNotes() {
                               <TableCell className="text-right">{formatCurrency(p.totalAmount, tenant?.currency)}</TableCell>
                               <TableCell className="text-right">{formatCurrency(p.gstAmount, tenant?.currency)}</TableCell>
                               <TableCell>
-                                {within24h ? (
-                                  <Badge className="bg-emerald-100 text-emerald-700 text-xs">
-                                    <Clock className="h-3 w-3 mr-1" /> Editable
-                                  </Badge>
-                                ) : (
-                                  <Badge className="bg-blue-100 text-blue-700 text-xs">
-                                    <AlertCircle className="h-3 w-3 mr-1" /> Needs Debit Note
-                                  </Badge>
-                                )}
+                                <Badge variant="outline" className="text-xs">Draft only — not posted</Badge>
                               </TableCell>
                               <TableCell className="text-right">
                                 <Button
@@ -401,7 +382,7 @@ export function CreditDebitNotes() {
                                   onClick={() => handleGenerateDebitNote(p)}
                                 >
                                   <ArrowRightLeft className="h-3.5 w-3.5 mr-1" />
-                                  Debit Note
+                                  Print draft
                                 </Button>
                               </TableCell>
                             </TableRow>

@@ -609,9 +609,6 @@ export function CoverPage() {
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mb-4">
             <span className="text-emerald-600">BizBook</span> Pro
           </h1>
-          {/* v4.13: Remove competitor mention (Tally Prime / Marg ERP) —
-              user said "Can we use other company product name?" → No.
-              Replace with generic description that doesn't name competitors. */}
           <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
             The simplest billing &amp; inventory software for growing businesses.
             Clean interface, powerful features, brilliant Accounting.
