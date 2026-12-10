@@ -35,3 +35,12 @@ test('inventory list validates pagination and aggregates valuation across all fi
   assert.match(inventory, /db\.inventoryItem\.aggregate\(\{ where, _sum: \{ value: true \} \}\)/)
   assert.doesNotMatch(inventory, /const totalValue = items\.reduce/)
 })
+
+test('inventory low-stock KPI uses the UI reorder threshold and authenticated tenant', () => {
+  const start = inventory.indexOf("if (action === 'list')")
+  const end = inventory.indexOf("if (action === 'adjust-stock')", start)
+  const block = inventory.slice(start, end)
+  assert.match(block, /tenantId: access\\.tenantId/)
+  assert.match(block, /currentStock: \\{ lte: db\\.inventoryItem\\.fields\\.minStock \\}/)
+  assert.doesNotMatch(block, /currentStock: \\{ lte: 0 \\}/)
+})
