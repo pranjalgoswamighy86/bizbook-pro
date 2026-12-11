@@ -31,3 +31,36 @@ test('party helper rejects malformed names and reports serialization conflicts',
   assert.ok(create.includes("prismaError.code === 'P2034'"))
   assert.ok(helper.includes("prismaError.code === 'P2034'"))
 })
+
+test('party updates run as one serializable transaction and keep the ledger in sync', () => {
+  const updateStart = source.indexOf("if (action === 'update')")
+  const deleteStart = source.indexOf("if (action === 'delete')", updateStart)
+  const update = source.slice(updateStart, deleteStart)
+  assert.ok(update.includes('db.$transaction(async (tx: any)'))
+  assert.ok(update.includes("isolationLevel: 'Serializable'"))
+  assert.ok(update.includes('tx.party.updateMany'))
+  assert.ok(update.includes('tx.debtor.updateMany'))
+  assert.ok(update.includes('tx.creditor.updateMany'))
+  assert.ok(update.includes('syncToDebtorCreditor(\n            tx,'))
+  assert.ok(update.includes('currentBalance: { increment: balanceAdjustment }'))
+})
+
+test('party rename rejects collisions and preserves existing debtor/creditor rows', () => {
+  const updateStart = source.indexOf("if (action === 'update')")
+  const deleteStart = source.indexOf("if (action === 'delete')", updateStart)
+  const update = source.slice(updateStart, deleteStart)
+  assert.ok(update.includes('PARTY_UPDATE_NAME_CONFLICT'))
+  assert.ok(update.includes('PARTY_UPDATE_LEDGER_NAME_CONFLICT'))
+  assert.ok(update.includes('data: { name: nextName }'))
+  assert.ok(update.includes('tenantId: access.tenantId, isDeleted: false, name: current.name'))
+})
+
+test('party type changes synchronize only applicable ledgers without deleting historical balances', () => {
+  const updateStart = source.indexOf("if (action === 'update')")
+  const deleteStart = source.indexOf("if (action === 'delete')", updateStart)
+  const update = source.slice(updateStart, deleteStart)
+  assert.ok(update.includes('const nextType = String(updateData.type ?? current.type)'))
+  assert.ok(update.includes('syncToDebtorCreditor('))
+  assert.ok(!update.includes('tx.debtor.updateMany({\n                where: { tenantId: access.tenantId, isDeleted: false, name: current.name },\n                data: { isDeleted: true'))
+  assert.ok(!update.includes('tx.creditor.updateMany({\n                where: { tenantId: access.tenantId, isDeleted: false, name: current.name },\n                data: { isDeleted: true'))
+})

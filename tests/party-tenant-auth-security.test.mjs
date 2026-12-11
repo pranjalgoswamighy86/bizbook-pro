@@ -43,7 +43,7 @@ test('party update allowlists editable fields and rechecks tenant ownership at w
   }
   assert.ok(!block.includes('{ ...data }'), 'request data must not be spread into a database update')
   assert.ok(block.includes('where: { id, tenantId: access.tenantId, isDeleted: false }'), 'final party update must repeat tenant and active-state scope')
-  assert.ok(block.includes('partyWrite.count !== 1'), 'a lost write-time ownership check must fail closed')
+  assert.ok(block.includes('write.count !== 1'), 'a lost write-time ownership check must fail closed')
 })
 
 test('party delete atomically scopes Party, Debtor and Creditor soft-delete writes', () => {

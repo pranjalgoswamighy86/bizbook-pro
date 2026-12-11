@@ -156,95 +156,138 @@ export async function POST(req: NextRequest) {
       const { tenantId, id, data } = body
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
-
-      const current = await db.party.findFirst({
-        where: { id, tenantId: access.tenantId, isDeleted: false },
-      })
-      if (!current) {
-        return NextResponse.json({ error: 'Party not found' }, { status: 404 })
-      }
-      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      if (typeof id !== 'string' || !id.trim() || !data || typeof data !== 'object' || Array.isArray(data)) {
         return NextResponse.json({ error: 'Valid party update data is required' }, { status: 400 })
       }
 
-      // Only profile fields are editable. Tenant ownership, soft-delete state,
-      // and currentBalance are controlled by server-side workflows.
+      // Only profile fields are editable. Running balances remain controlled by
+      // accounting workflows; opening-balance changes are applied as a delta.
       const mutableFields = ['name', 'phone', 'email', 'address', 'gstNumber', 'panNumber', 'type', 'openingBalance'] as const
       const updateData: Record<string, unknown> = {}
       for (const field of mutableFields) {
-        if (Object.prototype.hasOwnProperty.call(data, field)) {
-          updateData[field] = data[field]
-        }
+        if (Object.prototype.hasOwnProperty.call(data, field)) updateData[field] = data[field]
       }
       if (Object.keys(updateData).length === 0) {
         return NextResponse.json({ error: 'No editable party fields supplied' }, { status: 400 })
       }
-
       if (Object.prototype.hasOwnProperty.call(updateData, 'name')) {
         if (typeof updateData.name !== 'string' || !updateData.name.trim()) {
           return NextResponse.json({ error: 'A valid party name is required' }, { status: 400 })
         }
         updateData.name = updateData.name.trim()
       }
-      if (Object.prototype.hasOwnProperty.call(updateData, 'type')) {
-        const validPartyTypes: string[] = ['CUSTOMER', 'SUPPLIER', 'BOTH']
-        if (!validPartyTypes.includes(String(updateData.type))) {
-          return NextResponse.json({ error: 'A valid party type is required' }, { status: 400 })
-        }
+      if (Object.prototype.hasOwnProperty.call(updateData, 'type') &&
+          !['CUSTOMER', 'SUPPLIER', 'BOTH'].includes(String(updateData.type))) {
+        return NextResponse.json({ error: 'A valid party type is required' }, { status: 400 })
       }
-
-      // Opening balance changes adjust currentBalance by the difference.
-      // Callers cannot submit currentBalance directly.
       if (Object.prototype.hasOwnProperty.call(updateData, 'openingBalance')) {
         if (updateData.openingBalance === null || updateData.openingBalance === '' ||
             !Number.isFinite(Number(updateData.openingBalance))) {
           return NextResponse.json({ error: 'A valid opening balance is required' }, { status: 400 })
         }
-        const nextOpeningBalance = Number(updateData.openingBalance)
-        updateData.openingBalance = nextOpeningBalance
-        if (nextOpeningBalance !== current.openingBalance) {
-          updateData.currentBalance = current.currentBalance + (nextOpeningBalance - current.openingBalance)
+        updateData.openingBalance = Number(updateData.openingBalance)
+      }
+
+      try {
+        const party = await db.$transaction(async (tx: any) => {
+          const current = await tx.party.findFirst({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (!current) throw new Error('PARTY_UPDATE_NOT_FOUND')
+
+          const nextName = String(updateData.name ?? current.name)
+          const nextType = String(updateData.type ?? current.type)
+          if (nextName !== current.name) {
+            const duplicateParty = await tx.party.findFirst({
+              where: { tenantId: access.tenantId, isDeleted: false, name: nextName, NOT: { id } },
+              select: { id: true },
+            })
+            if (duplicateParty) throw new Error('PARTY_UPDATE_NAME_CONFLICT')
+
+            // Sub-ledgers are historically keyed by tenant + name. Rename the
+            // existing rows in place so outstanding balances and legacy
+            // references are retained rather than creating empty replacements.
+            const [debtorCollision, creditorCollision] = await Promise.all([
+              tx.debtor.findFirst({ where: { tenantId: access.tenantId, isDeleted: false, name: nextName }, select: { id: true } }),
+              tx.creditor.findFirst({ where: { tenantId: access.tenantId, isDeleted: false, name: nextName }, select: { id: true } }),
+            ])
+            const [oldDebtors, oldCreditors] = await Promise.all([
+              tx.debtor.findMany({ where: { tenantId: access.tenantId, isDeleted: false, name: current.name }, select: { id: true } }),
+              tx.creditor.findMany({ where: { tenantId: access.tenantId, isDeleted: false, name: current.name }, select: { id: true } }),
+            ])
+            if ((debtorCollision && oldDebtors.length === 0) || (creditorCollision && oldCreditors.length === 0)) {
+              throw new Error('PARTY_UPDATE_LEDGER_NAME_CONFLICT')
+            }
+            if (debtorCollision && !oldDebtors.some((row: { id: string }) => row.id === debtorCollision.id)) {
+              throw new Error('PARTY_UPDATE_LEDGER_NAME_CONFLICT')
+            }
+            if (creditorCollision && !oldCreditors.some((row: { id: string }) => row.id === creditorCollision.id)) {
+              throw new Error('PARTY_UPDATE_LEDGER_NAME_CONFLICT')
+            }
+            if (oldDebtors.length) {
+              const renamed = await tx.debtor.updateMany({
+                where: { tenantId: access.tenantId, isDeleted: false, name: current.name },
+                data: { name: nextName },
+              })
+              if (renamed.count !== oldDebtors.length) throw new Error('PARTY_UPDATE_CONFLICT')
+            }
+            if (oldCreditors.length) {
+              const renamed = await tx.creditor.updateMany({
+                where: { tenantId: access.tenantId, isDeleted: false, name: current.name },
+                data: { name: nextName },
+              })
+              if (renamed.count !== oldCreditors.length) throw new Error('PARTY_UPDATE_CONFLICT')
+            }
+          }
+
+          const nextOpeningBalance = Object.prototype.hasOwnProperty.call(updateData, 'openingBalance')
+            ? Number(updateData.openingBalance)
+            : current.openingBalance
+          const balanceAdjustment = nextOpeningBalance - current.openingBalance
+          const write = await tx.party.updateMany({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+            data: {
+              ...updateData,
+              ...(balanceAdjustment !== 0 ? { currentBalance: { increment: balanceAdjustment } } : {}),
+            },
+          })
+          if (write.count !== 1) throw new Error('PARTY_UPDATE_CONFLICT')
+
+          const updated = await tx.party.findFirst({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (!updated) throw new Error('PARTY_UPDATE_CONFLICT')
+
+          // Synchronize applicable sub-ledgers in the same serializable commit.
+          // Existing ledger balances are adjusted only by the opening-balance
+          // delta; newly introduced ledger types start from the opening balance.
+          await syncToDebtorCreditor(
+            tx,
+            access.tenantId,
+            updated.name,
+            { phone: updated.phone, email: updated.email, address: updated.address, gstNumber: updated.gstNumber },
+            nextType,
+            nextOpeningBalance,
+            balanceAdjustment !== 0 ? balanceAdjustment : undefined
+          )
+          return updated
+        }, { isolationLevel: 'Serializable' })
+
+        return NextResponse.json({ party })
+      } catch (error: unknown) {
+        const prismaError = error as { code?: string }
+        if (error instanceof Error && error.message === 'PARTY_UPDATE_NOT_FOUND') {
+          return NextResponse.json({ error: 'Party not found' }, { status: 404 })
         }
+        if (error instanceof Error && ['PARTY_UPDATE_NAME_CONFLICT', 'PARTY_UPDATE_LEDGER_NAME_CONFLICT'].includes(error.message)) {
+          return NextResponse.json({ error: 'A party or ledger with this name already exists in this company' }, { status: 409 })
+        }
+        if (prismaError.code === 'P2002' || prismaError.code === 'P2034' ||
+            (error instanceof Error && error.message === 'PARTY_UPDATE_CONFLICT')) {
+          return NextResponse.json({ error: 'Party or ledger changed concurrently. Refresh and retry.' }, { status: 409 })
+        }
+        throw error
       }
-
-      // Re-check tenant ownership and active state at the final write.
-      const partyWrite = await db.party.updateMany({
-        where: { id, tenantId: access.tenantId, isDeleted: false },
-        data: updateData,
-      })
-      if (partyWrite.count !== 1) {
-        return NextResponse.json({ error: 'Party changed before it could be updated' }, { status: 409 })
-      }
-
-      const party = await db.party.findFirst({
-        where: { id, tenantId: access.tenantId, isDeleted: false },
-      })
-      if (!party) {
-        return NextResponse.json({ error: 'Party not found' }, { status: 404 })
-      }
-
-      const effectiveType = data.type ?? current.type
-      const balanceAdjustment =
-        Object.prototype.hasOwnProperty.call(updateData, 'openingBalance')
-          ? Number(updateData.openingBalance) - current.openingBalance
-          : undefined
-
-      await syncToDebtorCreditor(
-        db,
-        current.tenantId,
-        party.name,
-        {
-          phone: data.phone ?? party.phone,
-          email: data.email ?? party.email,
-          address: data.address ?? party.address,
-          gstNumber: data.gstNumber ?? party.gstNumber,
-        },
-        effectiveType,
-        Object.prototype.hasOwnProperty.call(updateData, 'openingBalance') ? Number(updateData.openingBalance) : undefined,
-        balanceAdjustment
-      )
-
-      return NextResponse.json({ party })
     }
 
     if (action === 'delete') {
