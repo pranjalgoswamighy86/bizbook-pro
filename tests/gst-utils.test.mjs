@@ -92,3 +92,39 @@ test('E-Invoice help explains seller profile auto-fill and EWB voluntary generat
   assert.ok(HELP_FAQS.some(faq => /Seller name, GSTIN and registered address are loaded automatically/.test(faq.a)))
   assert.ok(HELP_FAQS.some(faq => /voluntary generation/.test(faq.a)))
 })
+
+const { reconcileInvoiceLineTaxes } = gstUtils
+
+test('AI invoice GST reconciliation preserves distinct line rates and printed total', () => {
+  const result = reconcileInvoiceLineTaxes([
+    { name: 'Food item', qty: 1, rate: 100, gstPercent: 5, taxAmount: 5 },
+    { name: 'Equipment', qty: 1, rate: 100, gstPercent: 18, taxAmount: 18 },
+  ], 23.01)
+
+  assert.equal(result.requiresReview, false)
+  assert.equal(result.items[0].gstPercent, 5)
+  assert.equal(result.items[1].gstPercent, 18)
+  assert.equal(result.items.reduce((sum, item) => sum + (item.taxAmount || 0), 0), 23.01)
+})
+
+test('AI invoice GST reconciliation derives line weights from distinct GST rates', () => {
+  const result = reconcileInvoiceLineTaxes([
+    { qty: 2, rate: 100, gstPercent: 5, taxAmount: 0 },
+    { qty: 1, rate: 100, gstPercent: 18, taxAmount: 0 },
+  ], 28)
+  assert.equal(result.items[0].gstPercent, 5)
+  assert.equal(result.items[1].gstPercent, 18)
+  assert.equal(result.items[0].taxAmount, 10)
+  assert.equal(result.items[1].taxAmount, 18)
+  assert.equal(result.allocatedTax, 28)
+})
+
+test('AI invoice GST reconciliation requires review when no line tax evidence exists', () => {
+  const result = reconcileInvoiceLineTaxes([
+    { qty: 1, rate: 100, gstPercent: 0, taxAmount: 0 },
+    { qty: 2, rate: 50, gstPercent: 0, taxAmount: 0 },
+  ], 12)
+  assert.equal(result.requiresReview, true)
+  assert.deepEqual(result.items.map(item => item.taxAmount), [0, 0])
+  assert.equal(result.allocatedTax, 0)
+})
