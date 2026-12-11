@@ -5,12 +5,12 @@ import { readFileSync } from 'node:fs'
 const purchaseRoute = readFileSync('src/app/api/purchases/route.ts', 'utf8')
 const importRoute = readFileSync('src/app/api/ai-import/route.ts', 'utf8')
 
-test('regular purchase creation rejects rounded payments above the invoice total before writes', () => {
-  const validation = purchaseRoute.indexOf('if (data.amountPaid > data.totalAmount)')
+test('regular purchase creation rejects rounded overpayments before transaction writes', () => {
+  const validation = purchaseRoute.indexOf('if (effectiveAmountPaid < 0 || effectiveAmountPaid > data.totalAmount)')
   const transaction = purchaseRoute.indexOf('await db.$transaction', validation)
-  assert.ok(validation >= 0, 'purchase API must reject overpayments')
-  assert.ok(transaction > validation, 'overpayment validation must run before the transaction starts')
-  assert.match(purchaseRoute.slice(validation, transaction), /code: 'PAYMENT_EXCEEDS_TOTAL'/)
+  assert.ok(validation >= 0, 'purchase API must reject negative payments and overpayments')
+  assert.ok(transaction > validation, 'payment validation must run before the transaction starts')
+  assert.match(purchaseRoute.slice(validation, transaction), /code: 'INVALID_PURCHASE_AMOUNT_PAID'/)
   assert.match(purchaseRoute.slice(validation, transaction), /status: 422/)
 })
 

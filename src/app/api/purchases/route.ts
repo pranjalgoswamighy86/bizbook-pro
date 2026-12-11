@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
+import { assertJEBalance } from '@/lib/je-balance'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 // v4.155: Auto Excel backup after every purchase create/update/delete
 import { triggerAutoBackup } from '@/lib/auto-backup'
@@ -75,30 +76,49 @@ export async function POST(req: NextRequest) {
       }
       data.date = new Date(data.date)
 
-      // ===== PAYMENT STATUS LOGIC FOR PURCHASES =====
-      // Purchases use: UNPAID, PARTIAL, PAID
-      // If party name is "Cash" (case-insensitive), auto-mark as PAID
+      // The GL debits subtotal + recoverable GST and credits the full invoice
+      // through Cash + Accounts Payable. Refuse inconsistent client totals and
+      // persist the canonical rounded sum so every downstream ledger agrees.
+      const expectedTotalAmount = roundTo2(data.subtotal + data.gstAmount)
+      const totalAmountDifference = roundTo2(data.totalAmount - expectedTotalAmount)
+      if (Math.abs(totalAmountDifference) > 0.01) {
+        return NextResponse.json({
+          error: 'Purchase total must equal subtotal plus GST. Review the invoice amounts and try again.',
+          code: 'PURCHASE_TOTAL_MISMATCH',
+          expectedTotal: expectedTotalAmount,
+          receivedTotal: data.totalAmount,
+        }, { status: 422 })
+      }
+      data.totalAmount = expectedTotalAmount
+
+      // Purchases persist only canonical payment states. PENDING is accepted as
+      // a UI alias for UNPAID, then the status is derived from the actual payment.
       const isCashPurchase = (data.partyName || '').trim().toLowerCase() === 'cash'
-      if (isCashPurchase) {
+      const requestedPaymentStatus = String(data.paymentStatus ?? 'UNPAID').trim().toUpperCase()
+      const normalizedRequestedStatus = requestedPaymentStatus === 'PENDING' ? 'UNPAID' : requestedPaymentStatus
+      if (!['UNPAID', 'PARTIAL', 'PAID'].includes(normalizedRequestedStatus)) {
+        return NextResponse.json({
+          error: 'Invalid purchase payment status.',
+          code: 'INVALID_PURCHASE_PAYMENT_STATUS',
+        }, { status: 422 })
+      }
+
+      if (isCashPurchase || normalizedRequestedStatus === 'PAID') {
         data.paymentStatus = 'PAID'
         data.amountPaid = data.totalAmount
       } else {
-        // Default to UNPAID if not specified
-        if (!data.paymentStatus) data.paymentStatus = 'UNPAID'
-        // If PAID, set amountPaid to totalAmount
-        if (data.paymentStatus === 'PAID') {
-          data.amountPaid = data.totalAmount
+        const effectiveAmountPaid = roundTo2(data.amountPaid)
+        if (effectiveAmountPaid < 0 || effectiveAmountPaid > data.totalAmount) {
+          return NextResponse.json({
+            error: 'Amount paid must be between zero and the purchase total.',
+            code: 'INVALID_PURCHASE_AMOUNT_PAID',
+          }, { status: 422 })
         }
-      }
-
-      // BUG FIX: Round amountPaid and reject payments above the invoice total.
-      // Otherwise the register can show a negative due while the GL records a clamped amount.
-      data.amountPaid = roundTo2(data.amountPaid)
-      if (data.amountPaid > data.totalAmount) {
-        return NextResponse.json({
-          error: 'Amount paid cannot exceed the purchase total.',
-          code: 'PAYMENT_EXCEEDS_TOTAL',
-        }, { status: 422 })
+        data.amountPaid = effectiveAmountPaid
+        data.paymentStatus = effectiveAmountPaid <= 0.01
+          ? 'UNPAID'
+          : (data.totalAmount > 0 && effectiveAmountPaid >= data.totalAmount - 0.01 ? 'PAID' : 'PARTIAL')
+        if (data.paymentStatus === 'PAID') data.amountPaid = data.totalAmount
       }
 
       const { purchase, inventoryUpdates } = await db.$transaction(async (tx) => {
@@ -354,6 +374,8 @@ export async function POST(req: NextRequest) {
             jeLines.push({ accountId: creditorsAccount!.id, debit: 0, credit: amountDue, description: `Payable to ${purchase.partyName} for ${purchase.invoiceNumber}` })
           }
 
+          assertJEBalance(jeLines, `Purchase CREATE ${purchase.invoiceNumber}`)
+
           await tx.journalEntry.create({
             data: {
               entryDate: purchase.date,
@@ -440,11 +462,35 @@ export async function POST(req: NextRequest) {
       if (data.gstAmount !== undefined) data.gstAmount = roundTo2(sanitize(data.gstAmount))
       if (data.totalAmount !== undefined) data.totalAmount = roundTo2(sanitize(data.totalAmount))
 
+      // Purchases are posted as Dr subtotal + GST = Cr total. Validate the
+      // effective values even for metadata-only edits because this route reverses
+      // and reposts the purchase journal entry on every update.
+      const effectiveSubtotal = roundTo2(sanitize(data.subtotal ?? oldPurchase.subtotal))
+      const effectiveGstAmount = roundTo2(sanitize(data.gstAmount ?? oldPurchase.gstAmount))
+      const suppliedTotalAmount = roundTo2(sanitize(data.totalAmount ?? oldPurchase.totalAmount))
+      const expectedTotalAmount = roundTo2(effectiveSubtotal + effectiveGstAmount)
+      if (effectiveSubtotal < 0 || effectiveGstAmount < 0) {
+        return NextResponse.json({
+          error: 'Purchase subtotal and GST cannot be negative.',
+          code: 'INVALID_PURCHASE_TOTAL_COMPONENT',
+        }, { status: 422 })
+      }
+      const totalAmountDifference = roundTo2(suppliedTotalAmount - expectedTotalAmount)
+      if (Math.abs(totalAmountDifference) > 0.01) {
+        return NextResponse.json({
+          error: 'Purchase total must equal subtotal plus GST before this purchase can be updated. Reconcile the invoice amounts first.',
+          code: 'PURCHASE_TOTAL_MISMATCH',
+          expectedTotal: expectedTotalAmount,
+          receivedTotal: suppliedTotalAmount,
+        }, { status: 422 })
+      }
+      data.totalAmount = expectedTotalAmount
+
       // Keep payment status and amount paid coherent on every update, including
       // edits that change only the supplier, invoice total, or payment status.
       const partyName = String(data.partyName ?? oldPurchase.partyName).trim()
       const isCashPurchase = partyName.toLowerCase() === 'cash'
-      const effectiveTotalAmount = roundTo2(sanitize(data.totalAmount ?? oldPurchase.totalAmount))
+      const effectiveTotalAmount = expectedTotalAmount
       const requestedPaymentStatus = String(data.paymentStatus ?? oldPurchase.paymentStatus ?? 'UNPAID').trim().toUpperCase()
       if (!['UNPAID', 'PENDING', 'PARTIAL', 'PAID'].includes(requestedPaymentStatus)) {
         return NextResponse.json({ error: 'Invalid purchase payment status.', code: 'INVALID_PURCHASE_PAYMENT_STATUS' }, { status: 422 })
@@ -701,6 +747,24 @@ export async function POST(req: NextRequest) {
           include: { lines: true },
         })
         for (const originalPurchaseJE of originalPurchaseJEs) {
+          // Prisma descriptions are nullable; normalize them to the balance
+          // helper's input type before validating the historical journal entry.
+          const originalLines = originalPurchaseJE.lines.map((line: any) => ({
+            accountId: line.accountId,
+            debit: line.debit,
+            credit: line.credit,
+            description: line.description ?? undefined,
+          }))
+          // Refuse to compound historical imbalance. A reversal must itself be balanced.
+          assertJEBalance(originalLines, `Purchase UPDATE original JE ${originalPurchaseJE.id}`)
+          const reversalLines = originalLines.map((l: any) => ({
+            accountId: l.accountId,
+            debit: l.credit,
+            credit: l.debit,
+            description: `Reversal: ${l.description || ''}`,
+          }))
+          assertJEBalance(reversalLines, `Purchase UPDATE reversal ${originalPurchaseJE.id}`)
+
           // Step 1: Create a reversing entry (swap debit/credit) for today's date
           await tx.journalEntry.create({
             data: {
@@ -711,14 +775,7 @@ export async function POST(req: NextRequest) {
               isPosted: true,
               tenantId: access.tenantId,
               createdBy: access.userId,
-              lines: {
-                create: originalPurchaseJE.lines.map((l: any) => ({
-                  accountId: l.accountId,
-                  debit: l.credit,
-                  credit: l.debit,
-                  description: `Reversal: ${l.description || ''}`,
-                })),
-              },
+              lines: { create: reversalLines },
             },
           })
           const claimed = await tx.journalEntry.updateMany({
@@ -777,6 +834,8 @@ export async function POST(req: NextRequest) {
           if (!isCashPurchaseUpdated && amountDueUpdated > 0) {
             newJELines.push({ accountId: creditorsAccount!.id, debit: 0, credit: amountDueUpdated, description: `Payable to ${purchase.partyName} for ${purchase.invoiceNumber}` })
           }
+
+          assertJEBalance(newJELines, `Purchase UPDATE ${purchase.invoiceNumber}`)
 
           await tx.journalEntry.create({
             data: {
@@ -892,7 +951,9 @@ export async function POST(req: NextRequest) {
 
           // Reverse both supplier ledgers; omitting either leaves balances wrong.
           const isCash = purchase.partyName.trim().toLowerCase() === 'cash'
-          if (!isCash && purchase.paymentStatus !== 'PAID') {
+          // Reconcile the actual outstanding amount, not a potentially stale
+          // paymentStatus label on older purchase records.
+          if (!isCash) {
             const due = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
             if (due > 0) {
               const creditor = await tx.creditor.findFirst({
@@ -927,6 +988,23 @@ export async function POST(req: NextRequest) {
             include: { lines: true },
           })
           for (const originalJE of originalJEs) {
+            // Normalize nullable Prisma descriptions before passing lines to the
+            // shared balance validator.
+            const originalLines = originalJE.lines.map((line: any) => ({
+              accountId: line.accountId,
+              debit: line.debit,
+              credit: line.credit,
+              description: line.description ?? undefined,
+            }))
+            assertJEBalance(originalLines, `Purchase DELETE original JE ${originalJE.id}`)
+            const reversalLines = originalLines.map((line: any) => ({
+              accountId: line.accountId,
+              debit: line.credit,
+              credit: line.debit,
+              description: `Reversal: ${line.description || ''}`,
+            }))
+            assertJEBalance(reversalLines, `Purchase DELETE reversal ${originalJE.id}`)
+
             await tx.journalEntry.create({
               data: {
                 entryDate: new Date(),
@@ -936,14 +1014,7 @@ export async function POST(req: NextRequest) {
                 isPosted: true,
                 tenantId: access.tenantId,
                 createdBy: access.userId,
-                lines: {
-                  create: originalJE.lines.map((line: any) => ({
-                    accountId: line.accountId,
-                    debit: line.credit,
-                    credit: line.debit,
-                    description: `Reversal: ${line.description || ''}`,
-                  })),
-                },
+                lines: { create: reversalLines },
               },
             })
             const claimed = await tx.journalEntry.updateMany({
