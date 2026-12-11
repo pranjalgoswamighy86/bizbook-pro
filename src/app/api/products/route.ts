@@ -118,7 +118,7 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
-      if (!data || typeof data !== 'object' || (ingredients !== undefined && !await hasOnlyTenantIngredients(ingredients, access.tenantId))) {
+      if (!data || typeof data !== 'object' || (data.ingredients !== undefined && !await hasOnlyTenantIngredients(data.ingredients, access.tenantId))) {
         return NextResponse.json({ error: 'Every BOM ingredient must have a valid positive quantity and belong to the selected business.' }, { status: 422 })
       }
       const { name, description, sku, category, salePrice, gstRate, ingredients } = data
