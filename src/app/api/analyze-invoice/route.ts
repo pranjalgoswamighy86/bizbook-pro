@@ -437,6 +437,7 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
                 },
                 data: {
                   currentStock: { increment: item.qty },
+                  version: { increment: 1 },
                   value: roundTo2(newStock * purchasePrice),
                   purchasePrice,
                   ...(item.category && !existingItem.category ? { category: item.category } : {}),

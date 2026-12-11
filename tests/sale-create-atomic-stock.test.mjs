@@ -13,7 +13,7 @@ const catchBlock = source.slice(catchStart, catchEnd)
 test('sale creation deducts only the sold inventory item with conditional tenant-scoped stock updates', () => {
   assert.ok(block.includes('tx.inventoryItem.updateMany'))
   assert.ok(block.includes('currentStock: { gte: quantity }'))
-  assert.ok(block.includes('data: { currentStock: { decrement: quantity } }'))
+  assert.ok(block.includes('data: { currentStock: { decrement: quantity }, version: { increment: 1 } }'))
   assert.ok(block.includes('tenantId: access.tenantId, isDeleted: false'))
   assert.ok(!block.includes('qtyNeeded'))
 })

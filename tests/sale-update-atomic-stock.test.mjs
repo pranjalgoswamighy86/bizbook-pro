@@ -85,14 +85,14 @@ test('sale update validates replacement item shape, name, finite positive quanti
 })
 
 test('sale update restores old stock using tenant-scoped atomic increments', () => {
-  assert.ok(block.includes('data: { currentStock: { increment: restoreQty } }'))
+  assert.ok(block.includes('data: { currentStock: { increment: restoreQty }, version: { increment: 1 } }'))
   assert.ok(block.includes('where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false }'))
   assert.ok(block.includes('where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false }'))
 })
 
 test('sale update deducts replacement stock using conditional atomic decrements', () => {
   assert.ok(block.includes('currentStock: { gte: consumeQty }'))
-  assert.ok(block.includes('data: { currentStock: { decrement: consumeQty } }'))
+  assert.ok(block.includes('data: { currentStock: { decrement: consumeQty }, version: { increment: 1 } }'))
   assert.ok(block.includes('if (consumed.count !== 1)'))
   assert.ok(block.includes('if (!consumedRaw)'))
   assert.ok(block.includes('if (!consumedItem)'))

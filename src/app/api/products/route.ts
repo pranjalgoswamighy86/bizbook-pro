@@ -377,7 +377,7 @@ export async function POST(req: NextRequest) {
                 isDeleted: false,
                 currentStock: { gte: deductQty },
               },
-              data: { currentStock: { decrement: deductQty } },
+              data: { currentStock: { decrement: deductQty }, version: { increment: 1 } },
             })
             if (changed.count !== 1) throw new Error('PRODUCTION_STOCK_CONFLICT')
 
@@ -413,6 +413,7 @@ export async function POST(req: NextRequest) {
             },
             data: {
               currentStock: { increment: productionQuantity },
+              version: { increment: 1 },
               value: Math.round((finishedItem.currentStock + productionQuantity) * finishedItem.purchasePrice * 100) / 100,
             },
           })
