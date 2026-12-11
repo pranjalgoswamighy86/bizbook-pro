@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { analyzeWithAI } from '@/lib/multi-ai'
 import { db } from '@/lib/db-soft-delete'
 import { postPurchaseJE } from '@/lib/gl-posting'
-import { roundTo2 } from '@/lib/gst-utils'
+import { roundTo2, reconcileInvoiceLineTaxes } from '@/lib/gst-utils'
 import { triggerAutoBackup } from '@/lib/auto-backup'
 import { writeFile, mkdir, unlink } from 'fs/promises'
 import { join } from 'path'
@@ -250,20 +250,15 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
     // We will ALWAYS reconcile against the invoice total tax.
 
     if (invoiceTotalTax > 0) {
-      // We have the authoritative total tax from the invoice.
-      // ALWAYS distribute it proportionally across items — this ensures the sum matches exactly.
-      const effectiveTaxRate = calculatedSubtotal > 0 ? invoiceTotalTax / calculatedSubtotal : 0
-      console.log(`[analyze-invoice] Using invoice total tax ₹${invoiceTotalTax} as authority. Effective rate: ${(effectiveTaxRate * 100).toFixed(2)}%`)
-
-      analysis.items = analysis.items.map((item: any, idx: number) => {
-        const baseAmount = itemBaseAmounts[idx]
-        const proportionalTax = baseAmount * effectiveTaxRate
-        return {
-          ...item,
-          gstPercent: Math.round(effectiveTaxRate * 10000) / 100, // Total GST % (CGST+SGST or IGST)
-          taxAmount: Math.round(proportionalTax * 100) / 100,
-        }
-      })
+      // Preserve each extracted GST rate. Reconcile only the line tax amounts
+      // to the printed invoice total; never replace mixed rates with one blended rate.
+      const reconciliation = reconcileInvoiceLineTaxes(analysis.items, invoiceTotalTax)
+      analysis.items = reconciliation.items
+      if (reconciliation.requiresReview) {
+        analysis.taxAllocationRequiresReview = true
+        console.warn('[analyze-invoice] Printed GST total could not be allocated to lines; manual GST review required.')
+      }
+      console.log(`[analyze-invoice] Printed GST total ₹${invoiceTotalTax}; allocated line tax ₹${reconciliation.allocatedTax}; manual review: ${reconciliation.requiresReview}`)
     } else {
       // No invoice total tax available — fall back to per-item values
       // But check if per-item tax amounts vs gstPercent give different results
@@ -320,6 +315,17 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
       console.log('[analyze-invoice] Saved invoice file:', invoiceFileName)
     } catch (saveFileError) {
       console.error('[analyze-invoice] Failed to save invoice file to disk:', saveFileError)
+    }
+
+    // Do not auto-save when printed invoice GST cannot be allocated to line items
+    // from extracted evidence. Preserve the analysis for manual correction instead.
+    if (autoSave && analysis.taxAllocationRequiresReview) {
+      return NextResponse.json({
+        analysis,
+        autoSaved: false,
+        invoiceFileName,
+        error: 'Invoice GST total was read, but line-level GST could not be reliably assigned. Review each item tax rate before saving.',
+      })
     }
 
     // ===== AUTO-SAVE MODE =====

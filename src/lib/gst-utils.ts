@@ -450,3 +450,72 @@ export function formatDateForEinvoice(date: string | Date): string {
   const yyyy = d.getFullYear()
   return `${dd}/${mm}/${yyyy}`
 }
+
+/**
+ * Reconcile AI-extracted invoice line taxes against the printed invoice tax
+ * without replacing distinct item GST rates with one blended rate.
+ *
+ * Extracted line tax amounts are preferred as allocation weights; when absent,
+ * the extracted GST percentage is used. The printed invoice tax remains the
+ * authoritative total. If no line has usable tax evidence, do not invent a
+ * distribution: return zero line taxes and require manual review.
+ */
+export function reconcileInvoiceLineTaxes<T extends {
+  qty?: number
+  rate?: number
+  discount?: number
+  gstPercent?: number
+  taxAmount?: number
+}>(items: T[], invoiceTotalTax: number): {
+  items: T[]
+  requiresReview: boolean
+  allocatedTax: number
+} {
+  const totalTax = roundTo2(invoiceTotalTax)
+  if (!Array.isArray(items) || !Number.isFinite(totalTax) || totalTax <= 0) {
+    return { items, requiresReview: false, allocatedTax: 0 }
+  }
+
+  const weights = items.map((item) => {
+    const qty = Number.isFinite(item.qty) ? Number(item.qty) : 0
+    const rate = Number.isFinite(item.rate) ? Number(item.rate) : 0
+    const discount = Number.isFinite(item.discount) ? Number(item.discount) : 0
+    const base = Math.max(0, qty * rate - discount)
+    const extractedTax = Number.isFinite(item.taxAmount) && Number(item.taxAmount) > 0
+      ? Number(item.taxAmount)
+      : 0
+    const gstRate = Number.isFinite(item.gstPercent) && Number(item.gstPercent) > 0
+      ? Number(item.gstPercent)
+      : 0
+    return extractedTax > 0 ? extractedTax : roundTo2(base * gstRate / 100)
+  })
+  const weightTotal = weights.reduce((sum, weight) => sum + weight, 0)
+  const eligible = weights.reduce((count, weight) => count + (weight > 0 ? 1 : 0), 0)
+
+  if (!Number.isFinite(weightTotal) || weightTotal <= 0 || eligible === 0) {
+    return {
+      items: items.map((item) => ({ ...item, taxAmount: 0 })),
+      requiresReview: true,
+      allocatedTax: 0,
+    }
+  }
+
+  let allocated = 0
+  let lastEligibleIndex = weights.length - 1
+  while (lastEligibleIndex >= 0 && weights[lastEligibleIndex] <= 0) lastEligibleIndex--
+
+  const reconciledItems = items.map((item, index) => {
+    if (weights[index] <= 0) return { ...item, taxAmount: 0 }
+    const lineTax = index === lastEligibleIndex
+      ? roundTo2(totalTax - allocated)
+      : roundTo2(totalTax * weights[index] / weightTotal)
+    allocated = roundTo2(allocated + lineTax)
+    return { ...item, taxAmount: lineTax }
+  })
+
+  return {
+    items: reconciledItems,
+    requiresReview: false,
+    allocatedTax: allocated,
+  }
+}
