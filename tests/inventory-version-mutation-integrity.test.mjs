@@ -8,6 +8,7 @@ const production = read('../src/app/api/products/route.ts')
 const purchases = read('../src/app/api/purchases/route.ts')
 const inventory = read('../src/app/api/inventory/route.ts')
 const invoice = read('../src/app/api/analyze-invoice/route.ts')
+const aiImport = read('../src/app/api/ai-import/route.ts')
 
 test('sales stock deductions and restorations advance inventory versions', () => {
   assert.equal((sales.match(/currentStock: \{ decrement: (?:quantity|consumeQty) \}, version: \{ increment: 1 \}/g) || []).length, 4)
@@ -30,6 +31,7 @@ test('manual stock adjustments advance inventory version', () => {
   assert.match(inventory, /currentStock: type === 'in' \? \{ increment: quantity \} : \{ decrement: quantity \}, version: \{ increment: 1 \}/)
 })
 
-test('AI invoice stock receipts advance inventory version', () => {
-  assert.match(invoice, /currentStock: \{ increment: item\.qty \},\s*version: \{ increment: 1 \},/)
+test('AI-imported sales and AI invoice receipts advance inventory versions', () => {
+  assert.match(aiImport, /currentStock: \\{ decrement: qty \\},[\\s\\S]*?version: \\{ increment: 1 \\}/)
+  assert.match(invoice, /currentStock: \\{ increment: item\\.qty \\},\\s*version: \\{ increment: 1 \\},/)
 })
