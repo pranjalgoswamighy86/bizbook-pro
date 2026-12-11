@@ -192,7 +192,7 @@ export async function POST(req: NextRequest) {
             if (!Number.isFinite(costQuantity) || costQuantity <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
               throw new Error(`CRITICAL_BLOCK_422: Invalid inventory cost or quantity for "${existingItem.name}".`)
             }
-            cogsAmount += costQuantity * unitCost
+            cogsAmount += roundTo2(existingItem.currentStock * unitCost) - roundTo2((existingItem.currentStock - costQuantity) * unitCost)
             if (existingItem.itemType === 'FINISHED_PRODUCT') {
               // Production already consumes BOM raw materials and increases finished stock.
               // A sale must decrement only the finished-goods item; deducting its BOM here
@@ -729,7 +729,7 @@ export async function POST(req: NextRequest) {
           if (!Number.isFinite(costQuantity) || costQuantity <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
             throw new Error(`CRITICAL_BLOCK_422: Invalid inventory cost or quantity for "${existingItem.name}".`)
           }
-          updatedCogsAmount += costQuantity * unitCost
+          updatedCogsAmount += roundTo2(existingItem.currentStock * unitCost) - roundTo2((existingItem.currentStock - costQuantity) * unitCost)
           {
             // Deduct the finished product / raw material itself
             const consumeQty = Number(item.qty)
