@@ -167,6 +167,7 @@ export async function POST(req: NextRequest) {
 
         // 2. Inventory deduction (with BOM support)
         const items = JSON.parse(body.data.items || '[]')
+        let cogsAmount = 0
         for (const item of items) {
           // v4.66: Skip inventory operations for SERVICE items (e.g., BizBook Pro subscription, consulting, installation fees)
           // Services have no physical stock to deduct.
@@ -186,6 +187,12 @@ export async function POST(req: NextRequest) {
           }
 
           if (existingItem) {
+            const costQuantity = Number(item.qty)
+            const unitCost = Number(existingItem.purchasePrice)
+            if (!Number.isFinite(costQuantity) || costQuantity <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+              throw new Error(`CRITICAL_BLOCK_422: Invalid inventory cost or quantity for "${existingItem.name}".`)
+            }
+            cogsAmount += roundTo2(existingItem.currentStock * unitCost) - roundTo2((existingItem.currentStock - costQuantity) * unitCost)
             if (existingItem.itemType === 'FINISHED_PRODUCT') {
               // Production already consumes BOM raw materials and increases finished stock.
               // A sale must decrement only the finished-goods item; deducting its BOM here
@@ -329,6 +336,10 @@ export async function POST(req: NextRequest) {
           if (!sgstPayableAccount) sgstPayableAccount = await tx.account.create({ data: { accountCode: '20202', name: 'SGST Payable', type: 'Liability', tenantId: access.tenantId } })
           if (!igstPayableAccount) igstPayableAccount = await tx.account.create({ data: { accountCode: '20203', name: 'IGST Payable', type: 'Liability', tenantId: access.tenantId } })
           if (!gstPayableAccount) gstPayableAccount = await tx.account.create({ data: { accountCode: '20200', name: 'GST Payable', type: 'Liability', tenantId: access.tenantId } })
+          let cogsAccount = findAccount('50100')
+          let inventoryAccount = findAccount('10400')
+          if (roundTo2(cogsAmount) > 0 && !cogsAccount) cogsAccount = await tx.account.create({ data: { accountCode: '50100', name: 'Cost of Goods Sold', type: 'Expense', tenantId: access.tenantId } })
+          if (roundTo2(cogsAmount) > 0 && !inventoryAccount) inventoryAccount = await tx.account.create({ data: { accountCode: '10400', name: 'Inventory', type: 'Asset', tenantId: access.tenantId } })
 
           const jeLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = []
           // v4.159: Split Dr Cash (for amountReceived) + Dr Debtors (for remainder) on partial payments
@@ -442,6 +453,15 @@ export async function POST(req: NextRequest) {
             } else {
               jeLines.push({ accountId: gstPayableAccount!.id, debit: 0, credit: roundTo2(sale.gstAmount), description: `GST on sale ${sale.invoiceNumber} (GSTINs missing)` })
             }
+          }
+
+          // Inventory relief follows the stock item's purchase-cost valuation. Finished goods
+          // use their weighted-average finished-goods cost; BOM ingredients are not consumed here.
+          const roundedCogsAmount = roundTo2(cogsAmount)
+          if (roundedCogsAmount > 0) {
+            if (!cogsAccount || !inventoryAccount) throw new Error('SALE_COGS_ACCOUNTS_MISSING')
+            jeLines.push({ accountId: cogsAccount.id, debit: roundedCogsAmount, credit: 0, description: `Cost of goods sold for ${sale.invoiceNumber}` })
+            jeLines.push({ accountId: inventoryAccount.id, debit: 0, credit: roundedCogsAmount, description: `Inventory relief for ${sale.invoiceNumber}` })
           }
 
           // v6.28.6: Assert JE balances before posting — catches calculation bugs
@@ -695,6 +715,7 @@ export async function POST(req: NextRequest) {
         }
         // v4.159: Apply new inventory with BOM awareness + anti-negative guard
         const newItems = JSON.parse(sale.items || '[]')
+        let updatedCogsAmount = 0
         for (const item of newItems) {
           // v4.66: Skip SERVICE items — do not deduct stock for services
           if (item.saleItemType === 'SERVICE') continue
@@ -703,6 +724,12 @@ export async function POST(req: NextRequest) {
             where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
           })
           if (!existingItem) throw new Error(`CRITICAL_BLOCK_422: Inventory item "${item.name}" is not registered in this tenant. Create it in Inventory and receive stock before selling.`)
+          const costQuantity = Number(item.qty)
+          const unitCost = Number(existingItem.purchasePrice)
+          if (!Number.isFinite(costQuantity) || costQuantity <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+            throw new Error(`CRITICAL_BLOCK_422: Invalid inventory cost or quantity for "${existingItem.name}".`)
+          }
+          updatedCogsAmount += roundTo2(existingItem.currentStock * unitCost) - roundTo2((existingItem.currentStock - costQuantity) * unitCost)
           {
             // Deduct the finished product / raw material itself
             const consumeQty = Number(item.qty)
@@ -877,6 +904,10 @@ export async function POST(req: NextRequest) {
           if (!sgstPayableAccount) sgstPayableAccount = await tx.account.create({ data: { accountCode: '20202', name: 'SGST Payable', type: 'Liability', tenantId: access.tenantId } })
           if (!igstPayableAccount) igstPayableAccount = await tx.account.create({ data: { accountCode: '20203', name: 'IGST Payable', type: 'Liability', tenantId: access.tenantId } })
           if (!gstPayableAccount) gstPayableAccount = await tx.account.create({ data: { accountCode: '20200', name: 'GST Payable', type: 'Liability', tenantId: access.tenantId } })
+          let cogsAccount = findAccount('50100')
+          let inventoryAccount = findAccount('10400')
+          if (roundTo2(updatedCogsAmount) > 0 && !cogsAccount) cogsAccount = await tx.account.create({ data: { accountCode: '50100', name: 'Cost of Goods Sold', type: 'Expense', tenantId: access.tenantId } })
+          if (roundTo2(updatedCogsAmount) > 0 && !inventoryAccount) inventoryAccount = await tx.account.create({ data: { accountCode: '10400', name: 'Inventory', type: 'Asset', tenantId: access.tenantId } })
 
           const newJELines: Array<{ accountId: string; debit: number; credit: number; description: string }> = []
           const isCashSaleUpdated = (sale.partyName || '').trim().toLowerCase() === 'cash'
@@ -920,6 +951,13 @@ export async function POST(req: NextRequest) {
             } else {
               newJELines.push({ accountId: gstPayableAccount!.id, debit: 0, credit: roundTo2(sale.gstAmount), description: `GST on sale ${sale.invoiceNumber} (GSTINs missing)` })
             }
+          }
+
+          const roundedUpdatedCogsAmount = roundTo2(updatedCogsAmount)
+          if (roundedUpdatedCogsAmount > 0) {
+            if (!cogsAccount || !inventoryAccount) throw new Error('SALE_COGS_ACCOUNTS_MISSING')
+            newJELines.push({ accountId: cogsAccount.id, debit: roundedUpdatedCogsAmount, credit: 0, description: `Cost of goods sold for ${sale.invoiceNumber} (updated)` })
+            newJELines.push({ accountId: inventoryAccount.id, debit: 0, credit: roundedUpdatedCogsAmount, description: `Inventory relief for ${sale.invoiceNumber} (updated)` })
           }
 
           // v6.28.6: Assert the re-posted JE balances
