@@ -48,6 +48,8 @@ export const AC = {
   SALES_REVENUE: '40100',
   DISCOUNT_ALLOWED: '40150',
   PURCHASE_EXPENSE: '50200',
+  COST_OF_GOODS_SOLD: '50100',
+  INVENTORY: '10400',
   GST_INPUT_LEGACY: '50600',
   // Expense accounts (mirrors expenses/route.ts categoryToAccountCode)
   EXP_RENT: '50300',
@@ -129,6 +131,8 @@ export async function postSaleJE(
     paymentStatus?: string | null
     paymentMode?: string | null
     discountPercent?: number | null
+    /** Inventory book value removed by the caller's atomic stock decrement. */
+    cogsAmount?: number | null
   },
 ): Promise<void> {
   const accounts = new AccountCache(tx, tenantId)
@@ -234,6 +238,22 @@ export async function postSaleJE(
     } else {
       jeLines.push({ accountId: gstPayableAccount.id, debit: 0, credit: roundTo2(sale.gstAmount), description: `GST on sale ${sale.invoiceNumber} (GSTINs missing)` })
     }
+  }
+
+  // Imported stock is decremented in the same transaction by the caller.
+  // Post the matching inventory relief so AI-imported sales reconcile with
+  // normal sales in the Trial Balance, P&L and Balance Sheet.
+  const cogsAmount = roundTo2(sale.cogsAmount ?? 0)
+  if (!Number.isFinite(cogsAmount) || cogsAmount < 0) {
+    throw new Error(`AI_IMPORT_INVALID_COGS: Invalid inventory cost for ${sale.invoiceNumber}`)
+  }
+  if (cogsAmount > 0) {
+    const [cogsAccount, inventoryAccount] = await Promise.all([
+      accounts.ensure(AC.COST_OF_GOODS_SOLD, 'Cost of Goods Sold', 'Expense'),
+      accounts.ensure(AC.INVENTORY, 'Inventory', 'Asset'),
+    ])
+    jeLines.push({ accountId: cogsAccount.id, debit: cogsAmount, credit: 0, description: `Cost of goods sold for ${sale.invoiceNumber} (AI Import)` })
+    jeLines.push({ accountId: inventoryAccount.id, debit: 0, credit: cogsAmount, description: `Inventory relief for ${sale.invoiceNumber} (AI Import)` })
   }
 
   assertJEBalance(jeLines, `AI-Import Sale CREATE ${sale.invoiceNumber}`)
