@@ -104,6 +104,39 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
     const reversalCountAfterRetry = await prisma.journalEntry.count({ where: { tenantId, sourceType: 'MANUAL', reference: `REVERSAL-${linkedJournal.reference}` } })
     assert.equal(reversalCountAfterRetry, reversalCountBeforeRetry)
 
+    // Legacy rows may have amountPaid populated while amountReceived is zero.
+    // Receipt allocation must honor the higher settled amount and must not
+    // overwrite the historical paid value with a lower amount.
+    const legacySale = await prisma.sale.create({ data: {
+      invoiceNumber: `LEGACY-${suffix}`, date: new Date(), partyName: 'Legacy Customer',
+      items: '[]', subtotal: 100, totalAmount: 100, amountReceived: 0, amountPaid: 30, tenantId,
+    } })
+    const legacyDebtor = await prisma.debtor.create({ data: { name: 'Legacy Customer', currentBalance: 70, tenantId } })
+    const legacyParty = await prisma.party.create({ data: { name: 'Legacy Customer', currentBalance: 70, tenantId } })
+    await prisma.$transaction(async tx => {
+      const resolvedLegacy = await resolveReceiptSale(tx, tenantId, 'Legacy Customer', 70, legacySale.invoiceNumber)
+      assert.equal(resolvedLegacy.id, legacySale.id)
+      await applyReceiptToDebtorAndSale(tx, tenantId, 'Legacy Customer', 20, legacySale.invoiceNumber)
+    }, { isolationLevel: 'Serializable' })
+    const legacyAfterReceipt = await prisma.sale.findUniqueOrThrow({ where: { id: legacySale.id } })
+    assert.equal(legacyAfterReceipt.amountReceived, 50)
+    assert.equal(legacyAfterReceipt.amountPaid, 50)
+    assert.equal(legacyAfterReceipt.paymentStatus, 'PARTIAL')
+    assert.equal((await prisma.debtor.findUniqueOrThrow({ where: { id: legacyDebtor.id } })).currentBalance, 50)
+    assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: legacyParty.id } })).currentBalance, 50)
+    await assert.rejects(
+      prisma.$transaction(tx => resolveReceiptSale(tx, tenantId, 'Legacy Customer', 51, legacySale.invoiceNumber)),
+      /RECEIPT_EXCEEDS_OUTSTANDING/,
+    )
+    await prisma.$transaction(async tx => {
+      await applyReceiptToDebtorAndSale(tx, tenantId, 'Legacy Customer', 20, legacySale.invoiceNumber, true)
+    }, { isolationLevel: 'Serializable' })
+    const legacyAfterReversal = await prisma.sale.findUniqueOrThrow({ where: { id: legacySale.id } })
+    assert.equal(legacyAfterReversal.amountReceived, 30)
+    assert.equal(legacyAfterReversal.amountPaid, 30)
+    assert.equal((await prisma.debtor.findUniqueOrThrow({ where: { id: legacyDebtor.id } })).currentBalance, 70)
+    assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: legacyParty.id } })).currentBalance, 70)
+
     // Overpayment and wrong-party allocations are rejected before posting.
     await assert.rejects(
       prisma.$transaction(tx => resolveReceiptSale(tx, tenantId, 'Acme Customer', 101, sale.invoiceNumber)),
