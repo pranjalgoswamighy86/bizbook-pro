@@ -45,10 +45,10 @@ test('preserves total inventory valuation across raw-material conversion, subjec
 test('rejects insufficient stock, invalid quantities and invalid costs', () => {
   assert.throws(() => calculateProductionValuation([
     { inventoryItemId: 'flour', quantityPerUnit: 3, purchasePrice: 10, currentStock: 2 },
-  ], 1, { currentStock: 0, purchasePrice: 0 }), /Insufficient/)
+  ], 1, { currentStock: 0, purchasePrice: 0 }), /PRODUCTION_INSUFFICIENT_STOCK/)
   assert.throws(() => calculateProductionValuation([
     { inventoryItemId: 'flour', quantityPerUnit: 0, purchasePrice: 10, currentStock: 2 },
-  ], 1, { currentStock: 0, purchasePrice: 0 }), /invalid/)
+  ], 1, { currentStock: 0, purchasePrice: 0 }), /PRODUCTION_VALUATION_INVALID/)
   assert.throws(() => calculateProductionValuation([], 1, { currentStock: 0, purchasePrice: -1 }), /invalid/)
 })
 
