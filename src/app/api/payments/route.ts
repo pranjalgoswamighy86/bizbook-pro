@@ -164,7 +164,7 @@ async function applyPaymentToCreditorAndPurchase(
   // supplier subledger. A supplied invoice reference must never silently fall
   // through to an unallocated payment.
   let matchedPurchase: any = null
-  if (invoiceRef && !isReversal) {
+  if (invoiceRef) {
     const invoiceMatches = await tx.purchase.findMany({
       where: { invoiceNumber: invoiceRef, tenantId, isDeleted: false },
       select: { id: true, partyName: true, amountPaid: true, totalAmount: true, version: true },
@@ -181,9 +181,11 @@ async function applyPaymentToCreditorAndPurchase(
     }
     matchedPurchase = matchingPurchases[0] ?? null
     if (!matchedPurchase) throw new Error('PAYMENT_PURCHASE_NOT_FOUND')
-    const outstanding = roundTo2(matchedPurchase.totalAmount - (matchedPurchase.amountPaid || 0))
-    if (outstanding < -0.009 || amount > outstanding + 0.009) {
-      throw new Error('PAYMENT_EXCEEDS_PURCHASE_OUTSTANDING')
+    if (!isReversal) {
+      const outstanding = roundTo2(matchedPurchase.totalAmount - (matchedPurchase.amountPaid || 0))
+      if (outstanding < -0.009 || amount > outstanding + 0.009) {
+        throw new Error('PAYMENT_EXCEEDS_PURCHASE_OUTSTANDING')
+      }
     }
   }
 
@@ -221,10 +223,7 @@ async function applyPaymentToCreditorAndPurchase(
   // Update only the invoice resolved above; reverse operations resolve the
   // same invoice from persisted payment data and must restore its prior balance.
   if (invoiceRef) {
-    const purchase = matchedPurchase ?? await tx.purchase.findFirst({
-      where: { invoiceNumber: invoiceRef, tenantId, isDeleted: false, partyName: { equals: partyName, mode: 'insensitive' } },
-      select: { id: true, partyName: true, amountPaid: true, totalAmount: true, version: true },
-    })
+    const purchase = matchedPurchase
     if (!purchase) throw new Error('PAYMENT_PURCHASE_NOT_FOUND')
     const delta = isReversal ? -amount : amount
     const newAmountPaid = roundTo2((purchase.amountPaid || 0) + delta)
