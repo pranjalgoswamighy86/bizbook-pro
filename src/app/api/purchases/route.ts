@@ -1192,8 +1192,13 @@ export async function POST(req: NextRequest) {
     if (message.startsWith('PURCHASE_INVALID_INVENTORY_COST:') || message.startsWith('PURCHASE_UPDATE_INVALID_COST:')) {
       return NextResponse.json({ error: 'Purchase inventory cost must be a finite, non-negative amount.', code: 'INVALID_PURCHASE_INVENTORY_COST' }, { status: 422 })
     }
-    if (message.startsWith('PURCHASE_STOCK_CONFLICT:')) {
-      return NextResponse.json({ error: message.replace('PURCHASE_STOCK_CONFLICT: ', ''), code: 'PURCHASE_STOCK_CONCURRENCY_CONFLICT' }, { status: 409 })
+    if (message.startsWith('PURCHASE_STOCK_CONFLICT:') ||
+        message.startsWith('PURCHASE_UPDATE_STOCK_CONFLICT:') ||
+        message.startsWith('PURCHASE_UPDATE_INVENTORY_MISSING:')) {
+      return NextResponse.json({
+        error: message.replace(/^PURCHASE_(?:UPDATE_)?(?:STOCK_CONFLICT|INVENTORY_MISSING):\\s*/, ''),
+        code: 'PURCHASE_STOCK_CONCURRENCY_CONFLICT',
+      }, { status: 409 })
     }
     const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
     if (code === 'P2034') {
