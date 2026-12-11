@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuthAndTenant } from '@/lib/api-helpers'
+import { requireAuthAndRole, requireAuthAndTenant } from '@/lib/api-helpers'
+import { assertJEBalance } from '@/lib/je-balance'
 import { triggerAutoBackup } from '@/lib/auto-backup'
 
 class BankApiError extends Error {
@@ -65,6 +66,128 @@ async function writeBankAudit(tx: any, access: any, action: 'CREATE' | 'UPDATE' 
   })
 }
 
+async function ensureBankJournalAccount(tx: any, tenantId: string, code: string, name: string, type: string) {
+  let account = await tx.account.findFirst({ where: { tenantId, accountCode: code } })
+  if (!account) {
+    account = await tx.account.create({ data: { tenantId, accountCode: code, name, type, isActive: true } })
+  } else if (!account.isActive || account.type !== type) {
+    throw new BankApiError(`Bank reconciliation account ${code} is inactive or has the wrong account type`, 409)
+  }
+  return account
+}
+
+async function postBankReconciliationJournal(
+  tx: any,
+  tenantId: string,
+  userId: string,
+  transaction: any,
+  matchType: 'sale' | 'purchase',
+  reverse = false,
+) {
+  const sourceType = 'BANK_RECONCILIATION'
+  const activeEntries = await tx.journalEntry.findMany({
+    where: { tenantId, sourceType, sourceId: transaction.id },
+    include: { lines: true },
+    orderBy: { createdAt: 'asc' },
+  })
+
+  if (reverse) {
+    if (activeEntries.length > 1) {
+      throw new BankApiError('Multiple active bank reconciliation journal entries require manual review', 409)
+    }
+    const original = activeEntries[0]
+    // Reconciliations created before this journal posting was added have no
+    // source entry. Keep their existing unreconcile path available.
+    if (!original) return null
+    if (!original.isPosted || original.lines.length < 2 || original.lines.some((line: any) => {
+      const debit = Number(line.debit)
+      const credit = Number(line.credit)
+      return !Number.isFinite(debit) || !Number.isFinite(credit)
+        || debit < 0 || credit < 0 || (debit > 0 && credit > 0)
+    })) {
+      throw new BankApiError('Bank reconciliation journal entry is invalid; manual review is required', 409)
+    }
+    const originalLines = original.lines.map((line: any) => ({
+      accountId: line.accountId,
+      debit: Number(line.debit),
+      credit: Number(line.credit),
+      description: line.description ?? undefined,
+    }))
+    try {
+      assertJEBalance(originalLines, `Bank reconciliation ${transaction.id}`)
+    } catch {
+      throw new BankApiError('Bank reconciliation journal entry is unbalanced; manual review is required', 409)
+    }
+    const reversalLines = originalLines.map((line: any) => ({
+      accountId: line.accountId,
+      debit: line.credit,
+      credit: line.debit,
+      description: `Reversal: ${line.description || ''}`,
+    }))
+    const claimed = await tx.journalEntry.updateMany({
+      where: { id: original.id, tenantId, sourceType, sourceId: transaction.id },
+      data: { sourceType: 'BANK_RECONCILIATION_REVERSED' },
+    })
+    if (claimed.count !== 1) {
+      throw new BankApiError('Bank reconciliation journal entry changed concurrently; retry', 409)
+    }
+    await assertJEBalance(reversalLines, `Bank reconciliation reversal ${transaction.id}`)
+    return tx.journalEntry.create({
+      data: {
+        entryDate: new Date(),
+        reference: `REVERSAL-BANK/${transaction.id.slice(0, 8)}`,
+        description: `Reversal of bank reconciliation ${transaction.description}`,
+        sourceType: 'BANK_RECONCILIATION_REVERSAL',
+        sourceId: transaction.id,
+        isPosted: true,
+        tenantId,
+        createdBy: userId,
+        lines: { create: reversalLines },
+      },
+      select: { id: true },
+    })
+  }
+
+  if (activeEntries.length > 0) {
+    throw new BankApiError('An active journal entry already exists for this bank transaction', 409)
+  }
+  const amount = Math.round((Number(matchType === 'sale' ? transaction.deposit : transaction.withdrawal) + Number.EPSILON) * 100) / 100
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new BankApiError('Bank reconciliation amount must be a positive valid number', 400)
+  }
+
+  const bankAccount = await ensureBankJournalAccount(tx, tenantId, '10200', 'Bank Account', 'Asset')
+  const counterAccount = matchType === 'sale'
+    ? await ensureBankJournalAccount(tx, tenantId, '10300', 'Accounts Receivable', 'Asset')
+    : await ensureBankJournalAccount(tx, tenantId, '20100', 'Accounts Payable', 'Liability')
+  const lines = matchType === 'sale'
+    ? [
+        { accountId: bankAccount.id, debit: amount, credit: 0, description: 'Bank deposit from reconciled sale' },
+        { accountId: counterAccount.id, debit: 0, credit: amount, description: `Against sale ${transaction.matchedSaleId || ''}` },
+      ]
+    : [
+        { accountId: counterAccount.id, debit: amount, credit: 0, description: `Against purchase ${transaction.matchedPurchaseId || ''}` },
+        { accountId: bankAccount.id, debit: 0, credit: amount, description: 'Bank withdrawal for reconciled purchase' },
+      ]
+  assertJEBalance(lines, `Bank reconciliation ${transaction.id}`)
+  return tx.journalEntry.create({
+    data: {
+      entryDate: transaction.date,
+      reference: `BANK/${transaction.id.slice(0, 8)}`,
+      description: matchType === 'sale'
+        ? `Bank receipt from sale ${transaction.matchedSaleId || ''}`
+        : `Bank payment for purchase ${transaction.matchedPurchaseId || ''}`,
+      sourceType,
+      sourceId: transaction.id,
+      isPosted: true,
+      tenantId,
+      createdBy: userId,
+      lines: { create: lines },
+    },
+    select: { id: true },
+  })
+}
+
 /**
  * Apply a bank settlement to exactly one party sub-ledger row.
  * Missing, duplicate, or insufficient party balances are accounting conflicts.
@@ -121,8 +244,16 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { action, tenantId } = body
 
-    // Every bank action is authenticated and resolved against the user's tenant.
-    const access = await requireAuthAndTenant(req, tenantId)
+    // Reads remain available to tenant members. Financial mutations require a role
+    // that is allowed to change ledger data; deletes and reconciliation reversals
+    // are limited to administrators.
+    const readActions = ['list', 'list-uploads', 'match-transactions']
+    const createActions = ['create']
+    const access = readActions.includes(action)
+      ? await requireAuthAndTenant(req, tenantId)
+      : await requireAuthAndRole(req, tenantId, createActions.includes(action)
+        ? ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN']
+        : ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
     if (access instanceof NextResponse) return access
     const tenant = access.tenantId
 
@@ -306,8 +437,12 @@ export async function POST(req: NextRequest) {
           if (updated.count !== 1) throw new BankApiError('Sale payment changed concurrently; refresh and retry', 409)
           await adjustPartyLedger(tx, 'debtor', sale.partyName, tenant, transaction.deposit, 'decrease', 'Customer')
           await linkBankTransaction(matchId, undefined)
-          await writeBankAudit(tx, access, 'UPDATE', transactionId, transaction.description, { reconciled: true, matchType, matchId, amount: transaction.deposit })
-          return { type: 'sale', invoiceNumber: sale.invoiceNumber }
+          const journalEntry = await postBankReconciliationJournal(tx, tenant, access.userId, {
+            ...transaction, matchedSaleId: matchId,
+          }, 'sale')
+          if (!journalEntry) throw new BankApiError('Bank reconciliation journal entry was not created', 409)
+          await writeBankAudit(tx, access, 'UPDATE', transactionId, transaction.description, { reconciled: true, matchType, matchId, amount: transaction.deposit, journalEntryId: journalEntry.id })
+          return { type: 'sale', invoiceNumber: sale.invoiceNumber, journalEntryId: journalEntry.id }
         }
 
         if (transaction.withdrawal <= 0 || transaction.deposit !== 0) throw new BankApiError('A bank withdrawal can only be reconciled to a purchase', 400)
@@ -328,8 +463,12 @@ export async function POST(req: NextRequest) {
         if (updated.count !== 1) throw new BankApiError('Purchase payment changed concurrently; refresh and retry', 409)
         await adjustPartyLedger(tx, 'creditor', purchase.partyName, tenant, transaction.withdrawal, 'decrease', 'Supplier')
         await linkBankTransaction(undefined, matchId)
-        await writeBankAudit(tx, access, 'UPDATE', transactionId, transaction.description, { reconciled: true, matchType, matchId, amount: transaction.withdrawal })
-        return { type: 'purchase', invoiceNumber: purchase.invoiceNumber }
+        const journalEntry = await postBankReconciliationJournal(tx, tenant, access.userId, {
+          ...transaction, matchedPurchaseId: matchId,
+        }, 'purchase')
+        if (!journalEntry) throw new BankApiError('Bank reconciliation journal entry was not created', 409)
+        await writeBankAudit(tx, access, 'UPDATE', transactionId, transaction.description, { reconciled: true, matchType, matchId, amount: transaction.withdrawal, journalEntryId: journalEntry.id })
+        return { type: 'purchase', invoiceNumber: purchase.invoiceNumber, journalEntryId: journalEntry.id }
       })
       try { triggerAutoBackup(tenant, 'bank:reconcile') } catch (error: any) { console.warn('[AutoBackup] bank:reconcile failed:', error?.message) }
       return NextResponse.json({ success: true, reconciled: result })
@@ -377,6 +516,14 @@ export async function POST(req: NextRequest) {
           await adjustPartyLedger(tx, 'creditor', purchase.partyName, tenant, transaction.withdrawal, 'increase', 'Supplier')
         }
 
+        const journalEntry = await postBankReconciliationJournal(
+          tx,
+          tenant,
+          access.userId,
+          transaction,
+          transaction.matchedSaleId ? 'sale' : 'purchase',
+          true,
+        )
         const unlinked = await tx.bankTransaction.updateMany({
           where: {
             id: transactionId, tenantId: tenant, isDeleted: false, isReconciled: true,
@@ -387,8 +534,10 @@ export async function POST(req: NextRequest) {
           data: { matchedSaleId: null, matchedPurchaseId: null, isReconciled: false, version: { increment: 1 } },
         })
         if (unlinked.count !== 1) throw new BankApiError('Bank transaction changed concurrently; refresh and retry', 409)
-        await writeBankAudit(tx, access, 'UPDATE', transactionId, transaction.description, { reconciled: false, unreconciled: true })
-        return { id: transactionId, isReconciled: false }
+        await writeBankAudit(tx, access, 'UPDATE', transactionId, transaction.description, {
+          reconciled: false, unreconciled: true, reversalJournalEntryId: journalEntry?.id ?? null,
+        })
+        return { id: transactionId, isReconciled: false, reversalJournalEntryId: journalEntry?.id ?? null }
       })
       try { triggerAutoBackup(tenant, 'bank:unreconcile') } catch (error: any) { console.warn('[AutoBackup] bank:unreconcile failed:', error?.message) }
       return NextResponse.json({ success: true, transaction: result })
