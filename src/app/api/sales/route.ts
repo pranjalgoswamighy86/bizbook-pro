@@ -1118,22 +1118,34 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        // Reverse receivable
+        // Reverse the outstanding receivable from both customer ledgers.
+        // Derive the amount from the invoice/payment figures, not the status
+        // label: legacy records can have a stale PAID/RECEIVED status.
         const isCash = sale.partyName.trim().toLowerCase() === 'cash'
-        if (!isCash && sale.paymentStatus !== 'RECEIVED') {
-          const due = roundTo2(sale.totalAmount - (sale.amountReceived || sale.amountPaid || 0))
-          if (due > 0) {
-            const debtor = await tx.debtor.findFirst({
-              where: { name: sale.partyName, tenantId: access.tenantId, isDeleted: false },
-            })
-            if (debtor) {
-              if ((await tx.debtor.updateMany({
-                where: { id: debtor.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentBalance: { decrement: due } },
-              })).count !== 1) {
-                throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
-              }
-            }
+        const due = roundTo2(sale.totalAmount - (sale.amountReceived ?? sale.amountPaid ?? 0))
+        if (!isCash && due > 0) {
+          const debtors = await tx.debtor.findMany({
+            where: { name: { equals: sale.partyName, mode: 'insensitive' }, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (debtors.length > 1) throw new Error('SALES_PARTY_LEDGER_AMBIGUOUS: multiple debtor records match this customer')
+          const debtor = debtors[0]
+          if (debtor && (await tx.debtor.updateMany({
+            where: { id: debtor.id, tenantId: access.tenantId, isDeleted: false },
+            data: { currentBalance: { decrement: due } },
+          })).count !== 1) {
+            throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
+          }
+
+          const parties = await tx.party.findMany({
+            where: { name: { equals: sale.partyName, mode: 'insensitive' }, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (parties.length > 1) throw new Error('SALES_PARTY_LEDGER_AMBIGUOUS: multiple party records match this customer')
+          const party = parties[0]
+          if (party && (await tx.party.updateMany({
+            where: { id: party.id, tenantId: access.tenantId, isDeleted: false },
+            data: { currentBalance: { decrement: due } },
+          })).count !== 1) {
+            throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
           }
         }
 
@@ -1143,6 +1155,14 @@ export async function POST(req: NextRequest) {
           include: { lines: true },
         })
         for (const originalJE of allSaleJEs) {
+          assertJEBalance(originalJE.lines, `Sale DELETE source ${sale.invoiceNumber}`)
+          const reversalLines = originalJE.lines.map(l => ({
+            accountId: l.accountId,
+            debit: l.credit,
+            credit: l.debit,
+            description: `Reversal: ${l.description || ''}`,
+          }))
+          assertJEBalance(reversalLines, `Sale DELETE reversal ${sale.invoiceNumber}`)
           await tx.journalEntry.create({
             data: {
               entryDate: new Date(),
@@ -1153,12 +1173,7 @@ export async function POST(req: NextRequest) {
               tenantId: access.tenantId,
               createdBy: access.userId,
               lines: {
-                create: originalJE.lines.map(l => ({
-                  accountId: l.accountId,
-                  debit: l.credit,
-                  credit: l.debit,
-                  description: `Reversal: ${l.description || ''}`,
-                })),
+                create: reversalLines,
               },
             },
           })
