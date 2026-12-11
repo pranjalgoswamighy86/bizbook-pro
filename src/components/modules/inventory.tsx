@@ -126,7 +126,10 @@ export function Inventory() {
 
   const handleSave = async () => {
     if (!tenant) return
-    const data = { ...form, value: form.currentStock * form.purchasePrice }
+    // Existing stock is displayed for context but can only change through audited stock adjustments.
+    const data = editingId
+      ? Object.fromEntries(Object.entries(form).filter(([key]) => key !== 'openingStock' && key !== 'currentStock'))
+      : { ...form, value: form.currentStock * form.purchasePrice }
     const res = await authFetch('/api/inventory', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(editingId ? { action: 'update', id: editingId, data, tenantId: tenant.id } : { action: 'create', tenantId: tenant.id, data }),
@@ -600,10 +603,11 @@ export function Inventory() {
                 <div><Label>MRP</Label><Input type="number" value={form.mrp || ''} onChange={(e) => setForm({ ...form, mrp: Number(e.target.value) })} /></div>
               </div>
               <div className="grid grid-cols-3 gap-3">
-                <div><Label>Opening Stock</Label><Input type="number" value={form.openingStock || ''} onChange={(e) => setForm({ ...form, openingStock: Number(e.target.value) })} /></div>
-                <div><Label>Current Stock</Label><Input type="number" value={form.currentStock || ''} onChange={(e) => setForm({ ...form, currentStock: Number(e.target.value) })} /></div>
+                <div><Label>Opening Stock</Label><Input type="number" value={form.openingStock || ''} disabled={!!editingId} onChange={(e) => setForm({ ...form, openingStock: Number(e.target.value) })} /></div>
+                <div><Label>Current Stock</Label><Input type="number" value={form.currentStock || ''} disabled={!!editingId} onChange={(e) => setForm({ ...form, currentStock: Number(e.target.value) })} /></div>
                 <div><Label>Min Stock Alert</Label><Input type="number" value={form.minStock || ''} onChange={(e) => setForm({ ...form, minStock: Number(e.target.value) })} /></div>
               </div>
+              {editingId && <p className="text-xs text-muted-foreground">Stock quantities are read-only while editing an item. Use Stock In / Stock Out so every quantity change is validated and recorded in the audit log.</p>}
               <div><Label>GST Rate (%)</Label><Input type="number" value={form.gstRate} onChange={(e) => setForm({ ...form, gstRate: Number(e.target.value) })} /></div>
             </div>
             <DialogFooter>
