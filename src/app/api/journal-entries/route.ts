@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
+import { assertJEBalance } from '@/lib/je-balance'
+import { roundTo2 } from '@/lib/gst-utils'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 
 // Journal Entries API — Double-entry bookkeeping core
@@ -142,46 +144,109 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
-      // Create a reversing entry for a posted journal entry (immutable principle)
-      const { id, reason, createdBy } = body
+      // Reversals are immutable, but the operation itself must be idempotent.
+      // A retry or concurrent double-click must never post a second reversal.
+      const { id, reason } = body
       if (!id) return NextResponse.json({ error: 'Entry ID required' }, { status: 400 })
 
-      const originalEntry = await db.journalEntry.findUnique({
-        where: { id },
-        include: { lines: true }
-      })
+      const reversalResult = await db.$transaction(async (tx) => {
+        const originalEntry = await tx.journalEntry.findFirst({
+          where: { id, tenantId },
+          include: { lines: true },
+        })
 
-      if (!originalEntry || originalEntry.tenantId !== tenantId) {
-        return NextResponse.json({ error: 'Entry not found' }, { status: 404 })
+        if (!originalEntry) return { error: 'NOT_FOUND' as const }
+        if (!originalEntry.isPosted) return { error: 'UNPOSTED' as const }
+        if (originalEntry.lines.length < 2) return { error: 'INVALID_LINES' as const }
+
+        const invalidLine = originalEntry.lines.some((line) => {
+          const debit = Number(line.debit)
+          const credit = Number(line.credit)
+          return !Number.isFinite(debit) || !Number.isFinite(credit)
+            || debit < 0 || credit < 0
+            || (debit > 0 && credit > 0)
+        })
+        if (invalidLine) return { error: 'INVALID_LINES' as const }
+
+        const originalLines = originalEntry.lines.map((line) => ({
+          accountId: line.accountId,
+          debit: roundTo2(Number(line.debit)),
+          credit: roundTo2(Number(line.credit)),
+          description: line.description ?? undefined,
+        }))
+        try {
+          assertJEBalance(originalLines, `Journal entry ${originalEntry.id} reversal`)
+        } catch {
+          return { error: 'UNBALANCED' as const }
+        }
+
+        // New reversals carry sourceId=original.id. Also recognize legacy
+        // reversals (which had no sourceId) by matching their swapped lines.
+        const existingBySource = await tx.journalEntry.findFirst({
+          where: { tenantId, sourceType: 'MANUAL', sourceId: originalEntry.id },
+          include: { lines: true },
+        })
+        if (existingBySource) return { entry: existingBySource, alreadyReversed: true as const }
+
+        const legacyReference = `REVERSAL-${originalEntry.reference || originalEntry.id.slice(0, 8)}`
+        const possibleLegacyReversals = await tx.journalEntry.findMany({
+          where: {
+            tenantId,
+            sourceType: 'MANUAL',
+            reference: { in: [legacyReference, `REVERSAL-${originalEntry.id}`] },
+          },
+          include: { lines: true },
+        })
+        const isExactLegacyReversal = possibleLegacyReversals.find((candidate) => {
+          if (candidate.lines.length !== originalLines.length) return false
+          const expected = originalLines.map((line) =>
+            `${line.accountId}:${line.credit.toFixed(2)}:${line.debit.toFixed(2)}`,
+          ).sort()
+          const actual = candidate.lines.map((line) =>
+            `${line.accountId}:${roundTo2(Number(line.debit)).toFixed(2)}:${roundTo2(Number(line.credit)).toFixed(2)}`,
+          ).sort()
+          return expected.every((line, index) => line === actual[index])
+        })
+        if (isExactLegacyReversal) {
+          return { entry: isExactLegacyReversal, alreadyReversed: true as const }
+        }
+
+        const reversalLines = originalLines.map((line) => ({
+          accountId: line.accountId,
+          debit: line.credit,
+          credit: line.debit,
+          description: `Reversal: ${line.description || ''}`,
+        }))
+        assertJEBalance(reversalLines, `Reversal of journal entry ${originalEntry.id}`)
+
+        const reverseEntry = await tx.journalEntry.create({
+          data: {
+            entryDate: new Date(),
+            reference: `REVERSAL-${originalEntry.id}`,
+            description: reason || `Reversal of entry: ${originalEntry.description}`,
+            sourceType: 'MANUAL',
+            sourceId: originalEntry.id,
+            isPosted: true,
+            tenantId,
+            createdBy: access.userId,
+            lines: { create: reversalLines },
+          },
+          include: { lines: { include: { account: true } } },
+        })
+        return { entry: reverseEntry, alreadyReversed: false as const }
+      }, { isolationLevel: 'Serializable' })
+
+      if ('error' in reversalResult) {
+        if (reversalResult.error === 'NOT_FOUND') return NextResponse.json({ error: 'Entry not found' }, { status: 404 })
+        if (reversalResult.error === 'UNPOSTED') return NextResponse.json({ error: 'Cannot reverse an unposted entry' }, { status: 400 })
+        if (reversalResult.error === 'UNBALANCED') return NextResponse.json({ error: 'Cannot reverse an unbalanced journal entry. Correct the source entry first.', code: 'JOURNAL_ENTRY_UNBALANCED' }, { status: 422 })
+        return NextResponse.json({ error: 'Cannot reverse a journal entry with invalid debit/credit lines.', code: 'JOURNAL_ENTRY_INVALID_LINES' }, { status: 422 })
       }
 
-      if (!originalEntry.isPosted) {
-        return NextResponse.json({ error: 'Cannot reverse an unposted entry' }, { status: 400 })
-      }
-
-      // Create reversing entry — swap debits and credits
-      const reverseEntry = await db.journalEntry.create({
-        data: {
-          entryDate: new Date(),
-          reference: `REVERSAL-${originalEntry.reference || originalEntry.id.slice(0, 8)}`,
-          description: reason || `Reversal of entry: ${originalEntry.description}`,
-          sourceType: 'MANUAL',
-          isPosted: true,
-          tenantId,
-          createdBy: createdBy || null,
-          lines: {
-            create: originalEntry.lines.map(l => ({
-              accountId: l.accountId,
-              debit: l.credit,   // Swap: credit becomes debit
-              credit: l.debit,   // Swap: debit becomes credit
-              description: `Reversal: ${l.description || ''}`,
-            }))
-          }
-        },
-        include: { lines: { include: { account: true } } }
+      return NextResponse.json({
+        entry: reversalResult.entry,
+        alreadyReversed: reversalResult.alreadyReversed,
       })
-
-      return NextResponse.json({ entry: reverseEntry })
     }
 
     if (action === 'auto-post-sale') {
@@ -389,6 +454,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error: unknown) {
     console.error('Journal entries error:', error)
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2034') {
+      return NextResponse.json({
+        error: 'The journal entry changed during reversal. Refresh and retry; no duplicate reversal was posted.',
+        code: 'JOURNAL_REVERSAL_CONFLICT',
+      }, { status: 409 })
+    }
     const message = error instanceof Error ? error.message : 'Internal server error'
     return NextResponse.json({ error: message }, { status: 500 })
   }
