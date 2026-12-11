@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
     // Create a new price list
     if (action === 'create') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
     // Update a price list
     if (action === 'update') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
@@ -167,7 +167,7 @@ export async function POST(req: NextRequest) {
     // Delete a price list
     if (action === 'delete') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
@@ -208,7 +208,7 @@ export async function POST(req: NextRequest) {
       // middleware) could rewrite prices on ANY tenant's price list by
       // passing its priceListId. Now requires auth + verifies the price
       // list belongs to the caller's tenant before allowing price edits.
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
       const { priceListId, prices } = body // prices: [{ inventoryItemId, price }]
