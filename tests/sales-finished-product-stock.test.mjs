@@ -19,3 +19,15 @@ test('ordinary stock-tracked items retain guarded stock deduction on sale', () =
   assert.match(inventorySection, /currentStock: \{ gte: quantity \}/)
   assert.match(inventorySection, /Insufficient physical inventory balance/)
 })
+
+const aiImportSource = readFileSync('src/app/api/ai-import/route.ts', 'utf8')
+
+test('AI-imported sales deduct finished inventory without consuming BOM ingredients again', () => {
+  const start = aiImportSource.indexOf('async function syncInventoryForImportedSale')
+  const end = aiImportSource.indexOf('async function syncInventoryForImportedPurchase', start)
+  const importedSale = aiImportSource.slice(start, end)
+  assert.ok(start >= 0 && end > start, 'imported sale inventory synchronizer exists')
+  assert.doesNotMatch(importedSale, /product\.ingredients|ingredient\.quantity|qtyNeeded/)
+  assert.match(importedSale, /currentStock: \{ gte: qty \}/)
+  assert.match(importedSale, /currentStock: \{ decrement: qty \}/)
+})
