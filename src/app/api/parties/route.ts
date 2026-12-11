@@ -410,66 +410,79 @@ export async function POST(req: NextRequest) {
       const { tenantId, name, phone, email, address, gstNumber } = body
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
+      if (typeof name !== 'string' || !name.trim()) {
+        return NextResponse.json({ error: 'A valid party name is required' }, { status: 400 })
+      }
       const scopedTenantId = access.tenantId
+      const normalizedName = name.trim()
 
-      // Try to find existing party by name+tenantId
-      const existing = await db.party.findFirst({
-        where: { name, tenantId: scopedTenantId, isDeleted: false },
-      })
-
-      if (existing) {
-        // Optionally update fields if provided
-        const updateFields: Record<string, unknown> = {}
-        if (phone && !existing.phone) updateFields.phone = phone
-        if (email && !existing.email) updateFields.email = email
-        if (address && !existing.address) updateFields.address = address
-        if (gstNumber && !existing.gstNumber) updateFields.gstNumber = gstNumber
-
-        if (Object.keys(updateFields).length > 0) {
-          const updated = await db.party.update({
-            where: { id: existing.id, tenantId: scopedTenantId, isDeleted: false },
-            data: updateFields,
+      try {
+        const party = await db.$transaction(async (tx: any) => {
+          const existing = await tx.party.findFirst({
+            where: { name: normalizedName, tenantId: scopedTenantId, isDeleted: false },
           })
 
+          let resolved = existing
+          if (existing) {
+            const updateFields: Record<string, unknown> = {}
+            if (phone && !existing.phone) updateFields.phone = phone
+            if (email && !existing.email) updateFields.email = email
+            if (address && !existing.address) updateFields.address = address
+            if (gstNumber && !existing.gstNumber) updateFields.gstNumber = gstNumber
+
+            if (Object.keys(updateFields).length > 0) {
+              const write = await tx.party.updateMany({
+                where: { id: existing.id, tenantId: scopedTenantId, isDeleted: false },
+                data: updateFields,
+              })
+              if (write.count !== 1) throw new Error('PARTY_GET_OR_CREATE_CONFLICT')
+              resolved = await tx.party.findFirst({
+                where: { id: existing.id, tenantId: scopedTenantId, isDeleted: false },
+              })
+            }
+          } else {
+            resolved = await tx.party.create({
+              data: {
+                name: normalizedName,
+                phone: phone ?? null,
+                email: email ?? null,
+                address: address ?? null,
+                gstNumber: gstNumber ?? null,
+                type: 'BOTH',
+                openingBalance: 0,
+                currentBalance: 0,
+                tenantId: scopedTenantId,
+              },
+            })
+          }
+
+          if (!resolved) throw new Error('PARTY_GET_OR_CREATE_CONFLICT')
+          // Keep the master and both applicable sub-ledgers in one commit.
           await syncToDebtorCreditor(
-            db,
+            tx,
             scopedTenantId,
-            updated.name,
-            { phone: updated.phone, email: updated.email, address: updated.address, gstNumber: updated.gstNumber },
-            updated.type
+            resolved.name,
+            { phone: resolved.phone, email: resolved.email, address: resolved.address, gstNumber: resolved.gstNumber },
+            resolved.type,
+            resolved.openingBalance
           )
+          return resolved
+        }, { isolationLevel: 'Serializable' })
 
-          return NextResponse.json({ party: updated })
+        return NextResponse.json({ party })
+      } catch (error: unknown) {
+        const prismaError = error as { code?: string }
+        if (prismaError.code === 'P2002') {
+          const existing = await db.party.findFirst({
+            where: { name: normalizedName, tenantId: scopedTenantId, isDeleted: false },
+          })
+          if (existing) return NextResponse.json({ party: existing })
         }
-
-        return NextResponse.json({ party: existing })
+        if (prismaError.code === 'P2034' || (error instanceof Error && error.message === 'PARTY_GET_OR_CREATE_CONFLICT')) {
+          return NextResponse.json({ error: 'Party was changed concurrently. Refresh and retry.' }, { status: 409 })
+        }
+        throw error
       }
-
-      // Create new party only in the authenticated tenant
-      const party = await db.party.create({
-        data: {
-          name,
-          phone: phone ?? null,
-          email: email ?? null,
-          address: address ?? null,
-          gstNumber: gstNumber ?? null,
-          type: 'BOTH',
-          openingBalance: 0,
-          currentBalance: 0,
-          tenantId: scopedTenantId,
-        },
-      })
-
-      await syncToDebtorCreditor(
-        db,
-        scopedTenantId,
-        party.name,
-        { phone: party.phone, email: party.email, address: party.address, gstNumber: party.gstNumber },
-        party.type,
-        0
-      )
-
-      return NextResponse.json({ party })
     }
 
     // ── UPDATE-BALANCE ──────────────────────────────────────
