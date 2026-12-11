@@ -675,38 +675,6 @@ export async function POST(req: NextRequest) {
           })
           if (!existingItem) throw new Error(`SALE_INVENTORY_MISSING: Cannot reverse stock for "${item.name}" because the tenant inventory item is missing or deleted`)
           {
-            // v4.159: If this was a FINISHED_PRODUCT, also restore the raw materials that were consumed via BOM
-            if (existingItem.itemType === 'FINISHED_PRODUCT') {
-              const product = await tx.product.findFirst({
-                where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
-                include: { ingredients: true },
-              })
-              if (product && product.ingredients.length > 0) {
-                for (const ingredient of product.ingredients) {
-                  const rawItem = await tx.inventoryItem.findFirst({
-                    where: { id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false },
-                  })
-                  if (!rawItem) throw new Error(`SALE_BOM_INVENTORY_MISSING: ingredient ${ingredient.inventoryItemId} is missing or unavailable in this tenant`)
-                  {
-                    const restoreQty = ingredient.quantity * Number(item.qty)
-                    if (!Number.isFinite(restoreQty) || restoreQty <= 0) throw new Error(`SALE_INVENTORY_MISSING: Invalid stored BOM quantity for "${rawItem.name}"`)
-                    const restored = await tx.inventoryItem.updateMany({
-                      where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false },
-                      data: { currentStock: { increment: restoreQty }, version: { increment: 1 } },
-                    })
-                    if (restored.count !== 1) throw new Error(`SALE_INVENTORY_MISSING: Cannot restore BOM ingredient "${rawItem.name}"`)
-                    const restoredRaw = await tx.inventoryItem.findFirst({
-                      where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false },
-                    })
-                    if (!restoredRaw) throw new Error(`SALE_INVENTORY_MISSING: BOM ingredient "${rawItem.name}" disappeared during restoration`)
-                    await tx.inventoryItem.update({
-                      where: { id: restoredRaw.id },
-                      data: { value: roundTo2(restoredRaw.currentStock * restoredRaw.purchasePrice) },
-                    })
-                  }
-                }
-              }
-            }
             // Restore the finished product / raw material itself
             const restoreQty = Number(item.qty)
             if (!Number.isFinite(restoreQty) || restoreQty <= 0) throw new Error(`SALE_INVENTORY_MISSING: Invalid stored quantity for "${existingItem.name}"`)
@@ -736,38 +704,6 @@ export async function POST(req: NextRequest) {
           })
           if (!existingItem) throw new Error(`CRITICAL_BLOCK_422: Inventory item "${item.name}" is not registered in this tenant. Create it in Inventory and receive stock before selling.`)
           {
-            // v4.159: If this is a FINISHED_PRODUCT, deduct raw materials via BOM
-            if (existingItem.itemType === 'FINISHED_PRODUCT') {
-              const product = await tx.product.findFirst({
-                where: { name: { equals: item.name }, tenantId: access.tenantId },
-                include: { ingredients: true },
-              })
-              if (product && product.ingredients.length > 0) {
-                for (const ingredient of product.ingredients) {
-                  const rawItem = await tx.inventoryItem.findFirst({
-                    where: { id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false },
-                  })
-                  if (!rawItem) throw new Error(`SALE_BOM_INVENTORY_MISSING: ingredient ${ingredient.inventoryItemId} is missing or unavailable in this tenant`)
-                  {
-                    const consumeQty = ingredient.quantity * Number(item.qty)
-                    if (!Number.isFinite(consumeQty) || consumeQty <= 0) throw new Error(`CRITICAL_BLOCK_422: Invalid BOM quantity for ingredient "${rawItem.name}"`)
-                    const consumed = await tx.inventoryItem.updateMany({
-                      where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: consumeQty } },
-                      data: { currentStock: { decrement: consumeQty }, version: { increment: 1 } },
-                    })
-                    if (consumed.count !== 1) throw new Error(`CRITICAL_BLOCK_422: Insufficient raw material "${rawItem.name}" for BOM. Requested: ${consumeQty}, available: ${rawItem.currentStock}`)
-                    const consumedRaw = await tx.inventoryItem.findFirst({
-                      where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false },
-                    })
-                    if (!consumedRaw) throw new Error(`SALE_BOM_INVENTORY_MISSING: ingredient "${rawItem.name}" disappeared during sale update`)
-                    await tx.inventoryItem.update({
-                      where: { id: consumedRaw.id },
-                      data: { value: roundTo2(consumedRaw.currentStock * consumedRaw.purchasePrice) },
-                    })
-                  }
-                }
-              }
-            }
             // Deduct the finished product / raw material itself
             const consumeQty = Number(item.qty)
             if (!Number.isFinite(consumeQty) || consumeQty <= 0) throw new Error(`CRITICAL_BLOCK_422: Invalid sale quantity for "${item.name}"`)
@@ -1055,29 +991,6 @@ export async function POST(req: NextRequest) {
             where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
           })
           if (existingItem) {
-            // v4.159: If this was a FINISHED_PRODUCT, restore the raw materials that were consumed via BOM
-            if (existingItem.itemType === 'FINISHED_PRODUCT') {
-              const product = await tx.product.findFirst({
-                where: { name: { equals: item.name }, tenantId: access.tenantId },
-                include: { ingredients: true },
-              })
-              if (product && product.ingredients.length > 0) {
-                for (const ingredient of product.ingredients) {
-                  const rawItem = await tx.inventoryItem.findFirst({
-                    where: { id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false },
-                  })
-                  if (!rawItem) throw new Error(`SALE_BOM_INVENTORY_MISSING: ingredient ${ingredient.inventoryItemId} is missing or unavailable in this tenant`)
-                  {
-                    const restoreQty = ingredient.quantity * (item.qty || 0)
-                    const newRawStock = rawItem.currentStock + restoreQty
-                    await tx.inventoryItem.update({
-                      where: { id: rawItem.id },
-                      data: { currentStock: newRawStock, value: roundTo2(newRawStock * rawItem.purchasePrice), version: { increment: 1 } },
-                    })
-                  }
-                }
-              }
-            }
             // Restore the finished product / raw material itself
             const newStock = existingItem.currentStock + (item.qty || 0)
             await tx.inventoryItem.update({
