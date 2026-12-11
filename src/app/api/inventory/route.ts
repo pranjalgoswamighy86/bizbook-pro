@@ -45,31 +45,41 @@ export async function POST(req: NextRequest) {
       }
       data.value = (Number(data.currentStock) || 0) * (Number(data.purchasePrice) || 0)
 
-      // v4.174: DEDUPLICATION ENFORCEMENT — prevent duplicate items in master inventory
-      // Each item must exist as exactly ONE primary row per tenant.
-      // Items can appear unlimited times in sales/purchase transactions,
-      // but the master inventory registry allows only one entry per item name.
+      // Keep the case-insensitive duplicate check and insert in one Serializable
+      // transaction. The previous read-then-create sequence allowed two concurrent
+      // requests to both pass the check and create duplicate master items.
       const itemName = String(data.name || '').trim()
-      if (itemName) {
-        const { rawDb } = await import('@/lib/db-soft-delete')
-        // Case-insensitive dedup check
-        const existingItems = await rawDb.inventoryItem.findMany({
-          where: { tenantId: access.tenantId, isDeleted: false },
-          select: { id: true, name: true },
-        })
-        const duplicate = existingItems.find(i => i.name.trim().toLowerCase() === itemName.toLowerCase())
-        if (duplicate) {
+      try {
+        const item = await db.$transaction(async (tx) => {
+          const existingItems = await tx.inventoryItem.findMany({
+            where: { tenantId: access.tenantId, isDeleted: false },
+            select: { id: true, name: true },
+          })
+          const duplicate = existingItems.find(i => i.name.trim().toLowerCase() === itemName.toLowerCase())
+          if (duplicate) {
+            const error = new Error('DUPLICATE_ITEM')
+            Object.assign(error, { existingItemId: duplicate.id, existingItemName: duplicate.name })
+            throw error
+          }
+          return tx.inventoryItem.create({ data: data as any })
+        }, { isolationLevel: 'Serializable' })
+        return NextResponse.json({ item })
+      } catch (error: unknown) {
+        if (error instanceof Error && error.message === 'DUPLICATE_ITEM') {
+          const details = error as Error & { existingItemId?: string; existingItemName?: string }
           return NextResponse.json({
-            error: `Duplicate item: "${itemName}" already exists in inventory (ID: ${duplicate.id}). Master inventory allows only one entry per item. Use "Update" to modify the existing item, or "Adjust Stock" to change its quantity.`,
+            error: `Duplicate item: "${itemName}" already exists in inventory (ID: ${details.existingItemId}). Master inventory allows only one entry per item. Use "Update" to modify the existing item, or "Adjust Stock" to change its quantity.`,
             code: 'DUPLICATE_ITEM',
-            existingItemId: duplicate.id,
-            existingItemName: duplicate.name,
+            existingItemId: details.existingItemId,
+            existingItemName: details.existingItemName,
           }, { status: 409 })
         }
+        const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+        if (code === 'P2034') {
+          return NextResponse.json({ error: 'Inventory item was created concurrently. Refresh and retry.' }, { status: 409 })
+        }
+        throw error
       }
-
-      const item = await db.inventoryItem.create({ data: data as any })
-      return NextResponse.json({ item })
     }
 
     if (action === 'update') {
