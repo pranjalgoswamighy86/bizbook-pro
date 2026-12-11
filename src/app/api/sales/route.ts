@@ -109,13 +109,34 @@ export async function POST(req: NextRequest) {
           code: 'INVALID_SALE_ITEMS',
         }, { status: 422 })
       }
+      const invalidNumericFields: string[] = []
       for (let i = 0; i < saleItems.length; i++) {
         const item = saleItems[i]
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          return NextResponse.json({
+            error: `Sale item at row ${i + 1} must be an object.`,
+            code: 'INVALID_SALE_ITEM',
+          }, { status: 422 })
+        }
+        for (const field of ['qty', 'rate', 'discount', 'amount', 'total'] as const) {
+          const raw = item[field]
+          if (raw === undefined || raw === null || raw === '') continue
+          const numeric = typeof raw === 'number' ? raw : Number(raw)
+          if (!Number.isFinite(numeric)) invalidNumericFields.push(`item[${i}].${field}`)
+          else item[field] = numeric
+        }
         if (item.qty !== undefined && item.qty < 0) negativeFields.push(`item[${i}].qty`)
         if (item.rate !== undefined && item.rate < 0) negativeFields.push(`item[${i}].rate`)
         if (item.discount !== undefined && item.discount < 0) negativeFields.push(`item[${i}].discount`)
         if (item.amount !== undefined && item.amount < 0) negativeFields.push(`item[${i}].amount`)
         if (item.total !== undefined && item.total < 0) negativeFields.push(`item[${i}].total`)
+      }
+      if (invalidNumericFields.length > 0) {
+        return NextResponse.json({
+          error: `Sale item numeric fields must contain valid finite numbers: ${invalidNumericFields.join(', ')}.`,
+          fields: invalidNumericFields,
+          code: 'INVALID_SALE_ITEM_NUMBER',
+        }, { status: 422 })
       }
       if (negativeFields.length > 0) {
         return NextResponse.json({
