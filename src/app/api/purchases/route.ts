@@ -188,11 +188,20 @@ export async function POST(req: NextRequest) {
           const existingItem = exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)
 
           if (existingItem) {
-            // Update existing item: add stock, update purchase price
-            const newStock = existingItem.currentStock + (item.qty || 0)
-            // BUG FIX: Inventory value should use purchase price (cost excluding GST,
-            // since GST Input Credit is claimed separately in journal entry)
-            const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
+            // Use moving weighted-average cost. A new receipt must not reprice
+            // the entire pre-existing balance at the latest supplier rate.
+            const receivedQuantity = Number(item.qty || 0)
+            const receivedUnitCost = item.rate === undefined || item.rate === null || item.rate === ''
+              ? existingItem.purchasePrice
+              : Number(item.rate)
+            if (!Number.isFinite(receivedQuantity) || receivedQuantity <= 0 ||
+                !Number.isFinite(receivedUnitCost) || receivedUnitCost < 0) {
+              throw new Error(`PURCHASE_INVALID_INVENTORY_COST: ${item.name}`)
+            }
+            const newStock = existingItem.currentStock + receivedQuantity
+            const purchasePrice = newStock > 0
+              ? roundTo2(((existingItem.currentStock * existingItem.purchasePrice) + (receivedQuantity * receivedUnitCost)) / newStock)
+              : receivedUnitCost
             // Optimistic stock guard: a concurrent inventory write invalidates
             // this snapshot. Abort the whole purchase transaction rather than
             // replacing a newer quantity with a stale calculated value.
@@ -658,7 +667,18 @@ export async function POST(req: NextRequest) {
             }
             const existingItem = findPurchaseInventoryItem(item)
             if (existingItem) {
-              const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
+              // Recalculate moving weighted-average cost from the remaining balance
+              // and this replacement receipt; do not overwrite all units at latest rate.
+              const receivedUnitCost = item.rate === undefined || item.rate === null || item.rate === ''
+                ? existingItem.purchasePrice
+                : Number(item.rate)
+              if (!Number.isFinite(receivedUnitCost) || receivedUnitCost < 0) {
+                throw new Error(`PURCHASE_UPDATE_INVALID_COST: ${item.name}`)
+              }
+              const newStock = existingItem.currentStock + quantity
+              const purchasePrice = newStock > 0
+                ? roundTo2(((existingItem.currentStock * existingItem.purchasePrice) + (quantity * receivedUnitCost)) / newStock)
+                : receivedUnitCost
               const increment = await tx.inventoryItem.updateMany({
                 where: {
                   id: existingItem.id,
@@ -668,22 +688,21 @@ export async function POST(req: NextRequest) {
                   purchasePrice: existingItem.purchasePrice,
                   version: existingItem.version,
                 },
-                data: { currentStock: { increment: quantity }, purchasePrice, version: { increment: 1 } },
+                data: {
+                  currentStock: { increment: quantity },
+                  purchasePrice,
+                  value: roundTo2(newStock * purchasePrice),
+                  version: { increment: 1 },
+                },
               })
               if (increment.count !== 1) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
-              existingItem.currentStock += quantity
+              existingItem.currentStock = newStock
               existingItem.purchasePrice = purchasePrice
               existingItem.version += 1
               const updatedItem = await tx.inventoryItem.findFirst({
                 where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
               })
               if (!updatedItem) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
-              await tx.inventoryItem.update({
-                where: { id: updatedItem.id },
-                data: {
-                  value: roundTo2(updatedItem.currentStock * updatedItem.purchasePrice),
-                },
-              })
               inventoryUpdates.push(`${item.name}: stock adjusted to ${updatedItem.currentStock}`)
             } else {
               const purchasePrice = roundTo2(item.rate || 0)
