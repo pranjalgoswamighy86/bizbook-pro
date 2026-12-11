@@ -440,6 +440,7 @@ export async function POST(req: NextRequest) {
           const journalEntry = await postBankReconciliationJournal(tx, tenant, access.userId, {
             ...transaction, matchedSaleId: matchId,
           }, 'sale')
+          if (!journalEntry) throw new BankApiError('Bank reconciliation journal entry was not created', 409)
           await writeBankAudit(tx, access, 'UPDATE', transactionId, transaction.description, { reconciled: true, matchType, matchId, amount: transaction.deposit, journalEntryId: journalEntry.id })
           return { type: 'sale', invoiceNumber: sale.invoiceNumber, journalEntryId: journalEntry.id }
         }
@@ -465,6 +466,7 @@ export async function POST(req: NextRequest) {
         const journalEntry = await postBankReconciliationJournal(tx, tenant, access.userId, {
           ...transaction, matchedPurchaseId: matchId,
         }, 'purchase')
+        if (!journalEntry) throw new BankApiError('Bank reconciliation journal entry was not created', 409)
         await writeBankAudit(tx, access, 'UPDATE', transactionId, transaction.description, { reconciled: true, matchType, matchId, amount: transaction.withdrawal, journalEntryId: journalEntry.id })
         return { type: 'purchase', invoiceNumber: purchase.invoiceNumber, journalEntryId: journalEntry.id }
       })
