@@ -1,4 +1,4 @@
-import { roundTo2 } from '@/lib/gst-utils'
+import { roundTo2 } from './gst-utils'
 
 // =====================================================================
 // v6.28.6: Journal Entry Balance Assertion Helper
