@@ -1,4 +1,19 @@
 import { roundTo2 } from './gst-utils'
+import { assertJEBalance } from './je-balance'
+
+
+// The legacy amountPaid field and the canonical amountReceived field represent
+// the same settled total. Older imports/reconciliation paths can leave them
+// different; use the larger recorded value so a receipt never overwrites a
+// previously recorded payment or permits an over-allocation.
+export function getSaleSettledAmount(sale: { amountReceived?: number | null; amountPaid?: number | null }): number {
+  const received = Number(sale.amountReceived ?? 0)
+  const paid = Number(sale.amountPaid ?? 0)
+  if (!Number.isFinite(received) || !Number.isFinite(paid) || received < 0 || paid < 0) {
+    throw new Error('RECEIPT_ALLOCATION_CONFLICT')
+  }
+  return roundTo2(Math.max(received, paid))
+}
 
 export function paymentModeToDebitAccountCode(paymentMode: string | undefined): string {
   const m = (paymentMode || '').toUpperCase()
@@ -34,7 +49,7 @@ export async function resolveReceiptSale(
     throw new Error('RECEIPT_INVOICE_PARTY_MISMATCH')
   }
   if (sale.invoiceStatus === 'QUOTATION') throw new Error('RECEIPT_INVOICE_NOT_CONFIRMED')
-  const outstanding = roundTo2(sale.totalAmount - (sale.amountReceived || 0))
+  const outstanding = roundTo2(sale.totalAmount - getSaleSettledAmount(sale))
   if (amount > outstanding + 0.009) throw new Error('RECEIPT_EXCEEDS_OUTSTANDING')
   return sale
 }
@@ -53,6 +68,11 @@ export async function postReceiptJE(
     : await ensureAccount(tx, tenantId, '20150', 'Advances from Customers', 'Liability')
   if (linked && creditAccount.type !== 'Asset') throw new Error('RECEIPT_ACCOUNT_CONFIGURATION_INVALID')
   if (!linked && creditAccount.type !== 'Liability') throw new Error('RECEIPT_ACCOUNT_CONFIGURATION_INVALID')
+  const journalLines = [
+    { accountId: debitAccount.id, debit: amount, credit: 0, description: `Received via ${paymentMode || 'CASH'}` },
+    { accountId: creditAccount.id, debit: 0, credit: amount, description: linked ? `Against invoice ${receipt.invoiceRef}` : 'Customer advance liability' },
+  ]
+  assertJEBalance(journalLines, `Receipt ${receipt.id}`)
   await tx.journalEntry.create({
     data: {
       entryDate: receiptDate,
@@ -62,10 +82,7 @@ export async function postReceiptJE(
         : `Unallocated customer advance from ${receipt.partyName}`,
       sourceType: 'RECEIPT', sourceId: receipt.id, isPosted: true,
       tenantId, createdBy: userId,
-      lines: { create: [
-        { accountId: debitAccount.id, debit: amount, credit: 0, description: `Received via ${paymentMode || 'CASH'}` },
-        { accountId: creditAccount.id, debit: 0, credit: amount, description: linked ? `Against invoice ${receipt.invoiceRef}` : 'Customer advance liability' },
-      ] },
+      lines: { create: journalLines },
     },
   })
 }
@@ -102,9 +119,41 @@ export async function reverseOriginalReceiptJE(tx: any, tenantId: string, userId
 
   const originalJE = originalJEs[0]
   if (!originalJE) return
+  if (originalJE.isPosted !== true || !Array.isArray(originalJE.lines) || originalJE.lines.length < 2) {
+    throw new Error('RECEIPT_JOURNAL_INVALID')
+  }
 
-  // Claim the active entry before writing its reversal. The conditional
-  // update prevents concurrent edits/deletes from reversing it twice.
+  const sourceLines = originalJE.lines.map((line: any) => ({
+    accountId: line.accountId,
+    debit: line.debit,
+    credit: line.credit,
+    description: line.description ?? undefined,
+  }))
+  for (const line of sourceLines) {
+    if (!Number.isFinite(line.debit) || !Number.isFinite(line.credit) || line.debit < 0 || line.credit < 0 || (line.debit > 0 && line.credit > 0)) {
+      throw new Error('RECEIPT_JOURNAL_INVALID')
+    }
+  }
+  try {
+    assertJEBalance(sourceLines, `Receipt reversal source ${receiptId}`)
+  } catch {
+    throw new Error('RECEIPT_JOURNAL_INVALID')
+  }
+
+  const reversalLines = sourceLines.map((line) => ({
+    accountId: line.accountId,
+    debit: line.credit,
+    credit: line.debit,
+    description: `Reversal: ${line.description || ''}`,
+  }))
+  try {
+    assertJEBalance(reversalLines, `Receipt reversal ${receiptId}`)
+  } catch {
+    throw new Error('RECEIPT_JOURNAL_INVALID')
+  }
+
+  // Claim the active entry only after validating it; the conditional update
+  // prevents concurrent edits/deletes from reversing it twice.
   const claimed = await tx.journalEntry.updateMany({
     where: { id: originalJE.id, sourceType: 'RECEIPT', sourceId: receiptId, tenantId },
     data: { sourceType: 'RECEIPT_REVERSED' },
@@ -117,19 +166,12 @@ export async function reverseOriginalReceiptJE(tx: any, tenantId: string, userId
     data: {
       entryDate: new Date(),
       reference: `REVERSAL-${originalJE.reference || receiptId.slice(0, 8)}`,
-      description: `Reversal of receipt (edited or deleted)`,
+      description: 'Reversal of receipt (edited or deleted)',
       sourceType: 'MANUAL',
       isPosted: true,
       tenantId,
       createdBy: userId,
-      lines: {
-        create: originalJE.lines.map((l: any) => ({
-          accountId: l.accountId,
-          debit: l.credit,
-          credit: l.debit,
-          description: `Reversal: ${l.description || ''}`,
-        })),
-      },
+      lines: { create: reversalLines },
     },
   })
 }
@@ -152,7 +194,7 @@ export async function applyReceiptToDebtorAndSale(
     throw new Error('RECEIPT_INVOICE_ALLOCATION_MISSING')
   }
   const delta = isReversal ? -amount : amount
-  const nextReceived = roundTo2((sale.amountReceived || 0) + delta)
+  const nextReceived = roundTo2(getSaleSettledAmount(sale) + delta)
   if (nextReceived < -0.009 || nextReceived > sale.totalAmount + 0.009) throw new Error('RECEIPT_ALLOCATION_CONFLICT')
   const next = Math.max(0, nextReceived)
   const status = next >= sale.totalAmount - 0.009 ? 'RECEIVED' : (next > 0 ? 'PARTIAL' : 'PENDING')
