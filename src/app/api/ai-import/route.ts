@@ -982,8 +982,9 @@ function validateImportItems(raw: unknown, label: string): any[] {
   })
 }
 
-async function syncInventoryForImportedSale(tx: any, tenantId: string, items: any[]): Promise<number> {
+async function syncInventoryForImportedSale(tx: any, tenantId: string, items: any[]): Promise<{ adjusted: number; cogsAmount: number }> {
   let adjusted = 0
+  let cogsAmount = 0
   for (const item of items) {
     if (item.saleItemType === 'SERVICE') continue
     if (!item.name || !item.qty || Number(item.qty) <= 0) continue
@@ -996,6 +997,12 @@ async function syncInventoryForImportedSale(tx: any, tenantId: string, items: an
       },
     })
     if (existingItem) {
+      const unitCost = Number(existingItem.purchasePrice)
+      if (!Number.isFinite(unitCost) || unitCost < 0) {
+        throw new Error(`INVALID_INVENTORY_COST: "${existingItem.name}" has an invalid purchase-cost valuation.`)
+      }
+      const inventoryValueReduction = roundTo2(qty * unitCost)
+      cogsAmount = roundTo2(cogsAmount + inventoryValueReduction)
       // Imported sales follow the same stock rule as live sales:
       // production already consumed the BOM; sale/import must only decrement
       // the finished-goods inventory item.
@@ -1005,7 +1012,7 @@ async function syncInventoryForImportedSale(tx: any, tenantId: string, items: an
         where: { id: existingItem.id, tenantId, isDeleted: false, currentStock: { gte: qty } },
         data: {
           currentStock: { decrement: qty },
-          value: { decrement: roundTo2(qty * existingItem.purchasePrice) },
+          value: { decrement: inventoryValueReduction },
           version: { increment: 1 },
           ...(item.rate && Number(item.rate) > 0 ? { salePrice: roundTo2(Number(item.rate)) } : {}),
         },
@@ -1042,7 +1049,7 @@ async function syncInventoryForImportedSale(tx: any, tenantId: string, items: an
       adjusted++
     }
   }
-  return adjusted
+  return { adjusted, cogsAmount }
 }
 
 async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items: any[]): Promise<number> {
@@ -1305,9 +1312,11 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
                 createdBy: uid,
               },
             })
-            // v6.29.0: post GL entry inside the same tx — if it throws, the
-            // Sale row is rolled back too, so we never end up with a Sale
-            // missing its JE.
+            // Keep customer sub-ledgers, inventory relief, and GL posting in
+            // the same transaction. The inventory synchronizer returns the
+            // exact value removed from stock so COGS mirrors the stock write.
+            await syncImportedSaleBalances(tx, tid, partyName, s.partyAddress || null, s.partyGst || null, totalAmount, amountReceived)
+            const inventorySync = await syncInventoryForImportedSale(tx, tid, saleItems)
             await postSaleJE(tx, tid, uid, {
               id: created.id,
               invoiceNumber,
@@ -1322,13 +1331,8 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
               paymentStatus: created.paymentStatus,
               paymentMode: created.paymentMode,
               discountPercent: 0,
+              cogsAmount: inventorySync.cogsAmount,
             })
-            // v6.30.9: synchronize inventory stock in the same tx (was missing —
-            // imported sales never decreased stock). Throws on insufficient stock →
-            // the whole record (Sale + JE + stock moves) rolls back and is
-            // reported in results.sales.errors.
-            await syncImportedSaleBalances(tx, tid, partyName, s.partyAddress || null, s.partyGst || null, totalAmount, amountReceived)
-            await syncInventoryForImportedSale(tx, tid, saleItems)
             return created
           })
           results.sales.created++
