@@ -15,10 +15,12 @@ test('inventory create and update reject non-finite and negative numeric values'
   assert.equal(inventory.split("data[field] = field === 'name' ? String(rawData[field]).trim()").length - 1, 2)
 })
 
-test('inventory writes use authenticated tenant scope and conditional update', () => {
+test('inventory writes use authenticated tenant scope and optimistic conditional update', () => {
   assert.ok(inventory.includes('tenantId: access.tenantId'))
   assert.ok(inventory.includes('where: { tenantId: access.tenantId, isDeleted: false }'))
-  assert.ok(inventory.includes('updateMany({ where: { id, tenantId: access.tenantId, isDeleted: false }'))
+  assert.match(inventory, /updateMany\(\{[\s\S]*version: existing\.version,[\s\S]*currentStock: existing\.currentStock,[\s\S]*purchasePrice: existing\.purchasePrice/)
+  assert.match(inventory, /data: \{ \.\.\.data, version: \{ increment: 1 \} \}/)
+  assert.ok(inventory.includes("changed.count !== 1"))
 })
 
 test('AI search excludes archived rows across searched modules', () => {

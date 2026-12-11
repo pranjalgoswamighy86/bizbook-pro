@@ -116,7 +116,20 @@ export async function POST(req: NextRequest) {
         const price = data.purchasePrice !== undefined ? Number(data.purchasePrice) : existing.purchasePrice
         data.value = stock * price
       }
-      const changed = await db.inventoryItem.updateMany({ where: { id, tenantId: access.tenantId, isDeleted: false }, data: data as any })
+      // Guard the read/modify/write valuation snapshot. Sales, purchases, and
+      // stock adjustments can change currentStock or purchasePrice after the
+      // initial read; reject stale edits instead of overwriting newer balances.
+      const changed = await db.inventoryItem.updateMany({
+        where: {
+          id,
+          tenantId: access.tenantId,
+          isDeleted: false,
+          version: existing.version,
+          currentStock: existing.currentStock,
+          purchasePrice: existing.purchasePrice,
+        },
+        data: { ...data, version: { increment: 1 } } as any,
+      })
       if (changed.count !== 1) return NextResponse.json({ error: 'Inventory item changed or is no longer available. Refresh and retry.' }, { status: 409 })
       const item = await db.inventoryItem.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
       if (!item) return NextResponse.json({ error: 'Inventory item not found' }, { status: 404 })
