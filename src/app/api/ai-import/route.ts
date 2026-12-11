@@ -1102,10 +1102,13 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
           tenantId,
           isDeleted: false,
           currentStock: existingItem.currentStock,
+          purchasePrice: existingItem.purchasePrice,
+          version: existingItem.version,
         },
         data: {
           currentStock: newStock,
           value: roundTo2(newStock * effPrice),
+          version: { increment: 1 },
           ...(rate > 0 ? { purchasePrice: rate } : {}),
           ...(item.hsn && !existingItem.hsnCode ? { hsnCode: item.hsn } : {}),
           ...(item.category && !existingItem.category ? { category: item.category } : {}),
