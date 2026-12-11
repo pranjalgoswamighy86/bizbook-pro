@@ -129,6 +129,18 @@ export async function POST(req: NextRequest) {
             where: { name: partyData.name, tenantId: access.tenantId, isDeleted: false },
           })
           if (existing) {
+            // A duplicate create is idempotent; also repair a missing legacy
+            // debtor/creditor row without changing the existing running balance.
+            await db.$transaction(async (tx: any) => {
+              await syncToDebtorCreditor(
+                tx,
+                access.tenantId,
+                existing.name,
+                { phone: existing.phone, email: existing.email, address: existing.address, gstNumber: existing.gstNumber },
+                existing.type,
+                existing.openingBalance
+              )
+            }, { isolationLevel: 'Serializable' })
             return NextResponse.json({ party: existing })
           }
         }
