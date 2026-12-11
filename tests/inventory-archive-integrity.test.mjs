@@ -33,5 +33,6 @@ test('inventory archive reports dependency and concurrency conflicts without del
   assert.ok(inventory.includes("INVENTORY_ITEM_HAS_ACTIVE_BATCH"))
   assert.ok(inventory.includes("INVENTORY_ITEM_USED_IN_ACTIVE_BOM"))
   assert.ok(inventory.includes("INVENTORY_ITEM_ARCHIVE_CONFLICT"))
-  assert.ok(inventory.includes("await writeAuditLog(access.tenantId, access.userId, 'DELETE', 'InventoryItem'"))
+  assert.ok(inventory.includes("await tx.auditLog.create({"))
+  assert.ok(inventory.includes("changes: JSON.stringify({ action: 'archive', currentStock: 0 })"))
 })
