@@ -12,7 +12,7 @@ const updateBlock = source.slice(updateStart, deleteStart)
 test('sale creation posts COGS and inventory relief using tenant inventory purchase cost', () => {
   assert.match(createBlock, /let cogsAmount = 0/)
   assert.match(createBlock, /const unitCost = Number\(existingItem\.purchasePrice\)/)
-  assert.match(createBlock, /cogsAmount \\+= roundTo2\\(existingItem\\.currentStock \\* unitCost\\) - roundTo2\\(\\(existingItem\\.currentStock - costQuantity\\) \\* unitCost\\)/)
+  assert.match(createBlock, /cogsAmount \+= roundTo2\(existingItem\.currentStock \* unitCost\) - roundTo2\(\(existingItem\.currentStock - costQuantity\) \* unitCost\)/)
   assert.match(createBlock, /accountCode: '50100', name: 'Cost of Goods Sold', type: 'Expense'/)
   assert.match(createBlock, /accountCode: '10400', name: 'Inventory', type: 'Asset'/)
   assert.match(createBlock, /accountId: cogsAccount\.id, debit: roundedCogsAmount, credit: 0/)
@@ -21,7 +21,7 @@ test('sale creation posts COGS and inventory relief using tenant inventory purch
 
 test('sale updates reverse prior COGS journal lines and post replacement COGS', () => {
   assert.match(updateBlock, /let updatedCogsAmount = 0/)
-  assert.match(updateBlock, /updatedCogsAmount \\+= roundTo2\\(existingItem\\.currentStock \\* unitCost\\) - roundTo2\\(\\(existingItem\\.currentStock - costQuantity\\) \\* unitCost\\)/)
+  assert.match(updateBlock, /updatedCogsAmount \+= roundTo2\(existingItem\.currentStock \* unitCost\) - roundTo2\(\(existingItem\.currentStock - costQuantity\) \* unitCost\)/)
   assert.match(updateBlock, /accountId: cogsAccount\.id, debit: roundedUpdatedCogsAmount, credit: 0/)
   assert.match(updateBlock, /accountId: inventoryAccount\.id, debit: 0, credit: roundedUpdatedCogsAmount/)
   assert.match(updateBlock, /existingSaleJEs = await tx\.journalEntry\.findMany/)
