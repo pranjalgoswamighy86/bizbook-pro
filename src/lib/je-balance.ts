@@ -16,7 +16,9 @@ export interface JELineInput {
   accountId: string
   debit: number
   credit: number
-  description?: string
+  // Persisted journal lines allow a nullable description; balance validation
+  // does not depend on this display-only field.
+  description?: string | null
 }
 
 export function assertJEBalance(lines: JELineInput[], context?: string): void {
