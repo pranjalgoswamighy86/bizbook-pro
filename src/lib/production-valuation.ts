@@ -32,11 +32,11 @@ export function calculateProductionValuation(
   finished: { currentStock: number; purchasePrice: number },
 ): ProductionValuation {
   if (!Number.isFinite(productionQuantity) || productionQuantity <= 0) {
-    throw new Error('Production quantity must be finite and positive.')
+    throw new Error('PRODUCTION_VALUATION_INVALID')
   }
   if (!Number.isFinite(finished.currentStock) || finished.currentStock < 0 ||
       !Number.isFinite(finished.purchasePrice) || finished.purchasePrice < 0) {
-    throw new Error('Finished stock valuation is invalid.')
+    throw new Error('PRODUCTION_VALUATION_INVALID')
   }
 
   const requiredByItem = new Map<string, { required: number; purchasePrice: number; currentStock: number }>()
@@ -45,14 +45,14 @@ export function calculateProductionValuation(
         !Number.isFinite(ingredient.quantityPerUnit) || ingredient.quantityPerUnit <= 0 ||
         !Number.isFinite(ingredient.purchasePrice) || ingredient.purchasePrice < 0 ||
         !Number.isFinite(ingredient.currentStock) || ingredient.currentStock < 0) {
-      throw new Error('BOM ingredient valuation is invalid.')
+      throw new Error('PRODUCTION_VALUATION_INVALID')
     }
     const required = productionQuantity * ingredient.quantityPerUnit
-    if (!Number.isFinite(required) || required <= 0) throw new Error('BOM required quantity is invalid.')
+    if (!Number.isFinite(required) || required <= 0) throw new Error('PRODUCTION_VALUATION_INVALID')
     const existing = requiredByItem.get(ingredient.inventoryItemId)
     if (existing) {
       if (existing.purchasePrice !== ingredient.purchasePrice || existing.currentStock !== ingredient.currentStock) {
-        throw new Error('Duplicate BOM ingredient snapshots do not match.')
+        throw new Error('PRODUCTION_VALUATION_INVALID')
       }
       existing.required += required
     } else {
@@ -68,7 +68,7 @@ export function calculateProductionValuation(
   let totalProductionCost = 0
   for (const [inventoryItemId, item] of requiredByItem) {
     if (!Number.isFinite(item.required) || item.required > item.currentStock) {
-      throw new Error('Insufficient raw material stock.')
+      throw new Error('PRODUCTION_INSUFFICIENT_STOCK')
     }
     const newStock = roundMoney(item.currentStock - item.required)
     const lineCost = roundMoney(item.required * item.purchasePrice)
