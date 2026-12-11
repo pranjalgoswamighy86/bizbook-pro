@@ -153,6 +153,12 @@ export async function POST(req: NextRequest) {
     if (error?.message === 'RECEIPT_PARTY_LEDGER_AMBIGUOUS') return NextResponse.json({ error: 'Multiple customer ledger records match this invoice party. Reconcile the duplicate customer records before allocating this receipt.', code: 'RECEIPT_PARTY_LEDGER_AMBIGUOUS' }, { status: 409 })
     if (error?.message === 'RECEIPT_INVOICE_ALLOCATION_MISSING') return NextResponse.json({ error: 'The linked invoice allocation could not be verified. No changes were saved.', code: 'RECEIPT_INVOICE_ALLOCATION_MISSING' }, { status: 409 })
     if (error?.message === 'RECEIPT_NOT_FOUND') return NextResponse.json({ error: 'Receipt not found or already changed. Reload and try again.', code: 'RECEIPT_NOT_FOUND' }, { status: 409 })
+    if (error?.message === 'RECEIPT_JOURNAL_INVALID') {
+      return NextResponse.json({
+        error: 'The receipt journal entry is invalid or unbalanced. Editing or deleting is blocked to protect accounting balances; reconcile the entry first.',
+        code: 'RECEIPT_JOURNAL_INVALID',
+      }, { status: 409 })
+    }
     if (error?.message === 'RECEIPT_JOURNAL_AMBIGUOUS') {
       return NextResponse.json({
         error: 'This receipt has multiple unreconciled journal entries. Editing or deleting is blocked to protect accounting balances; please reconcile the receipt first.',
