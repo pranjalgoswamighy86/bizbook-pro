@@ -46,3 +46,18 @@ test('ambiguous legacy receipts and concurrent reversal conflicts return HTTP 40
   assert.ok(catchBlock.includes("code: 'RECEIPT_JOURNAL_CONFLICT'"))
   assert.ok(catchBlock.includes('status: 409'))
 })
+
+test('receipt reversal validates posted source lines and the swapped reversal before claiming', () => {
+  assert.ok(reversal.includes("originalJE.isPosted !== true"))
+  assert.ok(reversal.includes("originalJE.lines.length < 2"))
+  assert.ok(reversal.includes("throw new Error('RECEIPT_JOURNAL_INVALID')"))
+  assert.ok(reversal.includes('assertJEBalance(sourceLines'))
+  assert.ok(reversal.includes('assertJEBalance(reversalLines'))
+  assert.ok(reversal.indexOf('assertJEBalance(reversalLines') < reversal.indexOf("data: { sourceType: 'RECEIPT_REVERSED' }"))
+})
+
+test('invalid receipt journals are blocked with HTTP 409 for safe reconciliation', () => {
+  assert.ok(catchBlock.includes("error?.message === 'RECEIPT_JOURNAL_INVALID'"))
+  assert.ok(catchBlock.includes("code: 'RECEIPT_JOURNAL_INVALID'"))
+  assert.ok(catchBlock.includes('status: 409'))
+})
