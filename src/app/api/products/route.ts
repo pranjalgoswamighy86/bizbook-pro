@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
+import { calculateProductionValuation } from '@/lib/production-valuation'
 
 
 async function hasOnlyTenantIngredients(ingredients: unknown, tenantId: string): Promise<boolean> {
@@ -336,72 +337,41 @@ export async function POST(req: NextRequest) {
           )
           if (invalidIngredient) throw new Error('PRODUCTION_BOM_INVALID_INVENTORY')
 
-          const shortages: { name: string; required: number; available: number; shortBy: number }[] = []
-          for (const ingredient of product.ingredients) {
-            const requiredQty = productionQuantity * ingredient.quantity
-            if (!Number.isFinite(requiredQty) || requiredQty <= 0) {
-              throw new Error('PRODUCTION_BOM_INVALID_QUANTITY')
-            }
-            if (ingredient.inventoryItem.currentStock < requiredQty) {
-              shortages.push({
-                name: ingredient.inventoryItem.name,
-                required: requiredQty,
-                available: ingredient.inventoryItem.currentStock,
-                shortBy: requiredQty - ingredient.inventoryItem.currentStock,
-              })
-            }
-          }
-          if (shortages.length > 0) {
-            return { shortages } as const
-          }
-
-          const finishedItem = await tx.inventoryItem.findFirst({
-            where: {
-              tenantId: access.tenantId,
-              itemType: 'FINISHED_PRODUCT',
-              name: product.name,
-              isDeleted: false,
+          const valuation = calculateProductionValuation(
+            product.ingredients.map(ingredient => ({
+              inventoryItemId: ingredient.inventoryItemId,
+              quantityPerUnit: ingredient.quantity,
+              purchasePrice: ingredient.inventoryItem.purchasePrice,
+              currentStock: ingredient.inventoryItem.currentStock,
+            })),
+            productionQuantity,
+            {
+              currentStock: finishedItem.currentStock,
+              purchasePrice: finishedItem.purchasePrice,
             },
-          })
-          if (!finishedItem) throw new Error('PRODUCTION_FINISHED_ITEM_MISSING')
+          )
 
-          // Every raw-material deduction and finished-stock increment belongs
-          // to this transaction. Conditional updates prevent negative stock;
-          // Serializable isolation rejects overlapping production snapshots.
-          for (const ingredient of product.ingredients) {
-            const deductQty = productionQuantity * ingredient.quantity
+          // Conditional stock/value updates and version checks ensure a stale
+          // BOM or valuation snapshot cannot overwrite a concurrent stock move.
+          for (const change of valuation.ingredientChanges) {
+            const snapshot = product.ingredients.find(item => item.inventoryItemId === change.inventoryItemId)
+            if (!snapshot) throw new Error('PRODUCTION_STOCK_CONFLICT')
             const changed = await tx.inventoryItem.updateMany({
               where: {
-                id: ingredient.inventoryItemId,
+                id: change.inventoryItemId,
                 tenantId: access.tenantId,
                 isDeleted: false,
-                currentStock: { gte: deductQty },
-              },
-              data: { currentStock: { decrement: deductQty }, version: { increment: 1 } },
-            })
-            if (changed.count !== 1) throw new Error('PRODUCTION_STOCK_CONFLICT')
-
-            const updatedRaw = await tx.inventoryItem.findFirst({
-              where: {
-                id: ingredient.inventoryItemId,
-                tenantId: access.tenantId,
-                isDeleted: false,
-              },
-              select: { id: true, currentStock: true, purchasePrice: true },
-            })
-            if (!updatedRaw) throw new Error('PRODUCTION_STOCK_CONFLICT')
-            const valueChanged = await tx.inventoryItem.updateMany({
-              where: {
-                id: updatedRaw.id,
-                tenantId: access.tenantId,
-                isDeleted: false,
-                currentStock: updatedRaw.currentStock,
+                currentStock: snapshot.inventoryItem.currentStock,
+                purchasePrice: snapshot.inventoryItem.purchasePrice,
+                version: snapshot.inventoryItem.version,
               },
               data: {
-                value: Math.round(updatedRaw.currentStock * updatedRaw.purchasePrice * 100) / 100,
+                currentStock: change.newStock,
+                value: change.newValue,
+                version: { increment: 1 },
               },
             })
-            if (valueChanged.count !== 1) throw new Error('PRODUCTION_STOCK_CONFLICT')
+            if (changed.count !== 1) throw new Error('PRODUCTION_STOCK_CONFLICT')
           }
 
           const finishedStock = await tx.inventoryItem.updateMany({
@@ -410,19 +380,24 @@ export async function POST(req: NextRequest) {
               tenantId: access.tenantId,
               isDeleted: false,
               currentStock: finishedItem.currentStock,
+              purchasePrice: finishedItem.purchasePrice,
+              version: finishedItem.version,
             },
             data: {
-              currentStock: { increment: productionQuantity },
+              currentStock: valuation.finishedStock,
+              value: valuation.finishedValue,
+              purchasePrice: valuation.finishedPurchasePrice,
               version: { increment: 1 },
-              value: Math.round((finishedItem.currentStock + productionQuantity) * finishedItem.purchasePrice * 100) / 100,
             },
           })
           if (finishedStock.count !== 1) throw new Error('PRODUCTION_STOCK_CONFLICT')
 
           return {
             shortages: [],
-            finishedProductStock: finishedItem.currentStock + productionQuantity,
+            finishedProductStock: valuation.finishedStock,
             productName: product.name,
+            totalProductionCost: valuation.totalProductionCost,
+            finishedProductUnitCost: valuation.finishedPurchasePrice,
           } as const
         }, { isolationLevel: 'Serializable' })
 
@@ -437,6 +412,8 @@ export async function POST(req: NextRequest) {
           success: true,
           produced: productionQuantity,
           finishedProductStock: production.finishedProductStock,
+          totalProductionCost: production.totalProductionCost,
+          finishedProductUnitCost: production.finishedProductUnitCost,
           message: `Successfully produced ${productionQuantity} unit(s) of ${production.productName}`,
         })
       } catch (error) {
