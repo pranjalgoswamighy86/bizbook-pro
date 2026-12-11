@@ -337,6 +337,16 @@ export async function POST(req: NextRequest) {
           )
           if (invalidIngredient) throw new Error('PRODUCTION_BOM_INVALID_INVENTORY')
 
+          const finishedItem = await tx.inventoryItem.findFirst({
+            where: {
+              tenantId: access.tenantId,
+              itemType: 'FINISHED_PRODUCT',
+              name: product.name,
+              isDeleted: false,
+            },
+          })
+          if (!finishedItem) throw new Error('PRODUCTION_FINISHED_ITEM_MISSING')
+
           const valuation = calculateProductionValuation(
             product.ingredients.map(ingredient => ({
               inventoryItemId: ingredient.inventoryItemId,
@@ -427,7 +437,7 @@ export async function POST(req: NextRequest) {
         if (code === 'PRODUCTION_BOM_INVALID_INVENTORY') {
           return NextResponse.json({ error: 'Product BOM contains invalid inventory references' }, { status: 400 })
         }
-        if (code === 'PRODUCTION_BOM_INVALID_QUANTITY') {
+        if (code === 'PRODUCTION_BOM_INVALID_QUANTITY' || code === 'PRODUCTION_VALUATION_INVALID') {
           return NextResponse.json({ error: 'Product BOM contains an invalid ingredient quantity' }, { status: 400 })
         }
         if (code === 'PRODUCTION_FINISHED_ITEM_MISSING') {
