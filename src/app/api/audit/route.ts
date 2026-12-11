@@ -20,6 +20,11 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { userId, actionType, entityType, startDate, endDate, page = 1, pageSize = 50 } = body
+      if (!Number.isInteger(page) || page < 1 || page > 1000000 ||
+          !Number.isInteger(pageSize) || pageSize < 1) {
+        return NextResponse.json({ error: 'Page and page size must be positive whole numbers.' }, { status: 400 })
+      }
+      const normalizedPageSize = Math.min(pageSize, 200)
       const where: Record<string, unknown> = { tenantId: access.tenantId }
 
       // JUNIOR_ADMIN can see only logs created by DATA_ENTRY users in this tenant.
@@ -39,9 +44,15 @@ export async function POST(req: NextRequest) {
       if (actionType) where.action = actionType
       if (entityType) where.entityType = entityType
       if (startDate || endDate) {
+        const start = startDate ? new Date(startDate) : null
+        const end = endDate ? new Date(endDate) : null
+        if ((start && Number.isNaN(start.getTime())) || (end && Number.isNaN(end.getTime())) ||
+            (start && end && start > end)) {
+          return NextResponse.json({ error: 'Audit date range is invalid.' }, { status: 422 })
+        }
         const createdAt: Record<string, Date> = {}
-        if (startDate) createdAt.gte = new Date(startDate)
-        if (endDate) createdAt.lte = new Date(endDate)
+        if (start) createdAt.gte = start
+        if (end) createdAt.lte = end
         where.createdAt = createdAt
       }
 
@@ -49,13 +60,13 @@ export async function POST(req: NextRequest) {
         db.auditLog.findMany({
           where,
           orderBy: { createdAt: 'desc' },
-          skip: (page - 1) * pageSize,
-          take: pageSize,
+          skip: (page - 1) * normalizedPageSize,
+          take: normalizedPageSize,
         }),
         db.auditLog.count({ where }),
       ])
 
-      return NextResponse.json({ logs, total, page, pageSize })
+      return NextResponse.json({ logs, total, page, pageSize: normalizedPageSize })
     }
 
     // Create an audit log entry
