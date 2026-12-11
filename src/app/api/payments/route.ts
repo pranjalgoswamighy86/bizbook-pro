@@ -160,14 +160,50 @@ async function applyPaymentToCreditorAndPurchase(
   invoiceRef: string | null | undefined,
   isReversal = false,
 ) {
-  // Update Creditor
+  // Resolve and validate an explicit invoice allocation before changing either
+  // supplier subledger. A supplied invoice reference must never silently fall
+  // through to an unallocated payment.
+  let matchedPurchase: any = null
+  if (invoiceRef) {
+    const invoiceMatches = await tx.purchase.findMany({
+      where: { invoiceNumber: invoiceRef, tenantId, isDeleted: false },
+      select: { id: true, partyName: true, amountPaid: true, totalAmount: true, version: true },
+    })
+    const normalizedParty = partyName.trim().toLowerCase()
+    const matchingPurchases = invoiceMatches.filter(
+      (purchase: any) => purchase.partyName.trim().toLowerCase() === normalizedParty
+    )
+    if (matchingPurchases.length > 1) {
+      throw new Error('PAYMENT_PURCHASE_AMBIGUOUS: invoice reference matches multiple purchases for this supplier')
+    }
+    if (matchingPurchases.length === 0 && invoiceMatches.length > 0) {
+      throw new Error('PAYMENT_PURCHASE_PARTY_MISMATCH: invoice reference belongs to a different supplier')
+    }
+    matchedPurchase = matchingPurchases[0] ?? null
+    if (!matchedPurchase) throw new Error('PAYMENT_PURCHASE_NOT_FOUND')
+    if (!isReversal) {
+      const outstanding = roundTo2(matchedPurchase.totalAmount - (matchedPurchase.amountPaid || 0))
+      if (outstanding < -0.009 || amount > outstanding + 0.009) {
+        throw new Error('PAYMENT_EXCEEDS_PURCHASE_OUTSTANDING')
+      }
+    }
+  }
+
+  // Update Creditor. Do not clamp at zero: an overpayment is not a valid
+  // reduction of Accounts Payable. This workflow has no supplier-advance
+  // allocation model, so reject the excess instead of hiding it in the
+  // creditor balance or posting it as an ordinary payable settlement.
   const creditor = await tx.creditor.findFirst({ where: { name: partyName, tenantId, isDeleted: false } })
   if (creditor) {
+    if (!isReversal && amount > roundTo2(creditor.currentBalance) + 0.009) {
+      throw new Error('PAYMENT_EXCEEDS_CREDITOR_BALANCE')
+    }
     const delta = isReversal ? amount : -amount
-    const nextBalance = roundTo2(Math.max(0, creditor.currentBalance + delta))
+    const nextBalance = roundTo2(creditor.currentBalance + delta)
+    if (nextBalance < -0.009) throw new Error('PAYMENT_EXCEEDS_CREDITOR_BALANCE')
     const creditorWrite = await tx.creditor.updateMany({
       where: { id: creditor.id, tenantId, isDeleted: false, version: creditor.version },
-      data: { currentBalance: nextBalance, version: { increment: 1 } },
+      data: { currentBalance: Math.max(0, nextBalance), version: { increment: 1 } },
     })
     if (creditorWrite.count !== 1) throw new Error('PAYMENT_LEDGER_CONFLICT: creditor changed during payment')
   }
@@ -184,33 +220,23 @@ async function applyPaymentToCreditorAndPurchase(
     if (partyWrite.count !== 1) throw new Error('PAYMENT_LEDGER_CONFLICT: party changed during payment')
   }
 
-  // Update Purchase if invoiceRef matches
+  // Update only the invoice resolved above; reverse operations resolve the
+  // same invoice from persisted payment data and must restore its prior balance.
   if (invoiceRef) {
-    const invoiceMatches = await tx.purchase.findMany({
-      where: { invoiceNumber: invoiceRef, tenantId, isDeleted: false },
-      select: { id: true, partyName: true, amountPaid: true, totalAmount: true, version: true },
+    const purchase = matchedPurchase
+    if (!purchase) throw new Error('PAYMENT_PURCHASE_NOT_FOUND')
+    const delta = isReversal ? -amount : amount
+    const newAmountPaid = roundTo2((purchase.amountPaid || 0) + delta)
+    if (newAmountPaid < -0.009 || newAmountPaid > purchase.totalAmount + 0.009) {
+      throw new Error('PAYMENT_PURCHASE_ALLOCATION_CONFLICT')
+    }
+    const normalizedAmountPaid = Math.max(0, newAmountPaid)
+    const newStatus = normalizedAmountPaid >= purchase.totalAmount - 0.009 ? 'PAID' : (normalizedAmountPaid > 0 ? 'PARTIAL' : 'UNPAID')
+    const purchaseWrite = await tx.purchase.updateMany({
+      where: { id: purchase.id, tenantId, isDeleted: false, version: purchase.version },
+      data: { amountPaid: normalizedAmountPaid, paymentStatus: newStatus, version: { increment: 1 } },
     })
-    const normalizedParty = partyName.trim().toLowerCase()
-    const matchingPurchases = invoiceMatches.filter(
-      (purchase: any) => purchase.partyName.trim().toLowerCase() === normalizedParty
-    )
-    if (matchingPurchases.length > 1) {
-      throw new Error('PAYMENT_PURCHASE_AMBIGUOUS: invoice reference matches multiple purchases for this supplier')
-    }
-    if (matchingPurchases.length === 0 && invoiceMatches.length > 0) {
-      throw new Error('PAYMENT_PURCHASE_PARTY_MISMATCH: invoice reference belongs to a different supplier')
-    }
-    const purchase = matchingPurchases[0]
-    if (purchase) {
-      const delta = isReversal ? -amount : amount
-      const newAmountPaid = roundTo2(Math.max(0, (purchase.amountPaid || 0) + delta))
-      const newStatus = newAmountPaid >= purchase.totalAmount ? 'PAID' : (newAmountPaid > 0 ? 'PARTIAL' : 'UNPAID')
-      const purchaseWrite = await tx.purchase.updateMany({
-        where: { id: purchase.id, tenantId, isDeleted: false, version: purchase.version },
-        data: { amountPaid: newAmountPaid, paymentStatus: newStatus, version: { increment: 1 } },
-      })
-      if (purchaseWrite.count !== 1) throw new Error('PAYMENT_PURCHASE_CONFLICT: linked purchase changed during payment')
-    }
+    if (purchaseWrite.count !== 1) throw new Error('PAYMENT_PURCHASE_CONFLICT: linked purchase changed during payment')
   }
 }
 
@@ -341,6 +367,15 @@ export async function POST(req: NextRequest) {
     }
     if (typeof error?.message === 'string' && /^(PAYMENT_LEDGER_CONFLICT|PAYMENT_PURCHASE_CONFLICT|PAYMENT_CONFLICT):/.test(error.message)) {
       return NextResponse.json({ error: 'Payment or linked balances changed concurrently. Refresh and retry.', code: 'PAYMENT_CONCURRENCY_CONFLICT' }, { status: 409 })
+    }
+    if (error?.message === 'PAYMENT_EXCEEDS_PURCHASE_OUTSTANDING' || error?.message === 'PAYMENT_EXCEEDS_CREDITOR_BALANCE') {
+      return NextResponse.json({ error: 'Payment exceeds the supplier amount currently outstanding. Reduce the payment or reconcile the supplier balance first.', code: 'PAYMENT_EXCEEDS_OUTSTANDING' }, { status: 422 })
+    }
+    if (error?.message === 'PAYMENT_PURCHASE_NOT_FOUND') {
+      return NextResponse.json({ error: 'The referenced supplier invoice was not found. Verify the invoice reference before recording this payment.', code: 'PAYMENT_PURCHASE_NOT_FOUND' }, { status: 404 })
+    }
+    if (error?.message === 'PAYMENT_PURCHASE_ALLOCATION_CONFLICT') {
+      return NextResponse.json({ error: 'The linked purchase payment allocation is inconsistent. Reconcile the purchase before retrying.', code: 'PAYMENT_PURCHASE_ALLOCATION_CONFLICT' }, { status: 409 })
     }
     if (typeof error?.message === 'string' && /^(PAYMENT_PURCHASE_PARTY_MISMATCH|PAYMENT_PURCHASE_AMBIGUOUS):/.test(error.message)) {
       return NextResponse.json({ error: 'The invoice reference is ambiguous or belongs to a different supplier.', code: 'PAYMENT_INVOICE_PARTY_MISMATCH' }, { status: 400 })

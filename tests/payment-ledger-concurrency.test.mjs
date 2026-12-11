@@ -54,3 +54,23 @@ test('payment invoice references cannot settle another supplier invoice', () => 
   assert.ok(helper.includes('PAYMENT_PURCHASE_AMBIGUOUS'))
   assert.ok(route.includes('date, partyName, and amount are required'))
 })
+
+test('supplier payments cannot exceed invoice or creditor outstanding balances', () => {
+  assert.ok(helper.includes('PAYMENT_EXCEEDS_PURCHASE_OUTSTANDING'))
+  assert.ok(helper.includes('PAYMENT_EXCEEDS_CREDITOR_BALANCE'))
+  assert.ok(helper.includes('const nextBalance = roundTo2(creditor.currentBalance + delta)'))
+  assert.ok(!helper.includes('Math.max(0, creditor.currentBalance + delta)'))
+  assert.ok(helper.includes('if (!matchedPurchase) throw new Error(\'PAYMENT_PURCHASE_NOT_FOUND\')'))
+})
+
+test('explicit supplier invoice references cannot silently become unallocated payments', () => {
+  assert.ok(helper.includes('if (!matchedPurchase) throw new Error(\'PAYMENT_PURCHASE_NOT_FOUND\')'))
+  assert.ok(catchBlock.includes("error?.message === 'PAYMENT_PURCHASE_NOT_FOUND'"))
+  assert.ok(catchBlock.includes("code: 'PAYMENT_PURCHASE_NOT_FOUND'"))
+  assert.ok(catchBlock.includes('status: 404'))
+})
+
+test('supplier payment allocation rejects inconsistent reversals rather than clamping them', () => {
+  assert.ok(helper.includes('PAYMENT_PURCHASE_ALLOCATION_CONFLICT'))
+  assert.ok(helper.includes('newAmountPaid < -0.009'))
+})
