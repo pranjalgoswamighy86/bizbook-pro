@@ -17,6 +17,32 @@ export const DEFAULT_NON_VIEW_ONLY_USERS = 3
 export const EXTRA_USER_ONE_TIME_FEE = 149
 export const EXTRA_USER_RECHARGE_SURCHARGE_PERCENT = 15
 
+/**
+ * Resolve the shared subscription wallet from the owner of the selected business.
+ * A member's own companies may be unrelated to the company they are currently using.
+ */
+async function getOwnerWalletTenantIds(tenantId: string): Promise<string[]> {
+  const tenantOwner = await db.userTenant.findFirst({
+    where: { tenantId, role: 'MAIN_ADMIN', isOwner: true, tenant: { isDeleted: false } },
+    orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
+    select: { userId: true },
+  })
+  if (!tenantOwner) return [tenantId]
+
+  const ownerTenants = await db.userTenant.findMany({
+    where: {
+      userId: tenantOwner.userId,
+      role: 'MAIN_ADMIN',
+      isOwner: true,
+      tenant: { isDeleted: false },
+    },
+    orderBy: [{ createdAt: 'asc' }, { tenantId: 'asc' }],
+    select: { tenantId: true },
+  })
+  const tenantIds = [...new Set(ownerTenants.map((membership) => membership.tenantId))]
+  return tenantIds.length > 0 ? tenantIds : [tenantId]
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
@@ -29,42 +55,37 @@ export async function POST(req: NextRequest) {
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
 
-      // v6.10: TENANT-LEVEL WALLET — find the OWNER's subscription (not this company's)
-      // The tenant (owner) has ONE wallet. All companies read from the SAME wallet.
-      // If user is in Company B, we find the OWNER's original company (Company A)
-      // and read the subscription from THERE.
-      const ownerUserTenants = await db.userTenant.findMany({
-        where: { userId: access.userId, role: 'MAIN_ADMIN', isOwner: true },
-        select: { tenantId: true },
-      })
-      const allOwnerTenantIds = ownerUserTenants.map(ut => ut.tenantId)
-
-      // Legacy migrations can leave a wallet row on more than one company.
-      // Read every owner-company row and present/deduct their combined balance.
+      // Each business shares one wallet with the other companies owned by that business's owner.
+      const walletTenantIds = await getOwnerWalletTenantIds(access.tenantId)
+      const walletTenantFilter = { tenantId: { in: walletTenantIds } }
       let walletSubscriptions = await db.subscription.findMany({
-        where: { tenantId: { in: allOwnerTenantIds.length > 0 ? allOwnerTenantIds : [tenantId] } },
+        where: walletTenantFilter,
         include: { recharges: { orderBy: { createdAt: 'desc' }, take: 10 } },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       })
       let subscription = walletSubscriptions[0] || null
 
-      // If no subscription exists, create ONE free wallet for this tenant.
-      // Serialize the global registration count and allocation so simultaneous
-      // first-time status requests cannot both receive the same threshold tier.
+      // Initialize the shared wallet once. Recheck every owner company after
+      // acquiring the lock so concurrent requests in different companies do
+      // not create separate free wallets.
       if (!subscription) {
-        const allocation = await db.$transaction(async (tx) => {
+        walletSubscriptions = await db.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
-          const existing = await tx.subscription.findUnique({ where: { tenantId }, include: { recharges: true } })
-          if (existing) return existing
+          const existing = await tx.subscription.findMany({
+            where: walletTenantFilter,
+            include: { recharges: { orderBy: { createdAt: 'desc' }, take: 10 } },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          })
+          if (existing.length > 0) return existing
 
           const registrationNumber = await tx.user.count()
           const grant = createFreeTierGrant(registrationNumber, new Date())
           const mainAdminHours = Math.floor(grant.hours * 0.2)
           const juniorAdminHours = Math.floor(grant.hours * 0.3)
           const dataEntryHours = grant.hours - mainAdminHours - juniorAdminHours
-          return tx.subscription.create({
+          const created = await tx.subscription.create({
             data: {
-              tenantId, // Create on current company, but all companies read from it
+              tenantId: walletTenantIds[0] || access.tenantId,
               planHours: grant.hours,
               planName: grant.planName,
               mrp: 0,
@@ -82,13 +103,15 @@ export async function POST(req: NextRequest) {
               dataEntryHours,
               viewOnlyHours: 0,
             },
-            include: { recharges: true },
+            include: { recharges: { orderBy: { createdAt: 'desc' }, take: 10 } },
           })
+          return [created]
         })
+        subscription = walletSubscriptions[0] || null
+      }
 
-        subscription = allocation
-        walletSubscriptions = [subscription]
-        console.log(`[SUBSCRIPTION] Created free tier (${subscription.freeTierHours}Hrs, expires ${subscription.endDate?.toISOString()}) — TENANT WALLET for tenant ${tenantId}`)
+      if (!subscription) {
+        return NextResponse.json({ error: 'No subscription could be initialized.' }, { status: 500 })
       }
 
       // Expired free-tier balances remain in the ledger for auditability but
@@ -115,7 +138,7 @@ export async function POST(req: NextRequest) {
       // Count ALL UNIQUE non-view-only users across ALL companies
       const allNonViewUserTenants = await rawDb.userTenant.findMany({
         where: {
-          tenantId: { in: allOwnerTenantIds.length > 0 ? allOwnerTenantIds : [tenantId] },
+          tenantId: { in: walletTenantIds },
           role: { notIn: ['VIEW_ONLY'] },
         },
         select: { userId: true },
@@ -222,12 +245,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, message: 'View Only users are free' })
       }
 
-      const walletOwnerTenants = await db.userTenant.findMany({
-        where: { userId: access.userId, role: 'MAIN_ADMIN', isOwner: true },
-        select: { tenantId: true },
-      })
-      const walletTenantIds = walletOwnerTenants.map(ut => ut.tenantId)
-      const walletTenantFilter = { tenantId: { in: walletTenantIds.length > 0 ? walletTenantIds : [tenantId] } }
+      const walletTenantIds = await getOwnerWalletTenantIds(access.tenantId)
+      const walletTenantFilter = { tenantId: { in: walletTenantIds } }
       const now = new Date()
       const walletSubscriptions = await db.subscription.findMany({
         where: {
@@ -369,10 +388,10 @@ export async function POST(req: NextRequest) {
       if (isNowExhausted && wasActive) {
         console.log(`[WALLET] Hours exhausted for user ${access.userId}. Auto-converting non-owner users to VIEW_ONLY.`)
         // Convert across ALL companies owned by this user
-        for (const wt of walletOwnerTenants) {
+        for (const walletTenantId of walletTenantIds) {
           const usersToConvert = await db.userTenant.findMany({
             where: {
-              tenantId: wt.tenantId,
+              tenantId: walletTenantId,
               role: { not: 'VIEW_ONLY' },
               isOwner: false,
             },
@@ -381,7 +400,7 @@ export async function POST(req: NextRequest) {
 
           await db.userTenant.updateMany({
             where: {
-              tenantId: wt.tenantId,
+              tenantId: walletTenantId,
               role: { not: 'VIEW_ONLY' },
               isOwner: false,
             },
@@ -397,7 +416,7 @@ export async function POST(req: NextRequest) {
 
           // Owner: User.role = VIEW_ONLY, UserTenant.role stays MAIN_ADMIN
           const owner = await db.userTenant.findFirst({
-            where: { tenantId: wt.tenantId, isOwner: true },
+            where: { tenantId: walletTenantId, isOwner: true },
             select: { userId: true },
           })
           if (owner) {
@@ -438,13 +457,18 @@ export async function POST(req: NextRequest) {
       const access = await requireAuthAndRole(req, tenantId, ['MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
-      const subscription = await db.subscription.findUnique({ where: { tenantId } })
-      if (!subscription) {
+      const walletTenantIds = await getOwnerWalletTenantIds(access.tenantId)
+      const subscriptions = await db.subscription.findMany({
+        where: { tenantId: { in: walletTenantIds } },
+        select: { id: true },
+      })
+      const subscriptionIds = subscriptions.map((subscription) => subscription.id)
+      if (subscriptionIds.length === 0) {
         return NextResponse.json({ logs: [] })
       }
 
       const logs = await db.usageLog.findMany({
-        where: { subscriptionId: subscription.id },
+        where: { subscriptionId: { in: subscriptionIds } },
         orderBy: { loggedAt: 'desc' },
         take: 100,
       })
