@@ -1058,13 +1058,19 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
     if (!item.name || !item.qty || Number(item.qty) <= 0) continue
     const qty = Number(item.qty)
     const rate = Number(item.rate || 0)
-    const existingItem = await tx.inventoryItem.findFirst({
-      where: {
-        tenantId,
-        OR: [{ name: { equals: item.name } }, ...(item.hsn ? [{ hsnCode: item.hsn }] : [])],
-        isDeleted: false,
-      },
+    // Match the live purchase route: prefer an exact item name. Use HSN
+    // only as a fallback when it identifies exactly one inventory item;
+    // multiple products can legitimately share the same HSN classification.
+    const exactNameMatch = await tx.inventoryItem.findFirst({
+      where: { tenantId, name: { equals: item.name }, isDeleted: false },
     })
+    const hsnMatches = !exactNameMatch && item.hsn
+      ? await tx.inventoryItem.findMany({
+          where: { tenantId, hsnCode: item.hsn, isDeleted: false },
+          take: 2,
+        })
+      : []
+    const existingItem = exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)
     if (existingItem) {
       // Optimistic stock guard: only apply this purchase if the stock snapshot
       // is still current. Concurrent purchase/sale writes cause this record to
@@ -1100,7 +1106,11 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
           category: item.category || null,
           hsnCode: item.hsn || null,
           unit: item.unit || 'PCS',
-          itemType: 'FINISHED_PRODUCT',
+          // Keep imported purchases aligned with the live purchase route.
+          // The import has no explicit product-classification field, so use
+          // the same conservative default instead of silently marking stock
+          // purchases as finished goods.
+          itemType: 'RAW_MATERIAL',
           purchasePrice: rate,
           salePrice: roundTo2(Number(item.salePrice || 0)),
           mrp: item.mrp || null,
