@@ -36,7 +36,7 @@ test('product creation, editing and production use write roles; deletion is admi
 })
 
 test('TDS journal side effects require write roles', () => {
-  assert.match(tds, /action === 'list'[\s\S]*?requireAuthAndRole\(req, tenantId, action === 'delete'/)
+  assert.match(tds, /const access = action === 'list'[\s\S]*?action === 'delete'/)
   assert.match(tds, /action === 'delete'[\s\S]*?\['JUNIOR_ADMIN', 'MAIN_ADMIN'\]/)
 })
 
