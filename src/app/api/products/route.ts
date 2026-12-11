@@ -35,131 +35,33 @@ export async function POST(req: NextRequest) {
     // -------------------------------------------------------
     if (action === 'create') {
       const { tenantId, data } = body
-
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
       if (!data || typeof data !== 'object' || !await hasOnlyTenantIngredients(data.ingredients, access.tenantId)) {
         return NextResponse.json({ error: 'Every BOM ingredient must have a valid positive quantity and belong to the selected business.' }, { status: 422 })
       }
       const { name, description, sku, category, salePrice, gstRate, ingredients } = data
 
-      // Create the Product record
-      const product = await db.product.create({
-        data: {
-          name,
-          description: description || null,
-          sku: sku || null,
-          category: category || null,
-          salePrice: salePrice ?? 0,
-          gstRate: gstRate ?? 0,
-          tenantId,
-        },
-      })
-
-      // Create all ProductIngredient records
-      if (ingredients && ingredients.length > 0) {
-        await db.productIngredient.createMany({
-          data: ingredients.map(
-            (ing: { inventoryItemId: string; quantity: number; unit?: string; notes?: string }) => ({
-              productId: product.id,
-              inventoryItemId: ing.inventoryItemId,
-              quantity: ing.quantity,
-              unit: ing.unit || 'PCS',
-              notes: ing.notes || null,
-            })
-          ),
-        })
-      }
-
-      // Auto-create an InventoryItem for this finished product
-      const inventoryItem = await db.inventoryItem.create({
-        data: {
-          name,
-          sku: sku || null,
-          unit: 'PCS',
-          category: category || null,
-          itemType: 'FINISHED_PRODUCT',
-          purchasePrice: 0, // cost is computed from BOM
-          salePrice: salePrice ?? 0,
-          currentStock: 0, // stock managed through production/conversion
-          tenantId,
-        },
-      })
-
-      // Return the full product with ingredients
-      const result = await db.product.findUnique({
-        where: { id: product.id },
-        include: {
-          ingredients: {
-            include: {
-              inventoryItem: {
-                select: { name: true, currentStock: true, unit: true, purchasePrice: true },
-              },
-            },
+      // Product, BOM and linked finished-goods inventory are one atomic unit.
+      const created = await db.$transaction(async (tx) => {
+        const product = await tx.product.create({
+          data: {
+            name,
+            description: description || null,
+            sku: sku || null,
+            category: category || null,
+            salePrice: salePrice ?? 0,
+            gstRate: gstRate ?? 0,
+            tenantId: access.tenantId,
           },
-        },
-      })
+        })
 
-      return NextResponse.json({ product: result, inventoryItem })
-    }
-
-    // -------------------------------------------------------
-    // UPDATE - Update product and its BOM
-    // -------------------------------------------------------
-    if (action === 'update') {
-      // v6.30.0: FIX — same undefined-tenantId bug as parties route (TS2304).
-      // tenantId was block-scoped to the create block; here it was undefined
-      // → requireAuthAndTenant(req, undefined) → 400 on EVERY product update.
-      const { tenantId, id, data } = body
-      // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
-      if (access instanceof NextResponse) return access
-      // --------------------------------------------------
-
-      if (!data || typeof data !== 'object' || (data.ingredients !== undefined && !await hasOnlyTenantIngredients(data.ingredients, access.tenantId))) {
-        return NextResponse.json({ error: 'Every BOM ingredient must have a valid positive quantity and belong to the selected business.' }, { status: 422 })
-      }
-      const { name, description, sku, category, salePrice, gstRate, ingredients } = data
-
-      // v6.30.3: SECURITY FIX — verify the product belongs to this tenant
-      // before updating. Was: db.product.update({ where: { id } }) with no
-      // tenant check → cross-tenant mutation hole.
-      const owned = await db.product.findFirst({
-        where: { id, tenantId: access.tenantId, isDeleted: false },
-        select: { id: true },
-      })
-      if (!owned) {
-        return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-      }
-
-      // Update the Product record
-      const productUpdate = await db.product.updateMany({
-        where: { id, tenantId: access.tenantId, isDeleted: false },
-        data: {
-          ...(name !== undefined && { name }),
-          ...(description !== undefined && { description: description || null }),
-          ...(sku !== undefined && { sku: sku || null }),
-          ...(category !== undefined && { category: category || null }),
-          ...(salePrice !== undefined && { salePrice }),
-          ...(gstRate !== undefined && { gstRate }),
-        },
-      })
-      if (productUpdate.count !== 1) return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-      const product = await db.product.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
-      if (!product) return NextResponse.json({ error: 'Product not found' }, { status: 404 })
-
-      // If ingredients provided, delete old and recreate (simplest for SQLite)
-      if (ingredients !== undefined) {
-        await db.productIngredient.deleteMany({ where: { productId: id } })
-
-        if (ingredients.length > 0) {
-          await db.productIngredient.createMany({
+        if (ingredients && ingredients.length > 0) {
+          await tx.productIngredient.createMany({
             data: ingredients.map(
               (ing: { inventoryItemId: string; quantity: number; unit?: string; notes?: string }) => ({
-                productId: id,
+                productId: product.id,
                 inventoryItemId: ing.inventoryItemId,
                 quantity: ing.quantity,
                 unit: ing.unit || 'PCS',
@@ -168,44 +70,139 @@ export async function POST(req: NextRequest) {
             ),
           })
         }
-      }
 
-      // Update the linked InventoryItem (match by name + tenantId + FINISHED_PRODUCT)
-      const existingInventory = await db.inventoryItem.findFirst({
-        where: {
-          tenantId: product.tenantId,
-          itemType: 'FINISHED_PRODUCT',
-          name: product.name,
-        },
-      })
-
-      if (existingInventory) {
-        await db.inventoryItem.updateMany({
-          where: { id: existingInventory.id, tenantId: access.tenantId, isDeleted: false },
+        const inventoryItem = await tx.inventoryItem.create({
           data: {
-            ...(name !== undefined && { name }),
-            ...(sku !== undefined && { sku: sku || null }),
-            ...(category !== undefined && { category: category || null }),
-            ...(salePrice !== undefined && { salePrice }),
+            name,
+            sku: sku || null,
+            unit: 'PCS',
+            category: category || null,
+            itemType: 'FINISHED_PRODUCT',
+            purchasePrice: 0,
+            salePrice: salePrice ?? 0,
+            currentStock: 0,
+            tenantId: access.tenantId,
           },
         })
-      }
 
-      // Return the updated product with ingredients
-      const result = await db.product.findUnique({
-        where: { id },
-        include: {
-          ingredients: {
-            include: {
-              inventoryItem: {
-                select: { name: true, currentStock: true, unit: true, purchasePrice: true },
+        const result = await tx.product.findFirst({
+          where: { id: product.id, tenantId: access.tenantId, isDeleted: false },
+          include: {
+            ingredients: {
+              include: {
+                inventoryItem: {
+                  select: { name: true, currentStock: true, unit: true, purchasePrice: true },
+                },
               },
             },
           },
-        },
-      })
+        })
+        if (!result) throw new Error('PRODUCT_CREATE_INTEGRITY_FAILURE')
+        return { product: result, inventoryItem }
+      }, { isolationLevel: 'Serializable' })
 
-      return NextResponse.json({ product: result })
+      return NextResponse.json(created)
+    }
+
+    // -------------------------------------------------------
+    // UPDATE - Update product and its BOM
+    // -------------------------------------------------------
+    if (action === 'update') {
+      const { tenantId, id, data } = body
+      const access = await requireAuthAndTenant(req, tenantId)
+      if (access instanceof NextResponse) return access
+
+      if (typeof id !== 'string' || !id || !data || typeof data !== 'object' ||
+          (data.ingredients !== undefined && !await hasOnlyTenantIngredients(data.ingredients, access.tenantId))) {
+        return NextResponse.json({ error: 'Every BOM ingredient must have a valid positive quantity and belong to the selected business.' }, { status: 422 })
+      }
+      const { name, description, sku, category, salePrice, gstRate, ingredients } = data
+
+      try {
+        const result = await db.$transaction(async (tx) => {
+          const existing = await tx.product.findFirst({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (!existing) throw new Error('PRODUCT_NOT_FOUND')
+
+          // Resolve the linked inventory row using the OLD name before applying a rename.
+          const linkedInventory = await tx.inventoryItem.findFirst({
+            where: {
+              tenantId: access.tenantId,
+              itemType: 'FINISHED_PRODUCT',
+              name: existing.name,
+              isDeleted: false,
+            },
+          })
+
+          const productUpdate = await tx.product.updateMany({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+            data: {
+              ...(name !== undefined && { name }),
+              ...(description !== undefined && { description: description || null }),
+              ...(sku !== undefined && { sku: sku || null }),
+              ...(category !== undefined && { category: category || null }),
+              ...(salePrice !== undefined && { salePrice }),
+              ...(gstRate !== undefined && { gstRate }),
+            },
+          })
+          if (productUpdate.count !== 1) throw new Error('PRODUCT_NOT_FOUND')
+
+          if (ingredients !== undefined) {
+            await tx.productIngredient.deleteMany({ where: { productId: id } })
+            if (ingredients.length > 0) {
+              await tx.productIngredient.createMany({
+                data: ingredients.map(
+                  (ing: { inventoryItemId: string; quantity: number; unit?: string; notes?: string }) => ({
+                    productId: id,
+                    inventoryItemId: ing.inventoryItemId,
+                    quantity: ing.quantity,
+                    unit: ing.unit || 'PCS',
+                    notes: ing.notes || null,
+                  })
+                ),
+              })
+            }
+          }
+
+          if (linkedInventory) {
+            const inventoryUpdate = await tx.inventoryItem.updateMany({
+              where: { id: linkedInventory.id, tenantId: access.tenantId, isDeleted: false },
+              data: {
+                ...(name !== undefined && { name }),
+                ...(sku !== undefined && { sku: sku || null }),
+                ...(category !== undefined && { category: category || null }),
+                ...(salePrice !== undefined && { salePrice }),
+              },
+            })
+            if (inventoryUpdate.count !== 1) throw new Error('PRODUCT_INVENTORY_LINK_CONFLICT')
+          }
+
+          const product = await tx.product.findFirst({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+            include: {
+              ingredients: {
+                include: {
+                  inventoryItem: {
+                    select: { name: true, currentStock: true, unit: true, purchasePrice: true },
+                  },
+                },
+              },
+            },
+          })
+          if (!product) throw new Error('PRODUCT_NOT_FOUND')
+          return product
+        }, { isolationLevel: 'Serializable' })
+
+        return NextResponse.json({ product: result })
+      } catch (error) {
+        const code = error instanceof Error ? error.message : ''
+        if (code === 'PRODUCT_NOT_FOUND') return NextResponse.json({ error: 'Product not found' }, { status: 404 })
+        if (code === 'PRODUCT_INVENTORY_LINK_CONFLICT' || code.includes('P2034')) {
+          return NextResponse.json({ error: 'Product or linked inventory changed concurrently. Refresh and retry.' }, { status: 409 })
+        }
+        throw error
+      }
     }
 
     // -------------------------------------------------------
