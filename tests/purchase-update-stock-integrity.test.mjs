@@ -9,7 +9,7 @@ const block = source.slice(start, end)
 
 test('purchase update reverses old stock only with a conditional decrement and tenant scope', () => {
   assert.ok(block.includes('currentStock: { gte: quantity }'))
-  assert.ok(block.includes('data: { currentStock: { decrement: quantity } }'))
+  assert.ok(block.includes('data: { currentStock: { decrement: quantity }, version: { increment: 1 } }'))
   assert.ok(block.includes('PURCHASE_UPDATE_STOCK_CONFLICT'))
   assert.ok(block.includes('PURCHASE_UPDATE_INVENTORY_MISSING'))
   assert.ok(block.includes('const findPurchaseInventoryItem = (item: any) =>'))
