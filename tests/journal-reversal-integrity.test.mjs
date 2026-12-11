@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 
 const route = readFileSync('src/app/api/journal-entries/route.ts', 'utf8')
 const start = route.indexOf("if (action === 'reverse')")
-const end = route.indexOf("if (action === 'auto-post-sale')", start)
+const end = route.indexOf('// Legacy auto-post handlers accepted', start)
 const block = route.slice(start, end)
 
 test('journal reversal reads the original entry inside the tenant-scoped transaction', () => {
