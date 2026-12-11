@@ -25,7 +25,7 @@ test('BOM create and update reject invalid, deleted, or cross-tenant ingredient 
   assert.match(source, /async function hasOnlyTenantIngredients\(ingredients: unknown, tenantId: string\)/)
   assert.match(source, /id: \{ in: uniqueIds \}, tenantId, isDeleted: false/)
   assert.match(source, /!await hasOnlyTenantIngredients\(data\.ingredients, access\.tenantId\)/)
-  assert.match(source, /!await hasOnlyTenantIngredients\(ingredients, access\.tenantId\)/)
+  assert.match(source, /data\.ingredients !== undefined && !await hasOnlyTenantIngredients\(data\.ingredients, access\.tenantId\)/)
   assert.match(source, /Every BOM ingredient must have a valid positive quantity and belong to the selected business/)
 })
 
