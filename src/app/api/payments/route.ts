@@ -41,6 +41,10 @@ async function ensureAccount(tx: any, tenantId: string, code: string, name: stri
   let acc = await tx.account.findFirst({ where: { accountCode: code, tenantId } })
   if (!acc) {
     acc = await tx.account.create({ data: { accountCode: code, name, type, tenantId, isActive: true } })
+  } else if (acc.type !== type || !acc.isActive) {
+    // Never post accounting entries to a misclassified or inactive ledger.
+    // Match the guarded account lookup used by receipt posting.
+    throw new Error('PAYMENT_ACCOUNT_CONFIGURATION_INVALID')
   }
   return acc
 }
@@ -325,6 +329,9 @@ export async function POST(req: NextRequest) {
     console.error('Payments error:', error)
     if (error?.message === 'PAYMENT_NOT_FOUND') {
       return NextResponse.json({ error: 'Payment not found', code: 'PAYMENT_NOT_FOUND' }, { status: 404 })
+    }
+    if (error?.message === 'PAYMENT_ACCOUNT_CONFIGURATION_INVALID') {
+      return NextResponse.json({ error: 'A required cash, bank, or payable account is inactive or has an invalid account type. Correct the chart of accounts before retrying.', code: 'PAYMENT_ACCOUNT_CONFIGURATION_INVALID' }, { status: 409 })
     }
     if (error?.message === 'PAYMENT_JOURNAL_AMBIGUOUS') {
       return NextResponse.json({ error: 'This payment has multiple legacy journal entries and needs manual reconciliation before it can be edited or archived.', code: 'PAYMENT_JOURNAL_AMBIGUOUS' }, { status: 409 })
