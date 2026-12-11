@@ -14,7 +14,10 @@ test('purchase deletion is tenant scoped and serializable', () => {
 })
 
 test('purchase deletion atomically refuses missing or insufficient inventory', () => {
-  assert.ok(block.includes("currentStock: { gte: quantity }"))
+  assert.ok(block.includes('currentStock: inventoryItem.currentStock'))
+  assert.ok(block.includes('purchasePrice: inventoryItem.purchasePrice'))
+  assert.ok(block.includes('version: inventoryItem.version'))
+  assert.ok(block.includes('inventoryItem.version = updatedItem.version'))
   assert.ok(block.includes("data: { currentStock: { decrement: quantity }, version: { increment: 1 } }"))
   assert.ok(block.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK'))
   assert.ok(block.includes('PURCHASE_DELETE_INVENTORY_MISSING'))

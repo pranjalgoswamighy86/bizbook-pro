@@ -584,13 +584,21 @@ export async function POST(req: NextRequest) {
               throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
             }
             const decrement = await tx.inventoryItem.updateMany({
-              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: quantity } },
+              where: {
+                id: existingItem.id,
+                tenantId: access.tenantId,
+                isDeleted: false,
+                currentStock: existingItem.currentStock,
+                purchasePrice: existingItem.purchasePrice,
+                version: existingItem.version,
+              },
               data: { currentStock: { decrement: quantity }, version: { increment: 1 } },
             })
             if (decrement.count !== 1) {
               throw new Error(`PURCHASE_UPDATE_STOCK_CONFLICT: ${item.name}; required ${quantity}; available ${existingItem.currentStock}`)
             }
             existingItem.currentStock -= quantity
+            existingItem.version += 1
             const updatedOldItem = await tx.inventoryItem.findFirst({
               where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
             })
@@ -613,12 +621,20 @@ export async function POST(req: NextRequest) {
             if (existingItem) {
               const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
               const increment = await tx.inventoryItem.updateMany({
-                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+                where: {
+                  id: existingItem.id,
+                  tenantId: access.tenantId,
+                  isDeleted: false,
+                  currentStock: existingItem.currentStock,
+                  purchasePrice: existingItem.purchasePrice,
+                  version: existingItem.version,
+                },
                 data: { currentStock: { increment: quantity }, purchasePrice, version: { increment: 1 } },
               })
               if (increment.count !== 1) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
               existingItem.currentStock += quantity
               existingItem.purchasePrice = purchasePrice
+              existingItem.version += 1
               const updatedItem = await tx.inventoryItem.findFirst({
                 where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
               })
@@ -932,7 +948,9 @@ export async function POST(req: NextRequest) {
                 id: inventoryItem.id,
                 tenantId: access.tenantId,
                 isDeleted: false,
-                currentStock: { gte: quantity },
+                currentStock: inventoryItem.currentStock,
+                purchasePrice: inventoryItem.purchasePrice,
+                version: inventoryItem.version,
               },
               data: { currentStock: { decrement: quantity }, version: { increment: 1 } },
             })
@@ -951,6 +969,7 @@ export async function POST(req: NextRequest) {
             // Keep the in-memory snapshot aligned for repeated purchase lines
             // that resolve to the same inventory record in this transaction.
             inventoryItem.currentStock = updatedItem.currentStock
+            inventoryItem.version = updatedItem.version
           }
 
           // Reverse both supplier ledgers; omitting either leaves balances wrong.
