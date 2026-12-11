@@ -9,6 +9,8 @@ test('AI-import purchase stock uses tenant-scoped optimistic concurrency', () =>
   assert.match(aiImport, /id: existingItem\.id,\s*tenantId,\s*isDeleted: false,\s*currentStock: existingItem\.currentStock/)
   assert.match(aiImport, /const changed = await tx\.inventoryItem\.updateMany/)
   assert.match(aiImport, /if \(changed\.count !== 1\)[\s\S]*PURCHASE_STOCK_CONFLICT/)
+  assert.match(aiImport, /purchasePrice: existingItem\.purchasePrice,[\s\S]*version: existingItem\.version/)
+  assert.match(aiImport, /version: \{ increment: 1 \}/)
   assert.doesNotMatch(aiImport, /await tx\.inventoryItem\.update\(\{\s*where: \{ id: existingItem\.id \},\s*data: \{\s*currentStock: newStock/)
 })
 
