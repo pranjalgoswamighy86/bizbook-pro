@@ -14,8 +14,10 @@ test('AI-import purchase stock uses tenant-scoped optimistic concurrency', () =>
 
 test('regular purchase creation rejects stale inventory snapshots', () => {
   assert.match(purchases, /findMany\(\{ where: \{ tenantId, isDeleted: false \} \}\)/)
-  assert.match(purchases, /id: existingItem\.id,\s*tenantId,\s*isDeleted: false,\s*currentStock: existingItem\.currentStock/)
+  assert.match(purchases, /id: existingItem\.id,\s*tenantId,\s*isDeleted: false,\s*currentStock: existingItem\.currentStock,\s*purchasePrice: existingItem\.purchasePrice,\s*version: existingItem\.version/)
   assert.match(purchases, /const stockUpdate = await tx\.inventoryItem\.updateMany/)
   assert.match(purchases, /if \(stockUpdate\.count !== 1\)[\s\S]*PURCHASE_STOCK_CONFLICT/)
+  assert.match(purchases, /version: \{ increment: 1 \}/)
+  assert.match(purchases, /existingItem\.version \+= 1/)
   assert.doesNotMatch(purchases, /await tx\.inventoryItem\.update\(\{\s*where: \{ id: existingItem\.id \},\s*data: \{\s*currentStock: newStock/)
 })
