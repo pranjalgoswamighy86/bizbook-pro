@@ -53,6 +53,16 @@ export async function POST(req: NextRequest) {
     const requestAccess = await requireAuthAndTenant(req, requestedTenantId)
     if (requestAccess instanceof NextResponse) return requestAccess
     const tenantId = requestAccess.tenantId
+    const actionRoles: Record<string, string[]> = {
+      'update-status': ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'],
+      cancel: ['JUNIOR_ADMIN', 'MAIN_ADMIN'],
+      extend: ['JUNIOR_ADMIN', 'MAIN_ADMIN'],
+    }
+    const allowedRoles = actionRoles[action]
+    if (allowedRoles) {
+      const roleAccess = await requireTenantRole(requestAccess.userId, tenantId, allowedRoles)
+      if (roleAccess instanceof NextResponse) return roleAccess
+    }
 
     const writeActions = ['generate-payload', 'update-status', 'cancel', 'extend']
     if (writeActions.includes(action)) {
