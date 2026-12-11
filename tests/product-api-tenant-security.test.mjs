@@ -10,9 +10,11 @@ test('product cost endpoint authenticates and scopes product lookup by tenant', 
   assert.match(route, /findFirst\(\{\s*where: \{ id: productId, tenantId: access\.tenantId, isDeleted: false \}/)
 })
 
-test('product update and soft-delete writes enforce tenant ownership', () => {
-  assert.match(source, /product\.updateMany\(\{\s*where: \{ id, tenantId: access\.tenantId, isDeleted: false \}/)
-  assert.match(source, /product\.updateMany\(\{ where: \{ id, tenantId: access\.tenantId, isDeleted: false \}/)
+test('product update and soft-delete writes enforce tenant ownership inside transactions', () => {
+  const scopedWrites = source.match(/product\\.updateMany\\(\\{\\s*where: \\{ id, tenantId: access\\.tenantId, isDeleted: false \\}/g) || []
+  assert.equal(scopedWrites.length, 2, 'both product update and soft-delete must use tenant-scoped conditional writes')
+  assert.match(source, /db\\.\\$transaction\\(async \\(tx\\) =>/)
+  assert.match(source, /tx\\.product\\.updateMany/)
 })
 
 test('production refuses BOM inventory references from another tenant or deleted items', () => {
