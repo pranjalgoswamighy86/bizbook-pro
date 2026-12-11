@@ -90,7 +90,18 @@ export async function POST(req: NextRequest) {
 
       const { id, data: rawData } = body
       if (!id || !rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'A valid item ID and update data are required.' }, { status: 400 })
-      const numericError = validateInventoryNumbers(rawData, INVENTORY_NON_NEGATIVE_FIELDS)
+      // Stock balances are controlled by purchase/sales/production and the audited adjust-stock action.
+      // Do not allow a general item edit to rewrite opening/current quantities or valuation.
+      const protectedStockFields = ['openingStock', 'currentStock', 'value'] as const
+      const attemptedStockEdits = protectedStockFields.filter((field) => Object.prototype.hasOwnProperty.call(rawData, field))
+      if (attemptedStockEdits.length > 0) {
+        return NextResponse.json({
+          error: 'Opening and current stock cannot be edited here. Use the audited Stock In / Stock Out action to change quantities.',
+          code: 'STOCK_CHANGE_REQUIRES_ADJUSTMENT',
+          fields: attemptedStockEdits,
+        }, { status: 422 })
+      }
+      const numericError = validateInventoryNumbers(rawData, INVENTORY_NON_NEGATIVE_FIELDS.filter((field) => !protectedStockFields.includes(field as typeof protectedStockFields[number])))
       if (numericError) return NextResponse.json({ error: numericError }, { status: 400 })
       if (rawData.name !== undefined && (typeof rawData.name !== 'string' || !rawData.name.trim())) return NextResponse.json({ error: 'Item name cannot be empty.' }, { status: 400 })
       // v6.30.3: SECURITY FIX — verify the inventory item belongs to this
@@ -106,7 +117,7 @@ export async function POST(req: NextRequest) {
       }
       // v4.90: Whitelist allowed fields to prevent Prisma errors from unknown fields
       const data: Record<string, unknown> = {}
-      const allowedFields = ['name', 'sku', 'barcode', 'hsnCode', 'unit', 'category', 'brand', 'itemType', 'purchasePrice', 'salePrice', 'mrp', 'openingStock', 'currentStock', 'minStock', 'gstRate', 'value']
+      const allowedFields = ['name', 'sku', 'barcode', 'hsnCode', 'unit', 'category', 'brand', 'itemType', 'purchasePrice', 'salePrice', 'mrp', 'minStock', 'gstRate']
       for (const field of allowedFields) {
         if (rawData[field] !== undefined) {
           if (field === 'purchasePrice' || field === 'salePrice' || field === 'mrp' || field === 'openingStock' || field === 'currentStock' || field === 'minStock' || field === 'gstRate' || field === 'value') {
@@ -119,12 +130,9 @@ export async function POST(req: NextRequest) {
       if (data.currentStock !== undefined && Number(data.currentStock) < 0) {
         return NextResponse.json({ error: 'Stock cannot be negative. Use a valid stock adjustment instead.' }, { status: 400 })
       }
-      if (data.currentStock !== undefined || data.purchasePrice !== undefined) {
-        // Number(undefined) is NaN (and NaN ?? fallback remains NaN). Preserve
-        // the persisted value for whichever field was not included in this patch.
-        const stock = data.currentStock !== undefined ? Number(data.currentStock) : existing.currentStock
-        const price = data.purchasePrice !== undefined ? Number(data.purchasePrice) : existing.purchasePrice
-        data.value = stock * price
+      if (data.purchasePrice !== undefined) {
+        // Reprice the existing on-hand balance without permitting a stock edit.
+        data.value = existing.currentStock * Number(data.purchasePrice)
       }
       // Guard the read/modify/write valuation snapshot. Sales, purchases, and
       // stock adjustments can change currentStock or purchasePrice after the

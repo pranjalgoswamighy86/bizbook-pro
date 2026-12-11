@@ -16,8 +16,16 @@ test('inventory edits use optimistic guards for version, stock, and purchase pri
   assert.ok(updateBlock.includes('status: 409'))
 })
 
-test('inventory edit valuation is recalculated from the guarded stock and price snapshot', () => {
-  assert.ok(updateBlock.includes('const stock = data.currentStock !== undefined ? Number(data.currentStock) : existing.currentStock'))
-  assert.ok(updateBlock.includes('const price = data.purchasePrice !== undefined ? Number(data.purchasePrice) : existing.purchasePrice'))
-  assert.ok(updateBlock.includes('data.value = stock * price'))
+test('general inventory edits reject direct stock and valuation writes', () => {
+  assert.ok(updateBlock.includes("const protectedStockFields = ['openingStock', 'currentStock', 'value']"))
+  assert.ok(updateBlock.includes("code: 'STOCK_CHANGE_REQUIRES_ADJUSTMENT'"))
+  assert.ok(updateBlock.includes('status: 422'))
+  assert.ok(!updateBlock.includes('const stock = data.currentStock !== undefined'))
+  assert.ok(!updateBlock.includes('data.currentStock ='))
+})
+
+test('purchase-price corrections revalue only the unchanged on-hand quantity', () => {
+  assert.ok(updateBlock.includes('data.value = existing.currentStock * Number(data.purchasePrice)'))
+  assert.ok(updateBlock.includes('currentStock: existing.currentStock'))
+  assert.ok(updateBlock.includes('purchasePrice: existing.purchasePrice'))
 })
