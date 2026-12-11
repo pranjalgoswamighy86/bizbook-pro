@@ -155,7 +155,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'create') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
       const rawData = body.data
@@ -194,7 +194,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'update') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
@@ -243,7 +243,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'delete') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
