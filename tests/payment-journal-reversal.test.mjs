@@ -45,3 +45,14 @@ test('ambiguous legacy payments and concurrent reversal conflicts return HTTP 40
   assert.ok(catchBlock.includes("code: 'PAYMENT_JOURNAL_CONFLICT'"))
   assert.ok(catchBlock.includes('status: 409'))
 })
+
+test('payment posting refuses inactive or incorrectly classified ledger accounts', () => {
+  const start = route.indexOf('async function ensureAccount')
+  const end = route.indexOf('async function postPaymentJE', start)
+  const ensure = route.slice(start, end)
+  assert.ok(ensure.includes("acc.type !== type || !acc.isActive"))
+  assert.ok(ensure.includes("throw new Error('PAYMENT_ACCOUNT_CONFIGURATION_INVALID')"))
+  assert.ok(catchBlock.includes("error?.message === 'PAYMENT_ACCOUNT_CONFIGURATION_INVALID'"))
+  assert.ok(catchBlock.includes("code: 'PAYMENT_ACCOUNT_CONFIGURATION_INVALID'"))
+  assert.ok(catchBlock.includes('status: 409'))
+})
