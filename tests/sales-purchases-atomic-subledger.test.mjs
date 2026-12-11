@@ -41,7 +41,7 @@ test('purchase update helper uses exact names and only a unique HSN fallback', (
   assert.ok(purchases.includes('return hsnMatches.length === 1 ? hsnMatches[0] : undefined'))
   assert.equal(purchases.split('findPurchaseInventoryItem(item)').length - 1, 2)
   assert.ok(purchases.includes('existingItem.currentStock -= quantity'))
-  assert.ok(purchases.includes('existingItem.currentStock += quantity'))
+  assert.ok(purchases.includes('existingItem.currentStock = newStock'))
   assert.ok(purchases.includes('updateInventoryCandidates.push(createdItem)'))
 })
 

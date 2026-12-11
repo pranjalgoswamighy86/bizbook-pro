@@ -171,8 +171,7 @@ export async function POST(req: NextRequest) {
 
       // ===== AUTO INVENTORY UPDATE: Stock IN on Purchase =====
       const inventoryUpdates: string[] = []
-      try {
-        const items = purItems
+      const items = purItems
         // Load tenant inventory once per purchase, not once per line item.
         // Keep this local snapshot in sync so repeated lines for the same item
         // accumulate stock and newly created items are reused by later lines.
@@ -188,11 +187,20 @@ export async function POST(req: NextRequest) {
           const existingItem = exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)
 
           if (existingItem) {
-            // Update existing item: add stock, update purchase price
-            const newStock = existingItem.currentStock + (item.qty || 0)
-            // BUG FIX: Inventory value should use purchase price (cost excluding GST,
-            // since GST Input Credit is claimed separately in journal entry)
-            const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
+            // Use moving weighted-average cost. A new receipt must not reprice
+            // the entire pre-existing balance at the latest supplier rate.
+            const receivedQuantity = Number(item.qty || 0)
+            const receivedUnitCost = item.rate === undefined || item.rate === null || item.rate === ''
+              ? existingItem.purchasePrice
+              : Number(item.rate)
+            if (!Number.isFinite(receivedQuantity) || receivedQuantity <= 0 ||
+                !Number.isFinite(receivedUnitCost) || receivedUnitCost < 0) {
+              throw new Error(`PURCHASE_INVALID_INVENTORY_COST: ${item.name}`)
+            }
+            const newStock = existingItem.currentStock + receivedQuantity
+            const purchasePrice = newStock > 0
+              ? roundTo2(((existingItem.currentStock * existingItem.purchasePrice) + (receivedQuantity * receivedUnitCost)) / newStock)
+              : receivedUnitCost
             // Optimistic stock guard: a concurrent inventory write invalidates
             // this snapshot. Abort the whole purchase transaction rather than
             // replacing a newer quantity with a stale calculated value.
@@ -255,9 +263,6 @@ export async function POST(req: NextRequest) {
             inventoryUpdates.push(`${item.name}: created with ${item.qty} ${item.unit || 'PCS'}`)
           }
         }
-      } catch (invError) {
-        recordWarning('inventory', invError)
-      }
 
       // ===== AUTO PAYABLES UPDATE =====
       // If purchase is not fully paid and party is not Cash, update Creditor
@@ -610,7 +615,6 @@ export async function POST(req: NextRequest) {
         return hsnMatches.length === 1 ? hsnMatches[0] : undefined
       }
       if (oldPurchase && inventoryItemsChanged) {
-        try {
           const oldItems = parsePurchaseItems(oldPurchase.items)
           for (const item of oldItems) {
             if (!item.name || !item.qty || item.qty <= 0) continue
@@ -658,7 +662,18 @@ export async function POST(req: NextRequest) {
             }
             const existingItem = findPurchaseInventoryItem(item)
             if (existingItem) {
-              const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
+              // Recalculate moving weighted-average cost from the remaining balance
+              // and this replacement receipt; do not overwrite all units at latest rate.
+              const receivedUnitCost = item.rate === undefined || item.rate === null || item.rate === ''
+                ? existingItem.purchasePrice
+                : Number(item.rate)
+              if (!Number.isFinite(receivedUnitCost) || receivedUnitCost < 0) {
+                throw new Error(`PURCHASE_UPDATE_INVALID_COST: ${item.name}`)
+              }
+              const newStock = existingItem.currentStock + quantity
+              const purchasePrice = newStock > 0
+                ? roundTo2(((existingItem.currentStock * existingItem.purchasePrice) + (quantity * receivedUnitCost)) / newStock)
+                : receivedUnitCost
               const increment = await tx.inventoryItem.updateMany({
                 where: {
                   id: existingItem.id,
@@ -668,22 +683,21 @@ export async function POST(req: NextRequest) {
                   purchasePrice: existingItem.purchasePrice,
                   version: existingItem.version,
                 },
-                data: { currentStock: { increment: quantity }, purchasePrice, version: { increment: 1 } },
+                data: {
+                  currentStock: { increment: quantity },
+                  purchasePrice,
+                  value: roundTo2(newStock * purchasePrice),
+                  version: { increment: 1 },
+                },
               })
               if (increment.count !== 1) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
-              existingItem.currentStock += quantity
+              existingItem.currentStock = newStock
               existingItem.purchasePrice = purchasePrice
               existingItem.version += 1
               const updatedItem = await tx.inventoryItem.findFirst({
                 where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
               })
               if (!updatedItem) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
-              await tx.inventoryItem.update({
-                where: { id: updatedItem.id },
-                data: {
-                  value: roundTo2(updatedItem.currentStock * updatedItem.purchasePrice),
-                },
-              })
               inventoryUpdates.push(`${item.name}: stock adjusted to ${updatedItem.currentStock}`)
             } else {
               const purchasePrice = roundTo2(item.rate || 0)
@@ -702,9 +716,6 @@ export async function POST(req: NextRequest) {
               inventoryUpdates.push(`${item.name}: created with ${quantity} ${item.unit || 'PCS'}`)
             }
           }
-        } catch (invError) {
-          recordWarning('inventory', invError)
-        }
       }
 
       // Reconcile both the creditor sub-ledger and Party ledger atomically.
@@ -1178,6 +1189,21 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     console.error('Purchases error:', error)
     const message = error instanceof Error ? error.message : 'Internal server error'
+    if (message.startsWith('PURCHASE_INVALID_INVENTORY_COST:') || message.startsWith('PURCHASE_UPDATE_INVALID_COST:')) {
+      return NextResponse.json({ error: 'Purchase inventory cost must be a finite, non-negative amount.', code: 'INVALID_PURCHASE_INVENTORY_COST' }, { status: 422 })
+    }
+    if (message.startsWith('PURCHASE_STOCK_CONFLICT:') ||
+        message.startsWith('PURCHASE_UPDATE_STOCK_CONFLICT:') ||
+        message.startsWith('PURCHASE_UPDATE_INVENTORY_MISSING:')) {
+      return NextResponse.json({
+        error: message.replace(/^PURCHASE_(?:UPDATE_)?(?:STOCK_CONFLICT|INVENTORY_MISSING):\s*/, ''),
+        code: 'PURCHASE_STOCK_CONCURRENCY_CONFLICT',
+      }, { status: 409 })
+    }
+    const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+    if (code === 'P2034') {
+      return NextResponse.json({ error: 'Purchase or inventory changed concurrently. Refresh and retry.', code: 'PURCHASE_STOCK_CONCURRENCY_CONFLICT' }, { status: 409 })
+    }
     return NextResponse.json({ error: message }, { status: 500 })
   }
 }

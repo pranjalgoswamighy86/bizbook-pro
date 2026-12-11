@@ -1,0 +1,40 @@
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const source = readFileSync('src/app/api/purchases/route.ts', 'utf8')
+const createStart = source.indexOf("if (action === 'create')")
+const updateStart = source.indexOf("if (action === 'update')", createStart)
+const deleteStart = source.indexOf("if (action === 'delete')", updateStart)
+const createBlock = source.slice(createStart, updateStart)
+const updateBlock = source.slice(updateStart, deleteStart)
+
+test('purchase create computes weighted-average cost instead of repricing all stock at latest rate', () => {
+  assert.ok(createBlock.includes('const receivedQuantity = Number(item.qty || 0)'))
+  assert.ok(createBlock.includes('(existingItem.currentStock * existingItem.purchasePrice) + (receivedQuantity * receivedUnitCost)'))
+  assert.ok(createBlock.includes('const purchasePrice = newStock > 0'))
+  assert.ok(createBlock.includes('value: roundTo2(newStock * purchasePrice)'))
+  assert.ok(!createBlock.includes('const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)'))
+})
+
+test('purchase update recomputes weighted-average cost after reversing old lines', () => {
+  assert.ok(updateBlock.includes('(existingItem.currentStock * existingItem.purchasePrice) + (quantity * receivedUnitCost)'))
+  assert.ok(updateBlock.includes('value: roundTo2(newStock * purchasePrice)'))
+  assert.ok(updateBlock.includes('existingItem.currentStock = newStock'))
+  assert.ok(updateBlock.includes('existingItem.purchasePrice = purchasePrice'))
+  assert.ok(!updateBlock.includes('data: { currentStock: { increment: quantity }, purchasePrice, version: { increment: 1 } }'))
+})
+
+test('purchase weighted-average valuation rejects invalid received costs', () => {
+  assert.ok(createBlock.includes('PURCHASE_INVALID_INVENTORY_COST'))
+  assert.ok(updateBlock.includes('PURCHASE_UPDATE_INVALID_COST'))
+  assert.ok(createBlock.includes('!Number.isFinite(receivedUnitCost) || receivedUnitCost < 0'))
+  assert.ok(updateBlock.includes('!Number.isFinite(receivedUnitCost) || receivedUnitCost < 0'))
+})
+
+test('inventory failures abort purchase writes instead of committing a purchase without stock updates', () => {
+  assert.ok(!createBlock.includes("catch (invError)"))
+  assert.ok(!updateBlock.includes("catch (invError)"))
+  assert.ok(createBlock.includes('PURCHASE_STOCK_CONFLICT'))
+  assert.ok(updateBlock.includes('PURCHASE_UPDATE_STOCK_CONFLICT'))
+})
