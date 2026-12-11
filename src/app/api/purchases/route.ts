@@ -46,16 +46,34 @@ export async function POST(req: NextRequest) {
       if (data.gstAmount < 0) negFields.push('gstAmount')
       if (data.totalAmount < 0) negFields.push('totalAmount')
       if (data.amountPaid < 0) negFields.push('amountPaid')
-      const purItems = typeof data.items === 'string' ? JSON.parse(data.items) : data.items
-      if (Array.isArray(purItems)) {
-        for (let i = 0; i < purItems.length; i++) {
-          const item = purItems[i]
-          if (item.qty !== undefined && item.qty < 0) negFields.push(`item[${i}].qty`)
-          if (item.rate !== undefined && item.rate < 0) negFields.push(`item[${i}].rate`)
-          if (item.discount !== undefined && item.discount < 0) negFields.push(`item[${i}].discount`)
-          if (item.amount !== undefined && item.amount < 0) negFields.push(`item[${i}].amount`)
-          if (item.total !== undefined && item.total < 0) negFields.push(`item[${i}].total`)
+      let purItems: any[] = []
+      try {
+        const parsedItems = typeof data.items === 'string'
+          ? JSON.parse(data.items || '[]')
+          : data.items
+        if (parsedItems !== undefined && parsedItems !== null && !Array.isArray(parsedItems)) {
+          return NextResponse.json({
+            error: 'Purchase items must be provided as a list.',
+            code: 'INVALID_PURCHASE_ITEMS',
+          }, { status: 422 })
         }
+        purItems = Array.isArray(parsedItems) ? parsedItems : []
+        // Prisma stores Purchase.items as a string. Normalize both accepted
+        // request shapes once so persistence and inventory use the same rows.
+        data.items = JSON.stringify(purItems)
+      } catch {
+        return NextResponse.json({
+          error: 'Purchase items contain invalid JSON.',
+          code: 'INVALID_PURCHASE_ITEMS',
+        }, { status: 422 })
+      }
+      for (let i = 0; i < purItems.length; i++) {
+        const item = purItems[i]
+        if (item.qty !== undefined && item.qty < 0) negFields.push(`item[${i}].qty`)
+        if (item.rate !== undefined && item.rate < 0) negFields.push(`item[${i}].rate`)
+        if (item.discount !== undefined && item.discount < 0) negFields.push(`item[${i}].discount`)
+        if (item.amount !== undefined && item.amount < 0) negFields.push(`item[${i}].amount`)
+        if (item.total !== undefined && item.total < 0) negFields.push(`item[${i}].total`)
       }
       if (negFields.length > 0) {
         return NextResponse.json({
@@ -133,7 +151,7 @@ export async function POST(req: NextRequest) {
       // ===== AUTO INVENTORY UPDATE: Stock IN on Purchase =====
       const inventoryUpdates: string[] = []
       try {
-        const items = JSON.parse(body.data.items || '[]')
+        const items = purItems
         // Load tenant inventory once per purchase, not once per line item.
         // Keep this local snapshot in sync so repeated lines for the same item
         // accumulate stock and newly created items are reused by later lines.
