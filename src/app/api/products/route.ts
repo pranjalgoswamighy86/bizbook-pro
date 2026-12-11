@@ -2,6 +2,28 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 
+
+async function hasOnlyTenantIngredients(ingredients: unknown, tenantId: string): Promise<boolean> {
+  if (ingredients === undefined || ingredients === null) return true
+  if (!Array.isArray(ingredients)) return false
+  const ids: string[] = []
+  for (const ingredient of ingredients) {
+    if (!ingredient || typeof ingredient !== 'object') return false
+    const row = ingredient as { inventoryItemId?: unknown; quantity?: unknown }
+    if (typeof row.inventoryItemId !== 'string' || !row.inventoryItemId.trim()) return false
+    const quantity = Number(row.quantity)
+    if (!Number.isFinite(quantity) || quantity <= 0) return false
+    ids.push(row.inventoryItemId)
+  }
+  const uniqueIds = [...new Set(ids)]
+  if (uniqueIds.length === 0) return true
+  const ownedItems = await db.inventoryItem.findMany({
+    where: { id: { in: uniqueIds }, tenantId, isDeleted: false },
+    select: { id: true },
+  })
+  return ownedItems.length === uniqueIds.length
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
@@ -18,6 +40,9 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
+      if (!data || typeof data !== 'object' || !await hasOnlyTenantIngredients(data.ingredients, access.tenantId)) {
+        return NextResponse.json({ error: 'Every BOM ingredient must have a valid positive quantity and belong to the selected business.' }, { status: 422 })
+      }
       const { name, description, sku, category, salePrice, gstRate, ingredients } = data
 
       // Create the Product record
@@ -93,6 +118,9 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
+      if (!data || typeof data !== 'object' || (data.ingredients !== undefined && !await hasOnlyTenantIngredients(data.ingredients, access.tenantId))) {
+        return NextResponse.json({ error: 'Every BOM ingredient must have a valid positive quantity and belong to the selected business.' }, { status: 422 })
+      }
       const { name, description, sku, category, salePrice, gstRate, ingredients } = data
 
       // v6.30.3: SECURITY FIX — verify the product belongs to this tenant
@@ -448,7 +476,7 @@ export async function POST(req: NextRequest) {
           ingredients: {
             include: {
               inventoryItem: {
-                select: { name: true, purchasePrice: true, unit: true, currentStock: true },
+                select: { name: true, purchasePrice: true, unit: true, currentStock: true, tenantId: true, isDeleted: true },
               },
             },
           },
@@ -459,7 +487,10 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Product not found' }, { status: 404 })
       }
 
-      // Tenant-scoped query prevents cross-tenant product cost disclosure.
+      // Guard legacy/corrupt BOM links too; never disclose another tenant's item cost.
+      if (product.ingredients.some(ing => ing.inventoryItem.tenantId !== access.tenantId || ing.inventoryItem.isDeleted)) {
+        return NextResponse.json({ error: 'Product BOM contains invalid inventory references. Review the ingredients before calculating cost.' }, { status: 409 })
+      }
 
       let totalCost = 0
       const ingredientCosts = product.ingredients.map((ing) => {
