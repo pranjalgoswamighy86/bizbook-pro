@@ -61,58 +61,94 @@ export async function POST(req: NextRequest) {
 
     // Create a new price list
     if (action === 'create') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
-      const { name, description, isDefault, items } = body.data
-
-      // If this is set as default, unset any existing default
-      if (isDefault) {
-        await db.priceList.updateMany({
-          where: { tenantId, isDefault: true },
-          data: { isDefault: false },
-        })
+      const rawData = body.data
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+        return NextResponse.json({ error: 'Invalid price list data' }, { status: 400 })
+      }
+      const { name, description, isDefault } = rawData
+      const requestedItems = rawData.items === undefined ? [] : rawData.items
+      if (typeof name !== 'string' || !name.trim()) {
+        return NextResponse.json({ error: 'Price list name is required.' }, { status: 422 })
+      }
+      if (!Array.isArray(requestedItems)) {
+        return NextResponse.json({ error: 'Price list items must be provided as a list.' }, { status: 422 })
       }
 
-      const priceList = await db.priceList.create({
-        data: {
-          tenantId,
-          name,
-          description: description || null,
-          isDefault: isDefault || false,
-        },
-      })
-
-      // Create price list items if provided
-      if (items && items.length > 0) {
-        await db.priceListItem.createMany({
-          data: items.map((item: { inventoryItemId: string; price: number }) => ({
-            priceListId: priceList.id,
-            inventoryItemId: item.inventoryItemId,
-            price: item.price,
-          })),
-        })
+      const validatedItems: Array<{ inventoryItemId: string; price: number }> = []
+      const itemIds = new Set<string>()
+      for (const item of requestedItems) {
+        if (!item || typeof item !== 'object' || Array.isArray(item) ||
+            typeof item.inventoryItemId !== 'string' || !item.inventoryItemId.trim()) {
+          return NextResponse.json({ error: 'Each price list item must reference an inventory item.' }, { status: 422 })
+        }
+        const itemPrice = Number(item.price)
+        if (!Number.isFinite(itemPrice) || itemPrice < 0) {
+          return NextResponse.json({ error: 'Item prices must be valid non-negative numbers.' }, { status: 422 })
+        }
+        if (itemIds.has(item.inventoryItemId)) {
+          return NextResponse.json({ error: 'An inventory item can appear only once in a price list.' }, { status: 422 })
+        }
+        itemIds.add(item.inventoryItemId)
+        validatedItems.push({ inventoryItemId: item.inventoryItemId, price: itemPrice })
       }
 
-      // Audit log
-      await db.auditLog.create({
-        data: {
-          tenantId,
-          userId: body.userId || null,
-          userName: body.userName || null,
-          action: 'CREATE',
-          entityType: 'PriceList',
-          entityId: priceList.id,
-          entityName: name,
-        },
+      if (itemIds.size > 0) {
+        const ownedItems = await db.inventoryItem.findMany({
+          where: { id: { in: [...itemIds] }, tenantId: access.tenantId, isDeleted: false },
+          select: { id: true },
+        })
+        if (ownedItems.length !== itemIds.size) {
+          return NextResponse.json({ error: 'One or more inventory items were not found in this business.' }, { status: 404 })
+        }
+      }
+
+      const priceList = await db.$transaction(async (tx) => {
+        if (isDefault) {
+          await tx.priceList.updateMany({
+            where: { tenantId: access.tenantId, isDefault: true },
+            data: { isDefault: false },
+          })
+        }
+        const created = await tx.priceList.create({
+          data: {
+            tenantId: access.tenantId,
+            name: name.trim(),
+            description: description || null,
+            isDefault: Boolean(isDefault),
+          },
+        })
+        if (validatedItems.length > 0) {
+          await tx.priceListItem.createMany({
+            data: validatedItems.map((item) => ({
+              priceListId: created.id,
+              inventoryItemId: item.inventoryItemId,
+              price: item.price,
+            })),
+          })
+        }
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user.name,
+            action: 'CREATE',
+            entityType: 'PriceList',
+            entityId: created.id,
+            entityName: created.name,
+            changes: JSON.stringify({ itemCount: validatedItems.length, isDefault: Boolean(isDefault) }),
+          },
+        })
+        return created
       })
 
       return NextResponse.json({ priceList })
     }
 
-    // Update a price list
+
+
     if (action === 'update') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
@@ -203,76 +239,106 @@ export async function POST(req: NextRequest) {
 
     // Set/update prices for items in a price list
     if (action === 'set-prices') {
-      // v6.30.3: SECURITY FIX — was missing auth + tenant access ENTIRELY.
-      // Any authenticated user (or even unauthenticated, depending on
-      // middleware) could rewrite prices on ANY tenant's price list by
-      // passing its priceListId. Now requires auth + verifies the price
-      // list belongs to the caller's tenant before allowing price edits.
       const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
       const { priceListId, prices } = body // prices: [{ inventoryItemId, price }]
+      if (typeof priceListId !== 'string' || !priceListId.trim() || !Array.isArray(prices)) {
+        return NextResponse.json({ error: 'A price list and a list of item prices are required.' }, { status: 400 })
+      }
 
-      // Verify the price list belongs to this tenant
       const ownedList = await db.priceList.findFirst({
         where: { id: priceListId, tenantId: access.tenantId, isActive: true },
-        select: { id: true },
+        select: { id: true, name: true },
       })
-      if (!ownedList) {
-        return NextResponse.json({ error: 'Price list not found' }, { status: 404 })
+      if (!ownedList) return NextResponse.json({ error: 'Price list not found' }, { status: 404 })
+
+      const validatedPrices: Array<{ inventoryItemId: string; price: number }> = []
+      const itemIds = new Set<string>()
+      for (const item of prices) {
+        if (!item || typeof item !== 'object' || Array.isArray(item) ||
+            typeof item.inventoryItemId !== 'string' || !item.inventoryItemId.trim()) {
+          return NextResponse.json({ error: 'Each price must reference an inventory item.' }, { status: 422 })
+        }
+        const itemPrice = Number(item.price)
+        if (!Number.isFinite(itemPrice) || itemPrice < 0) {
+          return NextResponse.json({ error: 'Item prices must be valid non-negative numbers.' }, { status: 422 })
+        }
+        if (itemIds.has(item.inventoryItemId)) {
+          return NextResponse.json({ error: 'An inventory item can appear only once in a price list.' }, { status: 422 })
+        }
+        itemIds.add(item.inventoryItemId)
+        validatedPrices.push({ inventoryItemId: item.inventoryItemId, price: itemPrice })
       }
 
-      // Delete existing items not in the new list
-      const existingItems = await db.priceListItem.findMany({
-        where: { priceListId },
-      })
-      const newItemIds = new Set(prices.map((p: { inventoryItemId: string }) => p.inventoryItemId))
-
-      // Delete items not in new list
-      const toDelete = existingItems.filter(i => !newItemIds.has(i.inventoryItemId))
-      if (toDelete.length > 0) {
-        await db.priceListItem.deleteMany({
-          where: { id: { in: toDelete.map(i => i.id) } },
+      if (itemIds.size > 0) {
+        const ownedItems = await db.inventoryItem.findMany({
+          where: { id: { in: [...itemIds] }, tenantId: access.tenantId, isDeleted: false },
+          select: { id: true },
         })
-      }
-
-      // Upsert items
-      for (const p of prices) {
-        const existing = existingItems.find(i => i.inventoryItemId === p.inventoryItemId)
-        if (existing) {
-          await db.priceListItem.update({
-            where: { id: existing.id },
-            data: { price: p.price },
-          })
-        } else {
-          await db.priceListItem.create({
-            data: {
-              priceListId,
-              inventoryItemId: p.inventoryItemId,
-              price: p.price,
-            },
-          })
+        if (ownedItems.length !== itemIds.size) {
+          return NextResponse.json({ error: 'One or more inventory items were not found in this business.' }, { status: 404 })
         }
       }
 
-      const priceList = await db.priceList.findUnique({
-        where: { id: priceListId },
-        include: {
-          items: {
-            include: {
-              inventoryItem: { select: { id: true, name: true, sku: true, unit: true, salePrice: true } },
+      const priceList = await db.$transaction(async (tx) => {
+        const existingItems = await tx.priceListItem.findMany({ where: { priceListId } })
+        const newItemIds = new Set(validatedPrices.map((item) => item.inventoryItemId))
+        const toDelete = existingItems.filter((item) => !newItemIds.has(item.inventoryItemId))
+        if (toDelete.length > 0) {
+          await tx.priceListItem.deleteMany({ where: { id: { in: toDelete.map((item) => item.id) } } })
+        }
+
+        for (const item of validatedPrices) {
+          const existing = existingItems.find((row) => row.inventoryItemId === item.inventoryItemId)
+          if (existing) {
+            await tx.priceListItem.update({
+              where: { id: existing.id },
+              data: { price: item.price },
+            })
+          } else {
+            await tx.priceListItem.create({
+              data: { priceListId, inventoryItemId: item.inventoryItemId, price: item.price },
+            })
+          }
+        }
+
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user.name,
+            action: 'UPDATE',
+            entityType: 'PriceList',
+            entityId: priceListId,
+            entityName: ownedList.name,
+            changes: JSON.stringify({ itemCount: validatedPrices.length }),
+          },
+        })
+
+        return tx.priceList.findFirst({
+          where: { id: priceListId, tenantId: access.tenantId, isActive: true },
+          include: {
+            items: {
+              include: {
+                inventoryItem: { select: { id: true, name: true, sku: true, unit: true, salePrice: true } },
+              },
             },
           },
-        },
+        })
       })
 
+      if (!priceList) return NextResponse.json({ error: 'Price list not found' }, { status: 404 })
       return NextResponse.json({ priceList })
     }
 
     // Get inventory items for price editing
     if (action === 'inventory-items') {
+      const access = await requireAuthAndTenant(req, tenantId)
+      if (access instanceof NextResponse) return access
+
       const items = await db.inventoryItem.findMany({
-        where: { tenantId, isDeleted: false },
+        where: { tenantId: access.tenantId, isDeleted: false },
         select: { id: true, name: true, sku: true, unit: true, salePrice: true, purchasePrice: true },
         orderBy: { name: 'asc' },
       })
