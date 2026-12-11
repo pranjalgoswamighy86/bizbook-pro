@@ -1,6 +1,20 @@
 import { roundTo2 } from './gst-utils'
 import { assertJEBalance } from './je-balance'
 
+
+// The legacy amountPaid field and the canonical amountReceived field represent
+// the same settled total. Older imports/reconciliation paths can leave them
+// different; use the larger recorded value so a receipt never overwrites a
+// previously recorded payment or permits an over-allocation.
+export function getSaleSettledAmount(sale: { amountReceived?: number | null; amountPaid?: number | null }): number {
+  const received = Number(sale.amountReceived ?? 0)
+  const paid = Number(sale.amountPaid ?? 0)
+  if (!Number.isFinite(received) || !Number.isFinite(paid) || received < 0 || paid < 0) {
+    throw new Error('RECEIPT_ALLOCATION_CONFLICT')
+  }
+  return roundTo2(Math.max(received, paid))
+}
+
 export function paymentModeToDebitAccountCode(paymentMode: string | undefined): string {
   const m = (paymentMode || '').toUpperCase()
   if (m === 'BANK' || m === 'CHEQUE' || m === 'NEFT' || m === 'RTGS' || m === 'UPI') return '10200'
@@ -35,7 +49,7 @@ export async function resolveReceiptSale(
     throw new Error('RECEIPT_INVOICE_PARTY_MISMATCH')
   }
   if (sale.invoiceStatus === 'QUOTATION') throw new Error('RECEIPT_INVOICE_NOT_CONFIRMED')
-  const outstanding = roundTo2(sale.totalAmount - (sale.amountReceived || 0))
+  const outstanding = roundTo2(sale.totalAmount - getSaleSettledAmount(sale))
   if (amount > outstanding + 0.009) throw new Error('RECEIPT_EXCEEDS_OUTSTANDING')
   return sale
 }
@@ -180,7 +194,7 @@ export async function applyReceiptToDebtorAndSale(
     throw new Error('RECEIPT_INVOICE_ALLOCATION_MISSING')
   }
   const delta = isReversal ? -amount : amount
-  const nextReceived = roundTo2((sale.amountReceived || 0) + delta)
+  const nextReceived = roundTo2(getSaleSettledAmount(sale) + delta)
   if (nextReceived < -0.009 || nextReceived > sale.totalAmount + 0.009) throw new Error('RECEIPT_ALLOCATION_CONFLICT')
   const next = Math.max(0, nextReceived)
   const status = next >= sale.totalAmount - 0.009 ? 'RECEIVED' : (next > 0 ? 'PARTIAL' : 'PENDING')
