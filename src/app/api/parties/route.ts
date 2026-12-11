@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
     // ── CREATE ──────────────────────────────────────────────
     if (action === 'create') {
       const { tenantId, data } = body
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, Number(data?.openingBalance ?? 0) === 0 ? ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'] : ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       if (!data || typeof data !== 'object' || Array.isArray(data) ||
           typeof data.name !== 'string' || !data.name.trim()) {
@@ -154,7 +154,7 @@ export async function POST(req: NextRequest) {
     // ── UPDATE ──────────────────────────────────────────────
     if (action === 'update') {
       const { tenantId, id, data } = body
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, Object.prototype.hasOwnProperty.call(data ?? {}, 'openingBalance') || Object.prototype.hasOwnProperty.call(data ?? {}, 'type') ? ['JUNIOR_ADMIN', 'MAIN_ADMIN'] : ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       if (typeof id !== 'string' || !id.trim() || !data || typeof data !== 'object' || Array.isArray(data)) {
         return NextResponse.json({ error: 'Valid party update data is required' }, { status: 400 })
@@ -292,7 +292,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'delete') {
       const { tenantId, id } = body
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
       // Soft-delete Party and linked sub-ledgers atomically. Each write repeats
@@ -463,7 +463,7 @@ export async function POST(req: NextRequest) {
     // ── GET-OR-CREATE ───────────────────────────────────────
     if (action === 'get-or-create') {
       const { tenantId, name, phone, email, address, gstNumber } = body
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       if (typeof name !== 'string' || !name.trim()) {
         return NextResponse.json({ error: 'A valid party name is required' }, { status: 400 })
@@ -543,7 +543,7 @@ export async function POST(req: NextRequest) {
     // ── UPDATE-BALANCE ──────────────────────────────────────
     if (action === 'update-balance') {
       const { tenantId, partyName, amount, direction } = body
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       if (
         typeof amount !== 'number' ||
