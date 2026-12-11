@@ -1,0 +1,72 @@
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+const read = (path) => readFileSync(path, 'utf8')
+const batches = read('src/app/api/batches/route.ts')
+const priceLists = read('src/app/api/price-lists/route.ts')
+const audit = read('src/app/api/audit/route.ts')
+const journal = read('src/app/api/journal-entries/route.ts')
+
+test('batch inventory dropdown requires tenant authentication and scopes its query', () => {
+  const block = batches.slice(batches.indexOf("if (action === 'inventory-items')"))
+  assert.match(block, /requireAuthAndTenant\(req, tenantId\)/)
+  assert.match(block, /where: \{ tenantId: access\.tenantId, isDeleted: false \}/)
+})
+
+test('batch creation validates the item belongs to the selected tenant', () => {
+  const start = batches.indexOf("if (action === 'create')")
+  const end = batches.indexOf("if (action === 'update')", start)
+  const block = batches.slice(start, end)
+  assert.match(block, /inventoryItem\.findFirst/)
+  assert.match(block, /id: inventoryItemId, tenantId: access\.tenantId, isDeleted: false/)
+  assert.match(block, /Number\.isFinite\(normalizedQuantity\)/)
+  assert.match(block, /expiry date cannot be before the manufacturing date/i)
+  assert.match(block, /tx\.auditLog\.create/)
+})
+
+test('price list inventory dropdown requires tenant authentication and scopes its query', () => {
+  const block = priceLists.slice(priceLists.indexOf("if (action === 'inventory-items')"))
+  assert.match(block, /requireAuthAndTenant\(req, tenantId\)/)
+  assert.match(block, /where: \{ tenantId: access\.tenantId, isDeleted: false \}/)
+})
+
+test('price list writes reject foreign, duplicate and invalidly priced inventory items', () => {
+  for (const action of ["if (action === 'create')", "if (action === 'set-prices')"]) {
+    const start = priceLists.indexOf(action)
+    assert.notEqual(start, -1)
+    const nextAction = priceLists.indexOf("\n    if (action ===", start + action.length)
+    const block = priceLists.slice(start, nextAction === -1 ? undefined : nextAction)
+    assert.match(block, /tenantId: access\.tenantId, isDeleted: false/)
+    assert.match(block, /Number\.isFinite\(itemPrice\)/)
+    assert.match(block, /itemIds\.has\(item\.inventoryItemId\)/)
+    assert.match(block, /db\.\$transaction/)
+  }
+})
+
+test('audit filters require a role and junior admins cannot select another user', () => {
+  const listStart = audit.indexOf("if (action === 'list')")
+  const filterStart = audit.indexOf("if (action === 'filter-options')")
+  const listBlock = audit.slice(listStart, audit.indexOf('// Create an audit log entry', listStart))
+  const filterBlock = audit.slice(filterStart)
+  assert.match(listBlock, /requireAuthAndRole\(req, tenantId, \['MAIN_ADMIN', 'JUNIOR_ADMIN'\]\)/)
+  assert.match(listBlock, /!allowedUserIds\.includes\(userId\)/)
+  assert.match(filterBlock, /requireAuthAndRole\(req, tenantId, \['MAIN_ADMIN', 'JUNIOR_ADMIN'\]\)/)
+  assert.match(filterBlock, /where\.userId = \{ in: dataEntryUsers\.map/)
+  assert.match(listBlock, /normalizedPageSize/)
+  assert.match(listBlock, /Audit date range is invalid/)
+})
+
+test('audit log identity is taken from the authenticated actor', () => {
+  const start = audit.indexOf("if (action === 'create')")
+  const block = audit.slice(start, audit.indexOf('// Get filter options', start))
+  assert.match(block, /userId: access\.userId/)
+  assert.match(block, /userName: access\.user\.name/)
+  assert.doesNotMatch(block, /userId: body\.userId/)
+})
+
+test('legacy journal auto-post writes are disabled', () => {
+  assert.match(journal, /action === 'auto-post-sale' \|\| action === 'auto-post-purchase'/)
+  assert.match(journal, /LEGACY_AUTO_POST_DISABLED/)
+  assert.match(journal, /status: 410/)
+})
