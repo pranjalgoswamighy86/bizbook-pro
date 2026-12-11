@@ -209,35 +209,40 @@ export async function POST(req: NextRequest) {
     // DELETE - Delete a product
     // -------------------------------------------------------
     if (action === 'delete') {
-      // v6.30.0: FIX — same undefined-tenantId bug as parties route (TS2304).
       const { tenantId, id } = body
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
-
-      // Fetch product to get its linked InventoryItem (for cleanup)
-
-      // Get product info before deleting (to find linked inventory item)
-      // v6.30.3: SECURITY FIX — was findUnique({ where: { id } }) with no
-      // tenant check → cross-tenant soft-delete hole. Now scopes by tenantId.
-      const product = await db.product.findFirst({
-        where: { id, tenantId: access.tenantId, isDeleted: false },
-      })
-      if (!product) {
-        return NextResponse.json({ error: 'Product not found' }, { status: 404 })
+      if (typeof id !== 'string' || !id) {
+        return NextResponse.json({ error: 'A valid product ID is required' }, { status: 400 })
       }
 
-      // Delete ProductIngredient records first (cascade should handle this, but explicit for safety)
-      await db.productIngredient.deleteMany({ where: { productId: id } })
+      try {
+        await db.$transaction(async (tx) => {
+          const product = await tx.product.findFirst({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+            select: { id: true },
+          })
+          if (!product) throw new Error('PRODUCT_NOT_FOUND')
 
-      // Soft-delete the Product
-      await db.product.updateMany({ where: { id, tenantId: access.tenantId, isDeleted: false }, data: { isDeleted: true, deletedAt: new Date() } })
+          // Remove BOM rows and soft-delete the product as one atomic operation.
+          await tx.productIngredient.deleteMany({ where: { productId: id } })
+          const deleted = await tx.product.updateMany({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+            data: { isDeleted: true, deletedAt: new Date() },
+          })
+          if (deleted.count !== 1) throw new Error('PRODUCT_DELETE_CONFLICT')
+        }, { isolationLevel: 'Serializable' })
 
-      // Do NOT delete the linked InventoryItem — keep it as-is
-      // (it remains as FINISHED_PRODUCT type with its stock history)
-
-      return NextResponse.json({ success: true })
+        // Preserve linked finished-goods inventory and its stock history.
+        return NextResponse.json({ success: true })
+      } catch (error) {
+        const code = error instanceof Error ? error.message : ''
+        if (code === 'PRODUCT_NOT_FOUND') return NextResponse.json({ error: 'Product not found' }, { status: 404 })
+        if (code === 'PRODUCT_DELETE_CONFLICT' || code.includes('P2034')) {
+          return NextResponse.json({ error: 'Product changed concurrently. Refresh and retry.' }, { status: 409 })
+        }
+        throw error
+      }
     }
 
     // -------------------------------------------------------
