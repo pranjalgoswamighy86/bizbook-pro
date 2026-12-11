@@ -1006,6 +1006,7 @@ async function syncInventoryForImportedSale(tx: any, tenantId: string, items: an
         data: {
           currentStock: { decrement: qty },
           value: { decrement: roundTo2(qty * existingItem.purchasePrice) },
+          version: { increment: 1 },
           ...(item.rate && Number(item.rate) > 0 ? { salePrice: roundTo2(Number(item.rate)) } : {}),
         },
       })
