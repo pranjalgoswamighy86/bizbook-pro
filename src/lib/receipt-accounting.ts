@@ -120,7 +120,11 @@ export async function reverseOriginalReceiptJE(tx: any, tenantId: string, userId
       throw new Error('RECEIPT_JOURNAL_INVALID')
     }
   }
-  assertJEBalance(sourceLines, `Receipt reversal source ${receiptId}`)
+  try {
+    assertJEBalance(sourceLines, `Receipt reversal source ${receiptId}`)
+  } catch {
+    throw new Error('RECEIPT_JOURNAL_INVALID')
+  }
 
   const reversalLines = sourceLines.map((line) => ({
     accountId: line.accountId,
@@ -128,7 +132,11 @@ export async function reverseOriginalReceiptJE(tx: any, tenantId: string, userId
     credit: line.debit,
     description: `Reversal: ${line.description || ''}`,
   }))
-  assertJEBalance(reversalLines, `Receipt reversal ${receiptId}`)
+  try {
+    assertJEBalance(reversalLines, `Receipt reversal ${receiptId}`)
+  } catch {
+    throw new Error('RECEIPT_JOURNAL_INVALID')
+  }
 
   // Claim the active entry only after validating it; the conditional update
   // prevents concurrent edits/deletes from reversing it twice.
