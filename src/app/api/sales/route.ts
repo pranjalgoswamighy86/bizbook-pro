@@ -88,17 +88,34 @@ export async function POST(req: NextRequest) {
       if (data.amountPaid < 0) negativeFields.push('amountPaid')
       if (data.amountReceived < 0) negativeFields.push('amountReceived')
       if (data.upiAmount < 0) negativeFields.push('upiAmount')
-      // Check item-level negative values
-      const items = typeof data.items === 'string' ? JSON.parse(data.items) : data.items
-      if (Array.isArray(items)) {
-        for (let i = 0; i < items.length; i++) {
-          const item = items[i]
-          if (item.qty !== undefined && item.qty < 0) negativeFields.push(`item[${i}].qty`)
-          if (item.rate !== undefined && item.rate < 0) negativeFields.push(`item[${i}].rate`)
-          if (item.discount !== undefined && item.discount < 0) negativeFields.push(`item[${i}].discount`)
-          if (item.amount !== undefined && item.amount < 0) negativeFields.push(`item[${i}].amount`)
-          if (item.total !== undefined && item.total < 0) negativeFields.push(`item[${i}].total`)
+      // Normalize sales line items once so validation, persistence, and
+      // inventory deduction all operate on the same trusted list.
+      let saleItems: any[] = []
+      try {
+        const parsedItems = typeof data.items === 'string'
+          ? JSON.parse(data.items || '[]')
+          : data.items
+        if (parsedItems !== undefined && parsedItems !== null && !Array.isArray(parsedItems)) {
+          return NextResponse.json({
+            error: 'Sale items must be provided as a list.',
+            code: 'INVALID_SALE_ITEMS',
+          }, { status: 422 })
         }
+        saleItems = Array.isArray(parsedItems) ? parsedItems : []
+        data.items = JSON.stringify(saleItems)
+      } catch {
+        return NextResponse.json({
+          error: 'Sale items contain invalid JSON.',
+          code: 'INVALID_SALE_ITEMS',
+        }, { status: 422 })
+      }
+      for (let i = 0; i < saleItems.length; i++) {
+        const item = saleItems[i]
+        if (item.qty !== undefined && item.qty < 0) negativeFields.push(`item[${i}].qty`)
+        if (item.rate !== undefined && item.rate < 0) negativeFields.push(`item[${i}].rate`)
+        if (item.discount !== undefined && item.discount < 0) negativeFields.push(`item[${i}].discount`)
+        if (item.amount !== undefined && item.amount < 0) negativeFields.push(`item[${i}].amount`)
+        if (item.total !== undefined && item.total < 0) negativeFields.push(`item[${i}].total`)
       }
       if (negativeFields.length > 0) {
         return NextResponse.json({
@@ -166,7 +183,7 @@ export async function POST(req: NextRequest) {
         const sale = await tx.sale.create({ data })
 
         // 2. Inventory deduction (with BOM support)
-        const items = JSON.parse(body.data.items || '[]')
+        const items = saleItems
         let cogsAmount = 0
         for (const item of items) {
           // v4.66: Skip inventory operations for SERVICE items (e.g., BizBook Pro subscription, consulting, installation fees)
