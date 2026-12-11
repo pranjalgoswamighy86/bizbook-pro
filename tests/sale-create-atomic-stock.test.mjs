@@ -10,19 +10,23 @@ const catchStart = source.indexOf("} catch (error: any) {", source.indexOf('expo
 const catchEnd = source.indexOf("\n  }\n}", catchStart)
 const catchBlock = source.slice(catchStart, catchEnd)
 
-test('sale creation stock deduction is conditional and tenant scoped', () => {
+test('sale creation deducts only the sold inventory item with conditional tenant-scoped stock updates', () => {
   assert.ok(block.includes('tx.inventoryItem.updateMany'))
-  assert.ok(block.includes('currentStock: { gte: qtyNeeded }'))
   assert.ok(block.includes('currentStock: { gte: quantity }'))
-  assert.ok(block.includes('data: { currentStock: { decrement: qtyNeeded } }'))
   assert.ok(block.includes('data: { currentStock: { decrement: quantity } }'))
   assert.ok(block.includes('tenantId: access.tenantId, isDeleted: false'))
+  assert.ok(!block.includes('qtyNeeded'))
 })
 
-test('BOM ingredients cannot be consumed across tenant boundaries or deleted inventory', () => {
-  assert.ok(block.includes('where: { id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false }'))
-  assert.ok(block.includes('BOM ingredient'))
-  assert.ok(block.includes('removed during sale'))
+test('finished-product sales do not consume BOM ingredients a second time', () => {
+  const finishedProductStart = block.indexOf("if (existingItem.itemType === 'FINISHED_PRODUCT')")
+  const finishedProductEnd = block.indexOf("} else {", finishedProductStart)
+  const finishedProductBranch = block.slice(finishedProductStart, finishedProductEnd)
+  assert.ok(finishedProductStart >= 0)
+  assert.ok(finishedProductBranch.includes('currentStock: { gte: quantity }'))
+  assert.ok(finishedProductBranch.includes('currentStock: { decrement: quantity }'))
+  assert.ok(!finishedProductBranch.includes('product.ingredients'))
+  assert.ok(!finishedProductBranch.includes('ingredient.inventoryItemId'))
 })
 
 test('sale of goods without an inventory record is blocked instead of auto-creating zero stock', () => {

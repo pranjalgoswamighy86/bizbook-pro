@@ -187,40 +187,9 @@ export async function POST(req: NextRequest) {
 
           if (existingItem) {
             if (existingItem.itemType === 'FINISHED_PRODUCT') {
-              const product = await tx.product.findFirst({
-                where: { name: { equals: existingItem.name }, tenantId: access.tenantId, isDeleted: false },
-                include: { ingredients: { include: { inventoryItem: true } } },
-              })
-
-              if (product && product.ingredients.length > 0) {
-                for (const ingredient of product.ingredients) {
-                  const rawItem = await tx.inventoryItem.findFirst({
-                    where: { id: ingredient.inventoryItemId, tenantId: access.tenantId, isDeleted: false },
-                  })
-                  if (!rawItem) {
-                    throw new Error(`CRITICAL_BLOCK_422: BOM ingredient ${ingredient.inventoryItemId} is missing or outside this tenant.`)
-                  }
-                  const qtyNeeded = ingredient.quantity * (item.qty || 0)
-                  if (!Number.isFinite(qtyNeeded) || qtyNeeded <= 0) {
-                    throw new Error(`CRITICAL_BLOCK_422: Invalid BOM quantity for ingredient "${rawItem.name}".`)
-                  }
-                  const decrement = await tx.inventoryItem.updateMany({
-                    where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: qtyNeeded } },
-                    data: { currentStock: { decrement: qtyNeeded } },
-                  })
-                  if (decrement.count !== 1) {
-                    throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for BOM ingredient "${rawItem.name}". Requested: ${qtyNeeded}, Available: ${rawItem.currentStock}.`)
-                  }
-                  const updatedRaw = await tx.inventoryItem.findFirst({
-                    where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false },
-                  })
-                  if (!updatedRaw) throw new Error(`CRITICAL_BLOCK_422: BOM ingredient "${rawItem.name}" was removed during sale.`)
-                  await tx.inventoryItem.update({
-                    where: { id: updatedRaw.id },
-                    data: { value: roundTo2(updatedRaw.currentStock * updatedRaw.purchasePrice) },
-                  })
-                }
-              }
+              // Production already consumes BOM raw materials and increases finished stock.
+              // A sale must decrement only the finished-goods item; deducting its BOM here
+              // would consume the same raw materials a second time.
               const quantity = Number(item.qty)
               if (!Number.isFinite(quantity) || quantity <= 0) {
                 throw new Error(`CRITICAL_BLOCK_422: Invalid sale quantity for "${existingItem.name}".`)

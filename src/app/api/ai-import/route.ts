@@ -996,42 +996,9 @@ async function syncInventoryForImportedSale(tx: any, tenantId: string, items: an
       },
     })
     if (existingItem) {
-      // BOM: deduct raw-material ingredients for FINISHED_PRODUCT items
-      if (existingItem.itemType === 'FINISHED_PRODUCT') {
-        const product = await tx.product.findFirst({
-          where: { name: { equals: existingItem.name }, tenantId },
-          include: { ingredients: true },
-        })
-        if (product && product.ingredients.length > 0) {
-          for (const ingredient of product.ingredients) {
-            // Resolve the ingredient within this tenant, then use a conditional
-            // decrement so concurrent sales cannot oversell a stale stock snapshot.
-            const rawItem = await tx.inventoryItem.findFirst({
-              where: { id: ingredient.inventoryItemId, tenantId, isDeleted: false },
-            })
-            if (!rawItem) {
-              throw new Error(`BOM ingredient "${ingredient.inventoryItemId}" is missing, deleted, or outside this tenant. The finished-product sale was aborted safely.`)
-            }
-            if (rawItem) {
-              const qtyNeeded = ingredient.quantity * qty
-              const changed = await tx.inventoryItem.updateMany({
-                where: { id: rawItem.id, tenantId, isDeleted: false, currentStock: { gte: qtyNeeded } },
-                data: {
-                  currentStock: { decrement: qtyNeeded },
-                  value: { decrement: roundTo2(qtyNeeded * rawItem.purchasePrice) },
-                },
-              })
-              if (changed.count !== 1) {
-                const latest = await tx.inventoryItem.findFirst({
-                  where: { id: rawItem.id, tenantId, isDeleted: false },
-                  select: { name: true, currentStock: true },
-                })
-                throw new Error(`INSUFFICIENT_STOCK: BOM ingredient "${rawItem.name}". Required: ${qtyNeeded}, Available: ${latest?.currentStock ?? 0}. Stock changed during import; record aborted safely.`)
-              }
-            }
-          }
-        }
-      }
+      // Imported sales follow the same stock rule as live sales:
+      // production already consumed the BOM; sale/import must only decrement
+      // the finished-goods inventory item.
       // Atomic conditional decrement: the earlier read is for a helpful message
       // only; the database predicate is the authoritative no-negative-stock guard.
       const changed = await tx.inventoryItem.updateMany({
