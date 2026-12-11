@@ -196,7 +196,7 @@ export async function POST(req: NextRequest) {
               }
               const decrement = await tx.inventoryItem.updateMany({
                 where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: quantity } },
-                data: { currentStock: { decrement: quantity } },
+                data: { currentStock: { decrement: quantity }, version: { increment: 1 } },
               })
               if (decrement.count !== 1) {
                 throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for "${existingItem.name}". Requested: ${quantity}, Available: ${existingItem.currentStock}.`)
@@ -219,7 +219,7 @@ export async function POST(req: NextRequest) {
               }
               const decrement = await tx.inventoryItem.updateMany({
                 where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: quantity } },
-                data: { currentStock: { decrement: quantity } },
+                data: { currentStock: { decrement: quantity }, version: { increment: 1 } },
               })
               if (decrement.count !== 1) {
                 throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for "${existingItem.name}". Requested: ${quantity}, Available: ${existingItem.currentStock}.`)
@@ -692,7 +692,7 @@ export async function POST(req: NextRequest) {
                     if (!Number.isFinite(restoreQty) || restoreQty <= 0) throw new Error(`SALE_INVENTORY_MISSING: Invalid stored BOM quantity for "${rawItem.name}"`)
                     const restored = await tx.inventoryItem.updateMany({
                       where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false },
-                      data: { currentStock: { increment: restoreQty } },
+                      data: { currentStock: { increment: restoreQty }, version: { increment: 1 } },
                     })
                     if (restored.count !== 1) throw new Error(`SALE_INVENTORY_MISSING: Cannot restore BOM ingredient "${rawItem.name}"`)
                     const restoredRaw = await tx.inventoryItem.findFirst({
@@ -712,7 +712,7 @@ export async function POST(req: NextRequest) {
             if (!Number.isFinite(restoreQty) || restoreQty <= 0) throw new Error(`SALE_INVENTORY_MISSING: Invalid stored quantity for "${existingItem.name}"`)
             const restored = await tx.inventoryItem.updateMany({
               where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
-              data: { currentStock: { increment: restoreQty } },
+              data: { currentStock: { increment: restoreQty }, version: { increment: 1 } },
             })
             if (restored.count !== 1) throw new Error(`SALE_INVENTORY_MISSING: Cannot restore stock for "${existingItem.name}"`)
             const restoredItem = await tx.inventoryItem.findFirst({
@@ -753,7 +753,7 @@ export async function POST(req: NextRequest) {
                     if (!Number.isFinite(consumeQty) || consumeQty <= 0) throw new Error(`CRITICAL_BLOCK_422: Invalid BOM quantity for ingredient "${rawItem.name}"`)
                     const consumed = await tx.inventoryItem.updateMany({
                       where: { id: rawItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: consumeQty } },
-                      data: { currentStock: { decrement: consumeQty } },
+                      data: { currentStock: { decrement: consumeQty }, version: { increment: 1 } },
                     })
                     if (consumed.count !== 1) throw new Error(`CRITICAL_BLOCK_422: Insufficient raw material "${rawItem.name}" for BOM. Requested: ${consumeQty}, available: ${rawItem.currentStock}`)
                     const consumedRaw = await tx.inventoryItem.findFirst({
@@ -773,7 +773,7 @@ export async function POST(req: NextRequest) {
             if (!Number.isFinite(consumeQty) || consumeQty <= 0) throw new Error(`CRITICAL_BLOCK_422: Invalid sale quantity for "${item.name}"`)
             const consumed = await tx.inventoryItem.updateMany({
               where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: consumeQty } },
-              data: { currentStock: { decrement: consumeQty } },
+              data: { currentStock: { decrement: consumeQty }, version: { increment: 1 } },
             })
             if (consumed.count !== 1) throw new Error(`CRITICAL_BLOCK_422: Insufficient stock for "${item.name}". Requested: ${consumeQty}, available: ${existingItem.currentStock}`)
             const consumedItem = await tx.inventoryItem.findFirst({
@@ -1072,7 +1072,7 @@ export async function POST(req: NextRequest) {
                     const newRawStock = rawItem.currentStock + restoreQty
                     await tx.inventoryItem.update({
                       where: { id: rawItem.id },
-                      data: { currentStock: newRawStock, value: roundTo2(newRawStock * rawItem.purchasePrice) },
+                      data: { currentStock: newRawStock, value: roundTo2(newRawStock * rawItem.purchasePrice), version: { increment: 1 } },
                     })
                   }
                 }
@@ -1082,7 +1082,7 @@ export async function POST(req: NextRequest) {
             const newStock = existingItem.currentStock + (item.qty || 0)
             await tx.inventoryItem.update({
               where: { id: existingItem.id },
-              data: { currentStock: newStock, value: roundTo2(newStock * existingItem.purchasePrice) },
+              data: { currentStock: newStock, value: roundTo2(newStock * existingItem.purchasePrice), version: { increment: 1 } },
             })
           }
         }
