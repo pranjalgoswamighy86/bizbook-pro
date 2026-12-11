@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
             where: { tenantId: access.tenantId, isDeleted: false },
             select: { id: true, name: true },
           })
-          const duplicate = existingItems.find(i => i.name.trim().toLocaleLowerCase() === itemName.toLocaleLowerCase())
+          const duplicate = existingItems.find(i => i.name.trim().toLowerCase() === itemName.toLowerCase())
           if (duplicate) {
             const error = new Error('DUPLICATE_ITEM')
             Object.assign(error, { existingItemId: duplicate.id, existingItemName: duplicate.name })
