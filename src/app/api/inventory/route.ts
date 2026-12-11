@@ -208,16 +208,26 @@ export async function POST(req: NextRequest) {
             data: { isDeleted: true, deletedAt: new Date(), version: { increment: 1 } },
           })
           if (changed.count !== 1) throw new Error('INVENTORY_ITEM_ARCHIVE_CONFLICT')
+
+          await tx.auditLog.create({
+            data: {
+              tenantId: access.tenantId,
+              userId: access.userId,
+              userName: access.user.name,
+              action: 'DELETE',
+              entityType: 'InventoryItem',
+              entityId: existing.id,
+              entityName: existing.name,
+              changes: JSON.stringify({ action: 'archive', currentStock: 0 }),
+            },
+          })
           return { id: existing.id, name: existing.name }
         }, { isolationLevel: 'Serializable' })
 
-        await writeAuditLog(access.tenantId, access.userId, 'DELETE', 'InventoryItem', archived.id, archived.name, {
-          action: 'archive',
-          currentStock: 0,
-        })
-        return NextResponse.json({ success: true })
+        return NextResponse.json({ success: true, item: archived })
       } catch (error: unknown) {
         const code = error instanceof Error ? error.message : ''
+        const prismaCode = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
         if (code === 'INVENTORY_ITEM_NOT_FOUND') return NextResponse.json({ error: 'Inventory item not found' }, { status: 404 })
         if (code === 'INVENTORY_ITEM_HAS_STOCK') {
           return NextResponse.json({ error: 'This item still has on-hand stock. Use a stock adjustment or process the related transaction before archiving.', code }, { status: 409 })
@@ -228,7 +238,7 @@ export async function POST(req: NextRequest) {
         if (code === 'INVENTORY_ITEM_USED_IN_ACTIVE_BOM') {
           return NextResponse.json({ error: 'This item is used by an active product recipe. Remove it from the recipe before archiving.', code }, { status: 409 })
         }
-        if (code === 'INVENTORY_ITEM_ARCHIVE_CONFLICT' || code.includes('P2034')) {
+        if (code === 'INVENTORY_ITEM_ARCHIVE_CONFLICT' || prismaCode === 'P2034' || code.includes('P2034')) {
           return NextResponse.json({ error: 'Inventory changed while the item was being archived. Refresh and retry.', code: 'INVENTORY_ITEM_ARCHIVE_CONFLICT' }, { status: 409 })
         }
         throw error
