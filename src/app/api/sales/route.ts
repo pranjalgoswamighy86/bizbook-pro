@@ -57,6 +57,27 @@ export async function POST(req: NextRequest) {
       // v6.25.0: Sale-level discount percentage
       data.discountPercent = sanitize(data.discountPercent, 0)
 
+      // The sale ledger posts gross revenue, a separate discount expense, and GST.
+      // Keep the invoice total consistent with that accounting equation before
+      // any inventory, party-balance, or journal writes begin.
+      if (data.discountPercent < 0 || data.discountPercent > 100) {
+        return NextResponse.json({
+          error: 'Sale discount must be between 0% and 100%.',
+          code: 'INVALID_SALE_DISCOUNT',
+        }, { status: 422 })
+      }
+      const saleDiscountAmount = roundTo2(data.subtotal * data.discountPercent / 100)
+      const expectedTotalAmount = roundTo2(data.subtotal - saleDiscountAmount + data.gstAmount)
+      if (Math.abs(roundTo2(data.totalAmount - expectedTotalAmount)) > 0.01) {
+        return NextResponse.json({
+          error: 'Sale total must equal subtotal minus discount plus GST. Review the invoice amounts and try again.',
+          code: 'SALE_TOTAL_MISMATCH',
+          expectedTotal: expectedTotalAmount,
+          receivedTotal: data.totalAmount,
+        }, { status: 422 })
+      }
+      data.totalAmount = expectedTotalAmount
+
       // v4.125: Anti-Negative Value Validation — GST compliance
       // Sales amounts can NEVER be negative. Opening/closing/stock can never be negative.
       // Per GST law, negative invoices are invalid — credit notes must be used instead.
