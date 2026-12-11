@@ -937,9 +937,14 @@ export async function POST(req: NextRequest) {
             newJELines.push({ accountId: debtorsAccount!.id, debit: amountDueUpdated, credit: 0, description: `Receivable from ${sale.partyName} for ${sale.invoiceNumber}` })
           }
           // v6.28.7: Same fix as CREATE — when gstAmount=0, credit full totalAmount
-          const grossSubtotalUpd = (sale.gstAmount || 0) > 0
-            ? (sale.subtotal || roundTo2(sale.totalAmount - (sale.gstAmount || 0)))
-            : sale.totalAmount
+          // Keep UPDATE accounting identical to CREATE: subtotal is the gross
+          // taxable/revenue base even when GST is zero (non-GST, exempt or 0%).
+          // The invoice-level discount is then debited separately to Discount Allowed.
+          const grossSubtotalUpd = sale.subtotal && sale.subtotal > 0
+            ? sale.subtotal
+            : (sale.gstAmount || 0) > 0
+              ? roundTo2(sale.totalAmount - (sale.gstAmount || 0))
+              : sale.totalAmount
           const saleDiscountAmountUpd = roundTo2(grossSubtotalUpd * (sale.discountPercent || 0) / 100)
           newJELines.push({ accountId: salesAccount!.id, debit: 0, credit: grossSubtotalUpd, description: `Sale ${sale.invoiceNumber} (updated)` })
           if (saleDiscountAmountUpd > 0.01) {

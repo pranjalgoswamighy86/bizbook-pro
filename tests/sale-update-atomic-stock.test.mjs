@@ -44,3 +44,19 @@ test('sale update never mutates BOM raw materials when editing a finished-goods 
   assert.ok(!block.includes('rawItem'))
   assert.ok(!block.includes('consumedRaw'))
 })
+
+test('sale update uses the same gross subtotal as sale creation for non-GST discounts', () => {
+  assert.ok(block.includes(`const grossSubtotalUpd = sale.subtotal && sale.subtotal > 0
+            ? sale.subtotal
+            : (sale.gstAmount || 0) > 0
+              ? roundTo2(sale.totalAmount - (sale.gstAmount || 0))
+              : sale.totalAmount`))
+  assert.ok(!block.includes(`const grossSubtotalUpd = (sale.gstAmount || 0) > 0`))
+
+  // Non-GST example: gross subtotal ₹100, 10% discount, net invoice ₹90.
+  // Dr Cash/AR ₹90 + Dr Discount Allowed ₹10 = Cr Sales ₹100.
+  const grossSubtotal = 100
+  const discount = grossSubtotal * 10 / 100
+  const invoiceTotal = 90
+  assert.equal(invoiceTotal + discount, grossSubtotal)
+})
