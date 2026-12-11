@@ -32,6 +32,6 @@ test('manual stock adjustments advance inventory version', () => {
 })
 
 test('AI-imported sales and AI invoice receipts advance inventory versions', () => {
-  assert.match(aiImport, /currentStock: \\{ decrement: qty \\},[\\s\\S]*?version: \\{ increment: 1 \\}/)
-  assert.match(invoice, /currentStock: \\{ increment: item\\.qty \\},\\s*version: \\{ increment: 1 \\},/)
+  assert.match(aiImport, /currentStock: \{ decrement: qty \},[\s\S]*?version: \{ increment: 1 \}/)
+  assert.match(invoice, /currentStock: \{ increment: item\.qty \},\s*version: \{ increment: 1 \},/)
 })
