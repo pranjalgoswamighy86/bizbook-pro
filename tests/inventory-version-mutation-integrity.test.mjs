@@ -10,10 +10,11 @@ const inventory = read('../src/app/api/inventory/route.ts')
 const invoice = read('../src/app/api/analyze-invoice/route.ts')
 const aiImport = read('../src/app/api/ai-import/route.ts')
 
-test('sales stock deductions and restorations advance inventory versions', () => {
-  assert.equal((sales.match(/currentStock: \{ decrement: (?:quantity|consumeQty) \}, version: \{ increment: 1 \}/g) || []).length, 4)
-  assert.equal((sales.match(/currentStock: \{ increment: restoreQty \}, version: \{ increment: 1 \}/g) || []).length, 2)
-  assert.match(sales, /currentStock: newRawStock, value: roundTo2\(newRawStock \* rawItem\.purchasePrice\), version: \{ increment: 1 \}/)
+test('sales stock deductions and restorations advance inventory versions without re-consuming BOM materials', () => {
+  assert.equal((sales.match(/currentStock: \{ decrement: (?:quantity|consumeQty) \}, version: \{ increment: 1 \}/g) || []).length, 3)
+  assert.equal((sales.match(/currentStock: \{ increment: restoreQty \}, version: \{ increment: 1 \}/g) || []).length, 1)
+  assert.doesNotMatch(sales, /currentStock: newRawStock/)
+  assert.doesNotMatch(sales, /rawItem\.purchasePrice/)
   assert.match(sales, /currentStock: newStock, value: roundTo2\(newStock \* existingItem\.purchasePrice\), version: \{ increment: 1 \}/)
 })
 
