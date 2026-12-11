@@ -163,11 +163,14 @@ export async function POST(req: NextRequest) {
                 tenantId,
                 isDeleted: false,
                 currentStock: existingItem.currentStock,
+                purchasePrice: existingItem.purchasePrice,
+                version: existingItem.version,
               },
               data: {
                 currentStock: newStock,
                 value: roundTo2(newStock * purchasePrice),
                 purchasePrice: purchasePrice,
+                version: { increment: 1 },
                 ...(item.category && !existingItem.category ? { category: item.category } : {}),
                 ...(item.hsn && !existingItem.hsnCode ? { hsnCode: item.hsn } : {}),
                 ...(item.unit && existingItem.unit === 'PCS' && item.unit !== 'PCS' ? { unit: item.unit } : {}),
@@ -181,6 +184,7 @@ export async function POST(req: NextRequest) {
             existingItem.currentStock = newStock
             existingItem.value = roundTo2(newStock * purchasePrice)
             existingItem.purchasePrice = purchasePrice
+            existingItem.version += 1
             if (item.category && !existingItem.category) existingItem.category = item.category
             if (item.hsn && !existingItem.hsnCode) existingItem.hsnCode = item.hsn
             if (item.unit && existingItem.unit === 'PCS' && item.unit !== 'PCS') existingItem.unit = item.unit
