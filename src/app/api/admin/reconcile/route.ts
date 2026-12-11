@@ -116,7 +116,7 @@ async function runAudit(tenantId: string, userId: string, userName: string) {
     if (received >= total && total > 0) expectedStatus = 'RECEIVED'
     else if (received > 0) expectedStatus = 'PARTIAL'
     const normalizedStatus = (s.paymentStatus === 'PAID' ? 'RECEIVED' : s.paymentStatus === 'UNPAID' ? 'PENDING' : s.paymentStatus)
-    if (normalizedStatus !== expectedStatus && Math.abs(received - total) > TOLERANCE) {
+    if (normalizedStatus !== expectedStatus) {
       discrepancies.push({
         table: 'Sale', id: s.id, field: 'paymentStatus',
         storedValue: 0, computedValue: 0, difference: 0,
@@ -153,7 +153,7 @@ async function runAudit(tenantId: string, userId: string, userName: string) {
     let expectedStatus = 'UNPAID'
     if (paid >= total && total > 0) expectedStatus = 'PAID'
     else if (paid > 0) expectedStatus = 'PARTIAL'
-    if (p.paymentStatus !== expectedStatus && Math.abs(paid - total) > TOLERANCE) {
+    if (p.paymentStatus !== expectedStatus) {
       discrepancies.push({
         table: 'Purchase', id: p.id, field: 'paymentStatus',
         storedValue: 0, computedValue: 0, difference: 0,
