@@ -161,16 +161,88 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { id } = body
-      // v6.30.3: SECURITY FIX — same tenant-ownership check as update.
-      const existing = await db.inventoryItem.findFirst({
-        where: { id, tenantId: access.tenantId, isDeleted: false },
-        select: { id: true },
-      })
-      if (!existing) {
-        return NextResponse.json({ error: 'Inventory item not found' }, { status: 404 })
+      if (typeof id !== 'string' || !id.trim()) {
+        return NextResponse.json({ error: 'A valid inventory item ID is required.' }, { status: 400 })
       }
-      await db.inventoryItem.update({ where: { id }, data: { isDeleted: true, deletedAt: new Date() } })
-      return NextResponse.json({ success: true })
+
+      // Archive is a business-state transition, not a plain soft-delete. Keep it
+      // tenant-scoped and atomic with stock/dependency checks so a concurrent
+      // receipt, adjustment, or BOM edit cannot leave an active reference orphaned.
+      try {
+        const archived = await db.$transaction(async (tx) => {
+          const existing = await tx.inventoryItem.findFirst({
+            where: { id, tenantId: access.tenantId, isDeleted: false },
+            select: { id: true, name: true, currentStock: true, version: true },
+          })
+          if (!existing) throw new Error('INVENTORY_ITEM_NOT_FOUND')
+
+          if (existing.currentStock !== 0) {
+            throw new Error('INVENTORY_ITEM_HAS_STOCK')
+          }
+
+          const [activeBatch, activeBom] = await Promise.all([
+            tx.batch.findFirst({
+              where: { inventoryItemId: id, tenantId: access.tenantId, isActive: true, quantity: { gt: 0 } },
+              select: { id: true },
+            }),
+            tx.productIngredient.findFirst({
+              where: {
+                inventoryItemId: id,
+                product: { tenantId: access.tenantId, isDeleted: false, isActive: true },
+              },
+              select: { id: true },
+            }),
+          ])
+
+          if (activeBatch) throw new Error('INVENTORY_ITEM_HAS_ACTIVE_BATCH')
+          if (activeBom) throw new Error('INVENTORY_ITEM_USED_IN_ACTIVE_BOM')
+
+          const changed = await tx.inventoryItem.updateMany({
+            where: {
+              id,
+              tenantId: access.tenantId,
+              isDeleted: false,
+              currentStock: 0,
+              version: existing.version,
+            },
+            data: { isDeleted: true, deletedAt: new Date(), version: { increment: 1 } },
+          })
+          if (changed.count !== 1) throw new Error('INVENTORY_ITEM_ARCHIVE_CONFLICT')
+
+          await tx.auditLog.create({
+            data: {
+              tenantId: access.tenantId,
+              userId: access.userId,
+              userName: access.user.name,
+              action: 'DELETE',
+              entityType: 'InventoryItem',
+              entityId: existing.id,
+              entityName: existing.name,
+              changes: JSON.stringify({ action: 'archive', currentStock: 0 }),
+            },
+          })
+          return { id: existing.id, name: existing.name }
+        }, { isolationLevel: 'Serializable' })
+
+        return NextResponse.json({ success: true, item: archived })
+      } catch (error: unknown) {
+        const code = error instanceof Error ? error.message : ''
+        const prismaCode = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+        if (code === 'INVENTORY_ITEM_NOT_FOUND') return NextResponse.json({ error: 'Inventory item not found' }, { status: 404 })
+        if (code === 'INVENTORY_ITEM_HAS_STOCK') {
+          return NextResponse.json({ error: 'This item still has on-hand stock. Use a stock adjustment or process the related transaction before archiving.', code }, { status: 409 })
+        }
+        if (code === 'INVENTORY_ITEM_HAS_ACTIVE_BATCH') {
+          return NextResponse.json({ error: 'This item has quantity in an active batch. Resolve the batch quantity before archiving.', code }, { status: 409 })
+        }
+        if (code === 'INVENTORY_ITEM_USED_IN_ACTIVE_BOM') {
+          return NextResponse.json({ error: 'This item is used by an active product recipe. Remove it from the recipe before archiving.', code }, { status: 409 })
+        }
+        if (code === 'INVENTORY_ITEM_ARCHIVE_CONFLICT' || prismaCode === 'P2034' || code.includes('P2034')) {
+          return NextResponse.json({ error: 'Inventory changed while the item was being archived. Refresh and retry.', code: 'INVENTORY_ITEM_ARCHIVE_CONFLICT' }, { status: 409 })
+        }
+        throw error
+      }
     }
 
     if (action === 'list') {
