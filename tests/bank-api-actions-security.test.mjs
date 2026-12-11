@@ -29,3 +29,22 @@ test('bank reconciliation allows partial settlement and protects against concurr
   assert.match(route, /Linked sale is missing or archived/)
   assert.match(route, /Linked purchase is missing or archived/)
 })
+
+test('bank reconciliation rejects missing or duplicate party ledgers and insufficient balances', () => {
+  const route = readFileSync('src/app/api/bank/route.ts', 'utf8')
+  assert.match(route, /async function adjustPartyLedger/)
+  assert.match(route, /matches\.length !== 1/)
+  assert.match(route, /Multiple .*ledger records match this name/)
+  assert.match(route, /ledger balance .* is below the bank settlement/)
+  assert.match(route, /currentBalance: record\.currentBalance/)
+  assert.match(route, /version: record\.version/)
+  assert.doesNotMatch(route, /currentBalance: Math\.max\(0, .*currentBalance/)
+})
+
+test('bank reconciliation and reversal always update the matching party sub-ledger', () => {
+  const route = readFileSync('src/app/api/bank/route.ts', 'utf8')
+  assert.match(route, /adjustPartyLedger\(tx, 'debtor', sale\.partyName, tenant, transaction\.deposit, 'decrease', 'Customer'\)/)
+  assert.match(route, /adjustPartyLedger\(tx, 'creditor', purchase\.partyName, tenant, transaction\.withdrawal, 'decrease', 'Supplier'\)/)
+  assert.match(route, /adjustPartyLedger\(tx, 'debtor', sale\.partyName, tenant, transaction\.deposit, 'increase', 'Customer'\)/)
+  assert.match(route, /adjustPartyLedger\(tx, 'creditor', purchase\.partyName, tenant, transaction\.withdrawal, 'increase', 'Supplier'\)/)
+})

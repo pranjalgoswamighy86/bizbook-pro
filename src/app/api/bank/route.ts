@@ -65,6 +65,57 @@ async function writeBankAudit(tx: any, access: any, action: 'CREATE' | 'UPDATE' 
   })
 }
 
+/**
+ * Apply a bank settlement to exactly one party sub-ledger row.
+ * Missing, duplicate, or insufficient party balances are accounting conflicts.
+ */
+async function adjustPartyLedger(
+  tx: any,
+  ledger: 'debtor' | 'creditor',
+  partyName: string,
+  tenantId: string,
+  amount: number,
+  direction: 'decrease' | 'increase',
+  partyLabel: 'Customer' | 'Supplier',
+) {
+  const matches = await tx[ledger].findMany({
+    where: { name: partyName, tenantId, isDeleted: false },
+    take: 2,
+  })
+  if (matches.length !== 1) {
+    throw new BankApiError(
+      matches.length === 0
+        ? `${partyLabel} ledger record is missing; reconcile the party ledger before matching this bank transaction`
+        : `Multiple ${partyLabel.toLowerCase()} ledger records match this name; resolve duplicates before bank reconciliation`,
+      409,
+    )
+  }
+  const record = matches[0]
+  const currentBalance = Number(record.currentBalance)
+  const normalizedAmount = Math.round((amount + Number.EPSILON) * 100) / 100
+  if (!Number.isFinite(currentBalance) || !Number.isFinite(normalizedAmount) || normalizedAmount <= 0) {
+    throw new BankApiError(`${partyLabel} ledger contains an invalid balance or settlement amount`, 409)
+  }
+  if (direction === 'decrease' && currentBalance + 0.001 < normalizedAmount) {
+    throw new BankApiError(
+      `${partyLabel} ledger balance ₹${currentBalance.toFixed(2)} is below the bank settlement ₹${normalizedAmount.toFixed(2)}; reconcile the ledger before continuing`,
+      409,
+    )
+  }
+  const delta = direction === 'decrease' ? -normalizedAmount : normalizedAmount
+  const nextBalance = Math.round((currentBalance + delta + Number.EPSILON) * 100) / 100
+  const changed = await tx[ledger].updateMany({
+    where: {
+      id: record.id, tenantId, isDeleted: false,
+      version: record.version, currentBalance: record.currentBalance,
+    },
+    data: { currentBalance: nextBalance, version: { increment: 1 } },
+  })
+  if (changed.count !== 1) {
+    throw new BankApiError(`${partyLabel} balance changed concurrently; refresh and retry bank reconciliation`, 409)
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
@@ -253,14 +304,7 @@ export async function POST(req: NextRequest) {
             },
           })
           if (updated.count !== 1) throw new BankApiError('Sale payment changed concurrently; refresh and retry', 409)
-          const debtor = await tx.debtor.findFirst({ where: { name: sale.partyName, tenantId: tenant, isDeleted: false } })
-          if (debtor) {
-            const balance = await tx.debtor.updateMany({
-              where: { id: debtor.id, tenantId: tenant, isDeleted: false, version: debtor.version, currentBalance: debtor.currentBalance },
-              data: { currentBalance: Math.max(0, debtor.currentBalance - transaction.deposit), version: { increment: 1 } },
-            })
-            if (balance.count !== 1) throw new BankApiError('Customer balance changed concurrently; retry reconciliation', 409)
-          }
+          await adjustPartyLedger(tx, 'debtor', sale.partyName, tenant, transaction.deposit, 'decrease', 'Customer')
           await linkBankTransaction(matchId, undefined)
           await writeBankAudit(tx, access, 'UPDATE', transactionId, transaction.description, { reconciled: true, matchType, matchId, amount: transaction.deposit })
           return { type: 'sale', invoiceNumber: sale.invoiceNumber }
@@ -282,14 +326,7 @@ export async function POST(req: NextRequest) {
           data: { amountPaid: nextPaid, paymentStatus: nextPaid >= Number(purchase.totalAmount) - 1 ? 'PAID' : 'PARTIAL', version: { increment: 1 } },
         })
         if (updated.count !== 1) throw new BankApiError('Purchase payment changed concurrently; refresh and retry', 409)
-        const creditor = await tx.creditor.findFirst({ where: { name: purchase.partyName, tenantId: tenant, isDeleted: false } })
-        if (creditor) {
-          const balance = await tx.creditor.updateMany({
-            where: { id: creditor.id, tenantId: tenant, isDeleted: false, version: creditor.version, currentBalance: creditor.currentBalance },
-            data: { currentBalance: Math.max(0, creditor.currentBalance - transaction.withdrawal), version: { increment: 1 } },
-          })
-          if (balance.count !== 1) throw new BankApiError('Supplier balance changed concurrently; retry reconciliation', 409)
-        }
+        await adjustPartyLedger(tx, 'creditor', purchase.partyName, tenant, transaction.withdrawal, 'decrease', 'Supplier')
         await linkBankTransaction(undefined, matchId)
         await writeBankAudit(tx, access, 'UPDATE', transactionId, transaction.description, { reconciled: true, matchType, matchId, amount: transaction.withdrawal })
         return { type: 'purchase', invoiceNumber: purchase.invoiceNumber }
@@ -324,14 +361,7 @@ export async function POST(req: NextRequest) {
             },
           })
           if (updated.count !== 1) throw new BankApiError('Sale payment changed concurrently; retry unreconciliation', 409)
-          const debtor = await tx.debtor.findFirst({ where: { name: sale.partyName, tenantId: tenant, isDeleted: false } })
-          if (debtor) {
-            const balance = await tx.debtor.updateMany({
-              where: { id: debtor.id, tenantId: tenant, isDeleted: false, version: debtor.version, currentBalance: debtor.currentBalance },
-              data: { currentBalance: debtor.currentBalance + transaction.deposit, version: { increment: 1 } },
-            })
-            if (balance.count !== 1) throw new BankApiError('Customer balance changed concurrently; retry unreconciliation', 409)
-          }
+          await adjustPartyLedger(tx, 'debtor', sale.partyName, tenant, transaction.deposit, 'increase', 'Customer')
         }
 
         if (transaction.matchedPurchaseId) {
@@ -344,14 +374,7 @@ export async function POST(req: NextRequest) {
             data: { amountPaid: Math.max(0, nextPaid), paymentStatus: Math.max(0, nextPaid) <= 0.01 ? 'UNPAID' : (nextPaid >= Number(purchase.totalAmount) - 1 ? 'PAID' : 'PARTIAL'), version: { increment: 1 } },
           })
           if (updated.count !== 1) throw new BankApiError('Purchase payment changed concurrently; retry unreconciliation', 409)
-          const creditor = await tx.creditor.findFirst({ where: { name: purchase.partyName, tenantId: tenant, isDeleted: false } })
-          if (creditor) {
-            const balance = await tx.creditor.updateMany({
-              where: { id: creditor.id, tenantId: tenant, isDeleted: false, version: creditor.version, currentBalance: creditor.currentBalance },
-              data: { currentBalance: creditor.currentBalance + transaction.withdrawal, version: { increment: 1 } },
-            })
-            if (balance.count !== 1) throw new BankApiError('Supplier balance changed concurrently; retry unreconciliation', 409)
-          }
+          await adjustPartyLedger(tx, 'creditor', purchase.partyName, tenant, transaction.withdrawal, 'increase', 'Supplier')
         }
 
         const unlinked = await tx.bankTransaction.updateMany({
