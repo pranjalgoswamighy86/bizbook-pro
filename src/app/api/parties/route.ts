@@ -4,6 +4,7 @@ import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } 
 
 // Helper: sync Party data to Debtor/Creditor models
 async function syncToDebtorCreditor(
+  client: any,
   tenantId: string,
   name: string,
   data: { phone?: string | null; email?: string | null; address?: string | null; gstNumber?: string | null },
@@ -20,7 +21,7 @@ async function syncToDebtorCreditor(
 
   // If CUSTOMER or BOTH → upsert Debtor
   if (type === 'CUSTOMER' || type === 'BOTH') {
-    const existingDebtor = await db.debtor.findFirst({ where: { name, tenantId, isDeleted: false } })
+    const existingDebtor = await client.debtor.findFirst({ where: { name, tenantId, isDeleted: false } })
     if (existingDebtor) {
       const updateData: Record<string, unknown> = { ...syncData }
       if (openingBalance !== undefined) {
@@ -29,9 +30,9 @@ async function syncToDebtorCreditor(
       if (currentBalanceAdjustment !== undefined) {
         updateData.currentBalance = existingDebtor.currentBalance + currentBalanceAdjustment
       }
-      await db.debtor.update({ where: { id: existingDebtor.id, tenantId, isDeleted: false }, data: updateData })
+      await client.debtor.update({ where: { id: existingDebtor.id, tenantId, isDeleted: false }, data: updateData })
     } else {
-      await db.debtor.create({
+      await client.debtor.create({
         data: {
           name,
           tenantId,
@@ -45,7 +46,7 @@ async function syncToDebtorCreditor(
 
   // If SUPPLIER or BOTH → upsert Creditor
   if (type === 'SUPPLIER' || type === 'BOTH') {
-    const existingCreditor = await db.creditor.findFirst({ where: { name, tenantId, isDeleted: false } })
+    const existingCreditor = await client.creditor.findFirst({ where: { name, tenantId, isDeleted: false } })
     if (existingCreditor) {
       const updateData: Record<string, unknown> = { ...syncData }
       if (openingBalance !== undefined) {
@@ -54,9 +55,9 @@ async function syncToDebtorCreditor(
       if (currentBalanceAdjustment !== undefined) {
         updateData.currentBalance = existingCreditor.currentBalance + currentBalanceAdjustment
       }
-      await db.creditor.update({ where: { id: existingCreditor.id, tenantId, isDeleted: false }, data: updateData })
+      await client.creditor.update({ where: { id: existingCreditor.id, tenantId, isDeleted: false }, data: updateData })
     } else {
-      await db.creditor.create({
+      await client.creditor.create({
         data: {
           name,
           tenantId,
@@ -77,51 +78,62 @@ export async function POST(req: NextRequest) {
     // ── CREATE ──────────────────────────────────────────────
     if (action === 'create') {
       const { tenantId, data } = body
-
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
+      if (!data || typeof data !== 'object' || Array.isArray(data) ||
+          typeof data.name !== 'string' || !data.name.trim()) {
+        return NextResponse.json({ error: 'A valid party name is required' }, { status: 400 })
+      }
 
       const openingBalance = data.openingBalance ?? 0
+      if (typeof openingBalance !== 'number' || !Number.isFinite(openingBalance)) {
+        return NextResponse.json({ error: 'A valid opening balance is required' }, { status: 400 })
+      }
+      const partyType = data.type ?? 'BOTH'
+      if (!['CUSTOMER', 'SUPPLIER', 'BOTH'].includes(partyType)) {
+        return NextResponse.json({ error: 'A valid party type is required' }, { status: 400 })
+      }
+
+      const partyData = {
+        name: data.name.trim(),
+        phone: data.phone ?? null,
+        email: data.email ?? null,
+        address: data.address ?? null,
+        gstNumber: data.gstNumber ?? null,
+        panNumber: data.panNumber ?? null,
+        type: partyType,
+        openingBalance,
+        currentBalance: openingBalance,
+        tenantId: access.tenantId,
+      }
 
       try {
-        const party = await db.party.create({
-          data: {
-            name: data.name,
-            phone: data.phone ?? null,
-            email: data.email ?? null,
-            address: data.address ?? null,
-            gstNumber: data.gstNumber ?? null,
-            panNumber: data.panNumber ?? null,
-            type: data.type ?? 'BOTH',
-            openingBalance,
-            currentBalance: openingBalance,
-            tenantId,
-          },
-        })
-
-        // Sync to Debtor/Creditor
-        await syncToDebtorCreditor(
-          tenantId,
-          party.name,
-          { phone: party.phone, email: party.email, address: party.address, gstNumber: party.gstNumber },
-          party.type,
-          openingBalance
-        )
-
+        const party = await db.$transaction(async (tx: any) => {
+          const created = await tx.party.create({ data: partyData })
+          // Party master and its debtor/creditor sub-ledgers must commit together.
+          await syncToDebtorCreditor(
+            tx,
+            access.tenantId,
+            created.name,
+            { phone: created.phone, email: created.email, address: created.address, gstNumber: created.gstNumber },
+            created.type,
+            openingBalance
+          )
+          return created
+        }, { isolationLevel: 'Serializable' })
         return NextResponse.json({ party })
       } catch (error: unknown) {
-        // Handle unique constraint violation (name + tenantId)
-        const prismaError = error as { code?: string; meta?: { target?: string[] } }
+        const prismaError = error as { code?: string }
         if (prismaError.code === 'P2002') {
-          // Return existing party if name+tenantId already exists
           const existing = await db.party.findFirst({
-            where: { name: data.name, tenantId, isDeleted: false },
+            where: { name: partyData.name, tenantId: access.tenantId, isDeleted: false },
           })
           if (existing) {
             return NextResponse.json({ party: existing })
           }
+        }
+        if (prismaError.code === 'P2034') {
+          return NextResponse.json({ error: 'Party was changed concurrently. Refresh and retry.' }, { status: 409 })
         }
         throw error
       }
@@ -206,6 +218,7 @@ export async function POST(req: NextRequest) {
           : undefined
 
       await syncToDebtorCreditor(
+        db,
         current.tenantId,
         party.name,
         {
@@ -419,6 +432,7 @@ export async function POST(req: NextRequest) {
           })
 
           await syncToDebtorCreditor(
+            db,
             scopedTenantId,
             updated.name,
             { phone: updated.phone, email: updated.email, address: updated.address, gstNumber: updated.gstNumber },
@@ -447,6 +461,7 @@ export async function POST(req: NextRequest) {
       })
 
       await syncToDebtorCreditor(
+        db,
         scopedTenantId,
         party.name,
         { phone: party.phone, email: party.email, address: party.address, gstNumber: party.gstNumber },
