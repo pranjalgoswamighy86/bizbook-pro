@@ -18,8 +18,9 @@ test('sales stock deductions and restorations advance inventory versions', () =>
 })
 
 test('production raw-material consumption and finished-stock receipt advance versions', () => {
-  assert.match(production, /currentStock: \{ decrement: deductQty \}, version: \{ increment: 1 \}/)
-  assert.match(production, /currentStock: \{ increment: productionQuantity \},\s*version: \{ increment: 1 \}/)
+  assert.match(production, /currentStock: snapshot\.inventoryItem\.currentStock/)
+  assert.match(production, /currentStock: change\.newStock,[\s\S]*?version: \{ increment: 1 \}/)
+  assert.match(production, /currentStock: finishedItem\.currentStock,[\s\S]*?currentStock: valuation\.finishedStock,[\s\S]*?version: \{ increment: 1 \}/)
 })
 
 test('purchase edits and deletions advance versions for every stock change', () => {
