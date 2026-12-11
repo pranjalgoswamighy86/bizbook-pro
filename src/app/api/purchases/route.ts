@@ -171,8 +171,7 @@ export async function POST(req: NextRequest) {
 
       // ===== AUTO INVENTORY UPDATE: Stock IN on Purchase =====
       const inventoryUpdates: string[] = []
-      try {
-        const items = purItems
+      const items = purItems
         // Load tenant inventory once per purchase, not once per line item.
         // Keep this local snapshot in sync so repeated lines for the same item
         // accumulate stock and newly created items are reused by later lines.
@@ -264,9 +263,6 @@ export async function POST(req: NextRequest) {
             inventoryUpdates.push(`${item.name}: created with ${item.qty} ${item.unit || 'PCS'}`)
           }
         }
-      } catch (invError) {
-        recordWarning('inventory', invError)
-      }
 
       // ===== AUTO PAYABLES UPDATE =====
       // If purchase is not fully paid and party is not Cash, update Creditor
@@ -619,7 +615,6 @@ export async function POST(req: NextRequest) {
         return hsnMatches.length === 1 ? hsnMatches[0] : undefined
       }
       if (oldPurchase && inventoryItemsChanged) {
-        try {
           const oldItems = parsePurchaseItems(oldPurchase.items)
           for (const item of oldItems) {
             if (!item.name || !item.qty || item.qty <= 0) continue
@@ -721,9 +716,6 @@ export async function POST(req: NextRequest) {
               inventoryUpdates.push(`${item.name}: created with ${quantity} ${item.unit || 'PCS'}`)
             }
           }
-        } catch (invError) {
-          recordWarning('inventory', invError)
-        }
       }
 
       // Reconcile both the creditor sub-ledger and Party ledger atomically.
@@ -1197,6 +1189,16 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     console.error('Purchases error:', error)
     const message = error instanceof Error ? error.message : 'Internal server error'
+    if (message.startsWith('PURCHASE_INVALID_INVENTORY_COST:') || message.startsWith('PURCHASE_UPDATE_INVALID_COST:')) {
+      return NextResponse.json({ error: 'Purchase inventory cost must be a finite, non-negative amount.', code: 'INVALID_PURCHASE_INVENTORY_COST' }, { status: 422 })
+    }
+    if (message.startsWith('PURCHASE_STOCK_CONFLICT:')) {
+      return NextResponse.json({ error: message.replace('PURCHASE_STOCK_CONFLICT: ', ''), code: 'PURCHASE_STOCK_CONCURRENCY_CONFLICT' }, { status: 409 })
+    }
+    const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+    if (code === 'P2034') {
+      return NextResponse.json({ error: 'Purchase or inventory changed concurrently. Refresh and retry.', code: 'PURCHASE_STOCK_CONCURRENCY_CONFLICT' }, { status: 409 })
+    }
     return NextResponse.json({ error: message }, { status: 500 })
   }
 }
