@@ -230,7 +230,7 @@ export async function POST(req: NextRequest) {
           const predicate = type === 'out' ? { currentStock: { gte: quantity } } : {}
           const updatedCount = await tx.inventoryItem.updateMany({
             where: { id, tenantId: access.tenantId, isDeleted: false, ...predicate },
-            data: { currentStock: type === 'in' ? { increment: quantity } : { decrement: quantity } },
+            data: { currentStock: type === 'in' ? { increment: quantity } : { decrement: quantity }, version: { increment: 1 } },
           })
           if (updatedCount.count !== 1) {
             if (type === 'out') return { insufficient: true as const, currentStock: item.currentStock }
