@@ -443,6 +443,9 @@ export async function POST(req: NextRequest) {
         if (code === 'PRODUCTION_FINISHED_ITEM_MISSING') {
           return NextResponse.json({ error: 'Finished-product inventory item is missing. Create or repair it before production.' }, { status: 409 })
         }
+        if (code === 'PRODUCTION_INSUFFICIENT_STOCK') {
+          return NextResponse.json({ error: 'Insufficient raw material stock. No inventory was changed.' }, { status: 409 })
+        }
         if (code === 'PRODUCTION_STOCK_CONFLICT' || code.includes('P2034')) {
           return NextResponse.json({ error: 'Inventory changed during production. No stock was changed; please retry.' }, { status: 409 })
         }
