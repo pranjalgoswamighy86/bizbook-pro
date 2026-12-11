@@ -31,3 +31,10 @@ test('purchase weighted-average valuation rejects invalid received costs', () =>
   assert.ok(createBlock.includes('!Number.isFinite(receivedUnitCost) || receivedUnitCost < 0'))
   assert.ok(updateBlock.includes('!Number.isFinite(receivedUnitCost) || receivedUnitCost < 0'))
 })
+
+test('inventory failures abort purchase writes instead of committing a purchase without stock updates', () => {
+  assert.ok(!createBlock.includes("catch (invError)"))
+  assert.ok(!updateBlock.includes("catch (invError)"))
+  assert.ok(createBlock.includes('PURCHASE_STOCK_CONFLICT'))
+  assert.ok(updateBlock.includes('PURCHASE_UPDATE_STOCK_CONFLICT'))
+})
