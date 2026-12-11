@@ -585,7 +585,7 @@ export async function POST(req: NextRequest) {
             }
             const decrement = await tx.inventoryItem.updateMany({
               where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: quantity } },
-              data: { currentStock: { decrement: quantity } },
+              data: { currentStock: { decrement: quantity }, version: { increment: 1 } },
             })
             if (decrement.count !== 1) {
               throw new Error(`PURCHASE_UPDATE_STOCK_CONFLICT: ${item.name}; required ${quantity}; available ${existingItem.currentStock}`)
@@ -614,7 +614,7 @@ export async function POST(req: NextRequest) {
               const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
               const increment = await tx.inventoryItem.updateMany({
                 where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentStock: { increment: quantity }, purchasePrice },
+                data: { currentStock: { increment: quantity }, purchasePrice, version: { increment: 1 } },
               })
               if (increment.count !== 1) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
               existingItem.currentStock += quantity
@@ -934,7 +934,7 @@ export async function POST(req: NextRequest) {
                 isDeleted: false,
                 currentStock: { gte: quantity },
               },
-              data: { currentStock: { decrement: quantity } },
+              data: { currentStock: { decrement: quantity }, version: { increment: 1 } },
             })
             if (decrement.count !== 1) {
               throw new Error(`PURCHASE_DELETE_INSUFFICIENT_STOCK: ${item.name}; required ${quantity}; available ${inventoryItem.currentStock}`)
