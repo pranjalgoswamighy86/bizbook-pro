@@ -19,3 +19,19 @@ test('production refuses BOM inventory references from another tenant or deleted
   assert.match(source, /ingredient\s*=>\s*ingredient\.inventoryItem\.tenantId !== access\.tenantId\s*\|\|\s*ingredient\.inventoryItem\.isDeleted/)
   assert.match(source, /if \(invalidIngredient\) throw new Error\('PRODUCTION_BOM_INVALID_INVENTORY'\)/)
 })
+
+
+test('BOM create and update reject invalid, deleted, or cross-tenant ingredient references', () => {
+  assert.match(source, /async function hasOnlyTenantIngredients\(ingredients: unknown, tenantId: string\)/)
+  assert.match(source, /id: \{ in: uniqueIds \}, tenantId, isDeleted: false/)
+  assert.match(source, /!await hasOnlyTenantIngredients\(data\.ingredients, access\.tenantId\)/)
+  assert.match(source, /!await hasOnlyTenantIngredients\(ingredients, access\.tenantId\)/)
+  assert.match(source, /Every BOM ingredient must have a valid positive quantity and belong to the selected business/)
+})
+
+test('cost calculation refuses legacy cross-tenant or deleted BOM references', () => {
+  const route = source.slice(source.indexOf("if (action === 'get-cost')"))
+  assert.match(route, /tenantId: true, isDeleted: true/)
+  assert.match(route, /ing\.inventoryItem\.tenantId !== access\.tenantId \|\| ing\.inventoryItem\.isDeleted/)
+  assert.match(route, /status: 409/)
+})
