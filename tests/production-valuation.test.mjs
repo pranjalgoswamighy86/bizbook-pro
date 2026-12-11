@@ -49,7 +49,7 @@ test('rejects insufficient stock, invalid quantities and invalid costs', () => {
   assert.throws(() => calculateProductionValuation([
     { inventoryItemId: 'flour', quantityPerUnit: 0, purchasePrice: 10, currentStock: 2 },
   ], 1, { currentStock: 0, purchasePrice: 0 }), /PRODUCTION_VALUATION_INVALID/)
-  assert.throws(() => calculateProductionValuation([], 1, { currentStock: 0, purchasePrice: -1 }), /invalid/)
+  assert.throws(() => calculateProductionValuation([], 1, { currentStock: 0, purchasePrice: -1 }), /PRODUCTION_VALUATION_INVALID/)
 })
 
 test('preserves fractional stock quantities beyond two decimal places', () => {
