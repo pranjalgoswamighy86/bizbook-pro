@@ -15,7 +15,7 @@ test('transfers consumed BOM cost into finished goods using weighted-average cos
   ])
   assert.equal(result.finishedStock, 15)
   assert.equal(result.finishedValue, 500)
-  assert.equal(result.finishedPurchasePrice, 33.33)
+  assert.equal(result.finishedPurchasePrice, 33.333333)
 })
 
 test('aggregates duplicate BOM lines for the same raw material before stock mutation', () => {
@@ -50,4 +50,14 @@ test('rejects insufficient stock, invalid quantities and invalid costs', () => {
     { inventoryItemId: 'flour', quantityPerUnit: 0, purchasePrice: 10, currentStock: 2 },
   ], 1, { currentStock: 0, purchasePrice: 0 }), /invalid/)
   assert.throws(() => calculateProductionValuation([], 1, { currentStock: 0, purchasePrice: -1 }), /invalid/)
+})
+
+test('preserves fractional stock quantities beyond two decimal places', () => {
+  const result = calculateProductionValuation([
+    { inventoryItemId: 'milk', quantityPerUnit: 0.125, purchasePrice: 40, currentStock: 10 },
+  ], 3, { currentStock: 0, purchasePrice: 0 })
+  assert.equal(result.ingredientChanges[0].requiredQuantity, 0.375)
+  assert.equal(result.ingredientChanges[0].newStock, 9.625)
+  assert.equal(result.ingredientChanges[0].newValue, 385)
+  assert.equal(result.finishedValue, 15)
 })
