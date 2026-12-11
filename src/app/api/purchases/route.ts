@@ -1196,7 +1196,7 @@ export async function POST(req: NextRequest) {
         message.startsWith('PURCHASE_UPDATE_STOCK_CONFLICT:') ||
         message.startsWith('PURCHASE_UPDATE_INVENTORY_MISSING:')) {
       return NextResponse.json({
-        error: message.replace(/^PURCHASE_(?:UPDATE_)?(?:STOCK_CONFLICT|INVENTORY_MISSING):\\s*/, ''),
+        error: message.replace(/^PURCHASE_(?:UPDATE_)?(?:STOCK_CONFLICT|INVENTORY_MISSING):\s*/, ''),
         code: 'PURCHASE_STOCK_CONCURRENCY_CONFLICT',
       }, { status: 409 })
     }
