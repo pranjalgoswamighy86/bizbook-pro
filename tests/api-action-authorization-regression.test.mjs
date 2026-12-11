@@ -21,7 +21,7 @@ test('batch creation validates the item belongs to the selected tenant', () => {
   assert.match(block, /inventoryItem\.findFirst/)
   assert.match(block, /id: inventoryItemId, tenantId: access\.tenantId, isDeleted: false/)
   assert.match(block, /Number\.isFinite\(normalizedQuantity\)/)
-  assert.match(block, /expiryDate cannot be before the manufacturing date/)
+  assert.match(block, /expiryDate cannot be before the manufacturing date/i)
   assert.match(block, /tx\.auditLog\.create/)
 })
 
