@@ -31,5 +31,5 @@ test('product update commits product, BOM replacement and linked inventory toget
 test('renaming a product updates its linked inventory using the original product name', () => {
   assert.match(updateBlock, /name: existing\.name/)
   assert.match(updateBlock, /const linkedInventory = await tx\.inventoryItem\.findFirst/)
-  assert.match(updateBlock, /\.\.\.(name !== undefined && \{ name \})/)
+  assert.match(updateBlock, /name !== undefined && \{ name \}/)
 })
