@@ -26,7 +26,7 @@ test('production raw-material consumption and finished-stock receipt advance ver
 
 test('purchase edits and deletions advance versions for every stock change', () => {
   assert.equal((purchases.match(/currentStock: \{ decrement: quantity \}, version: \{ increment: 1 \}/g) || []).length, 2)
-  assert.match(purchases, /currentStock: \\{ increment: quantity \\},[\\s\\S]*?purchasePrice,[\\s\\S]*?value: roundTo2\\(newStock \\* purchasePrice\\),[\\s\\S]*?version: \\{ increment: 1 \\}/)
+  assert.match(purchases, /currentStock: \{ increment: quantity \},\s*purchasePrice,\s*value: roundTo2\(newStock \* purchasePrice\),\s*version: \{ increment: 1 \}/)
 })
 
 test('manual stock adjustments advance inventory version', () => {
