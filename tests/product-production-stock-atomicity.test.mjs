@@ -17,8 +17,11 @@ test('BOM production validates a finite positive quantity and tenant-owned produ
 test('BOM production deducts raw materials with conditional tenant-scoped atomic updates', () => {
   assert.match(block, /db\.\$transaction\(async \(tx\)/)
   assert.match(block, /isolationLevel: 'Serializable'/)
-  assert.match(block, /currentStock: \{ gte: deductQty \}/)
-  assert.match(block, /currentStock: \{ decrement: deductQty \}/)
+  assert.match(block, /currentStock: snapshot\.inventoryItem\.currentStock/)
+  assert.match(block, /purchasePrice: snapshot\.inventoryItem\.purchasePrice/)
+  assert.match(block, /version: snapshot\.inventoryItem\.version/)
+  assert.match(block, /currentStock: change\.newStock/)
+  assert.match(block, /version: \{ increment: 1 \}/)
   assert.match(block, /tenantId: access\.tenantId/)
   assert.match(block, /PRODUCTION_STOCK_CONFLICT/)
 })
@@ -26,7 +29,8 @@ test('BOM production deducts raw materials with conditional tenant-scoped atomic
 test('BOM production rolls back if finished-product inventory is missing or concurrent', () => {
   assert.match(block, /PRODUCTION_FINISHED_ITEM_MISSING/)
   assert.match(block, /currentStock: finishedItem\.currentStock/)
-  assert.match(block, /currentStock: \{ increment: productionQuantity \}/)
+  assert.match(block, /currentStock: valuation\.finishedStock/)
+  assert.match(block, /purchasePrice: valuation\.finishedPurchasePrice/)
   assert.match(block, /finishedStock\.count !== 1/)
   assert.match(block, /No stock was changed; please retry/)
 })
