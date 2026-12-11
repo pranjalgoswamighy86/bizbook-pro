@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
       // staffId + the caller's own tenantId, polluting another tenant's
       // attendance data. Now requires auth + scopes the staff lookup by
       // tenantId so you can only check in your own tenant's staff.
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
       const { staffId, date, checkInTime, method } = body
@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
       // v6.30.3: SECURITY FIX — was missing auth entirely. Now requires auth
       // and scopes the check-in lookup by tenantId so you can't check out
       // another tenant's staff.
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
       const { staffId, date, checkOutTime, method } = body
@@ -146,7 +146,7 @@ export async function POST(req: NextRequest) {
     // Update an attendance record (manual correction)
     if (action === 'update') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
