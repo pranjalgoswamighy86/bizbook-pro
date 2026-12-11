@@ -21,6 +21,8 @@ export interface ProductionValuation {
 }
 
 const roundMoney = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100
+const roundQuantity = (value: number): number => Math.round((value + Number.EPSILON) * 1_000_000) / 1_000_000
+const roundUnitCost = (value: number): number => Math.round((value + Number.EPSILON) * 1_000_000) / 1_000_000
 
 /**
  * Transfers the BOM's consumed raw-material cost into finished-goods stock.
@@ -70,7 +72,7 @@ export function calculateProductionValuation(
     if (!Number.isFinite(item.required) || item.required > item.currentStock) {
       throw new Error('PRODUCTION_INSUFFICIENT_STOCK')
     }
-    const newStock = roundMoney(item.currentStock - item.required)
+    const newStock = roundQuantity(item.currentStock - item.required)
     const lineCost = roundMoney(item.required * item.purchasePrice)
     totalProductionCost = roundMoney(totalProductionCost + lineCost)
     ingredientChanges.push({
@@ -81,10 +83,10 @@ export function calculateProductionValuation(
     })
   }
 
-  const finishedStock = roundMoney(finished.currentStock + productionQuantity)
+  const finishedStock = roundQuantity(finished.currentStock + productionQuantity)
   const existingFinishedValue = roundMoney(finished.currentStock * finished.purchasePrice)
   const finishedValue = roundMoney(existingFinishedValue + totalProductionCost)
-  const finishedPurchasePrice = finishedStock > 0 ? roundMoney(finishedValue / finishedStock) : 0
+  const finishedPurchasePrice = finishedStock > 0 ? roundUnitCost(finishedValue / finishedStock) : 0
 
   return {
     ingredientChanges,
