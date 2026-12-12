@@ -39,3 +39,13 @@ test('purchase update stock conflicts roll back and return conflict response', (
   assert.ok(block.includes('status: 409'))
   assert.ok(block.includes("isolationLevel: 'Serializable'"))
 })
+
+test('purchase inventory change detection compares discount and goods/service type symmetrically', () => {
+  const comparisonStart = block.indexOf('const inventoryItemsChanged')
+  const comparisonEnd = block.indexOf('const inventoryUpdates', comparisonStart)
+  const comparison = block.slice(comparisonStart, comparisonEnd)
+  assert.equal(comparison.split('discount: roundTo2(sanitize(item?.discount))').length - 1, 2)
+  assert.equal(comparison.split('saleItemType: String(item?.saleItemType').length - 1, 2)
+  assert.ok(comparison.includes('discount: roundTo2(sanitize(item?.discount))'))
+  assert.ok(comparison.includes("saleItemType: String(item?.saleItemType || '').trim().toUpperCase()"))
+})

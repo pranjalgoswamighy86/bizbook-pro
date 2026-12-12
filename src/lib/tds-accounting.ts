@@ -149,3 +149,21 @@ export async function applyTdsSupplierSettlement(tx: any, tenantId: string, part
     if (changed.count !== 1) throw new Error('TDS_SUBLEDGER_CONFLICT')
   }
 }
+
+// PostgreSQL can abort Serializable transactions under concurrent ledger activity
+// (Prisma P2034). Retry the entire callback only after rollback; never retry
+// domain conflicts or partially commit accounting work.
+export async function runTdsSerializableTransaction<T>(
+  client: { $transaction: (work: (tx: any) => Promise<T>, options: { isolationLevel: 'Serializable' }) => Promise<T> },
+  work: (tx: any) => Promise<T>,
+  maxAttempts = 3,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await client.$transaction(work, { isolationLevel: 'Serializable' })
+    } catch (error: any) {
+      if (error?.code !== 'P2034' || attempt >= maxAttempts) throw error
+      await new Promise(resolve => setTimeout(resolve, 20 * attempt))
+    }
+  }
+}
