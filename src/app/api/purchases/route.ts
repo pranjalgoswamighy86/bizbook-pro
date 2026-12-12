@@ -614,11 +614,15 @@ export async function POST(req: NextRequest) {
         return parsed
       }
       if (Array.isArray(data.items)) data.items = JSON.stringify(data.items)
+      // Compare every field that affects physical stock or its moving-average
+      // valuation. Keep both snapshots structurally identical: discount changes
+      // alter received unit cost, while saleItemType changes goods/service handling.
       const inventoryItemsChanged = data.items !== undefined
         && JSON.stringify(parsePurchaseItems(oldPurchase.items).map((item) => ({
           name: String(item?.name || '').trim().toLowerCase(),
           qty: roundTo2(sanitize(item?.qty)),
           rate: roundTo2(sanitize(item?.rate)),
+          discount: roundTo2(sanitize(item?.discount)),
           saleItemType: String(item?.saleItemType || '').trim().toUpperCase(),
           hsn: String(item?.hsn || '').trim(),
           unit: String(item?.unit || 'PCS').trim().toUpperCase(),
@@ -626,6 +630,8 @@ export async function POST(req: NextRequest) {
           name: String(item?.name || '').trim().toLowerCase(),
           qty: roundTo2(sanitize(item?.qty)),
           rate: roundTo2(sanitize(item?.rate)),
+          discount: roundTo2(sanitize(item?.discount)),
+          saleItemType: String(item?.saleItemType || '').trim().toUpperCase(),
           hsn: String(item?.hsn || '').trim(),
           unit: String(item?.unit || 'PCS').trim().toUpperCase(),
         })))
