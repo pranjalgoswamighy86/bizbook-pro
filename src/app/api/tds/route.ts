@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
           where: { id: created.id },
           data: { currentJournalEntryId: journal.id },
         })
-      }, { isolationLevel: 'Serializable' })
+      })
       return NextResponse.json({ record, journalEntryPosted: true })
     }
 
@@ -104,7 +104,7 @@ export async function POST(req: NextRequest) {
         const journal = await postTdsJournal(tx, access.tenantId, access.userId, updated)
         await applyTdsSupplierSettlement(tx, access.tenantId, updated.partyName, updated.amount)
         return tx.tDSRecord.update({ where: { id: updated.id }, data: { currentJournalEntryId: journal.id } })
-      }, { isolationLevel: 'Serializable' })
+      })
       return NextResponse.json({ record })
     }
 
@@ -124,7 +124,7 @@ export async function POST(req: NextRequest) {
           data: { isDeleted: true, deletedAt: new Date(), version: { increment: 1 } },
         })
         if (archived.count !== 1) throw new Error('TDS_CONFLICT')
-      }, { isolationLevel: 'Serializable' })
+      })
       return NextResponse.json({ success: true })
     }
 
