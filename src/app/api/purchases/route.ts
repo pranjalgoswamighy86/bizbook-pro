@@ -178,6 +178,8 @@ export async function POST(req: NextRequest) {
         const allItems = await tx.inventoryItem.findMany({ where: { tenantId, isDeleted: false } })
         for (const item of items) {
           if (!item.name || !item.qty || item.qty <= 0) continue
+          // Service lines are expenses, not stock receipts.
+          if (item.saleItemType === 'SERVICE') continue
 
           // Match an exact item name first. HSN is only a fallback because
           // multiple products can legitimately share the same HSN classification.
@@ -187,6 +189,7 @@ export async function POST(req: NextRequest) {
           const existingItem = exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)
 
           if (existingItem) {
+            if (existingItem.itemType === 'SERVICE') continue
             // Use moving weighted-average cost. A new receipt must not reprice
             // the entire pre-existing balance at the latest supplier rate.
             const receivedQuantity = Number(item.qty || 0)
@@ -592,6 +595,7 @@ export async function POST(req: NextRequest) {
           name: String(item?.name || '').trim().toLowerCase(),
           qty: roundTo2(sanitize(item?.qty)),
           rate: roundTo2(sanitize(item?.rate)),
+          saleItemType: String(item?.saleItemType || '').trim().toUpperCase(),
           hsn: String(item?.hsn || '').trim(),
           unit: String(item?.unit || 'PCS').trim().toUpperCase(),
         }))) !== JSON.stringify(parsePurchaseItems(data.items).map((item) => ({
@@ -617,7 +621,7 @@ export async function POST(req: NextRequest) {
       if (oldPurchase && inventoryItemsChanged) {
           const oldItems = parsePurchaseItems(oldPurchase.items)
           for (const item of oldItems) {
-            if (!item.name || !item.qty || item.qty <= 0) continue
+            if (!item.name || !item.qty || item.qty <= 0 || item.saleItemType === 'SERVICE') continue
             const quantity = Number(item.qty)
             if (!Number.isFinite(quantity) || quantity <= 0) {
               throw new Error(`PURCHASE_UPDATE_INVALID_QUANTITY: ${item.name}`)
@@ -626,6 +630,7 @@ export async function POST(req: NextRequest) {
             if (!existingItem) {
               throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
             }
+            if (existingItem.itemType === 'SERVICE') continue
             const decrement = await tx.inventoryItem.updateMany({
               where: {
                 id: existingItem.id,
@@ -661,6 +666,7 @@ export async function POST(req: NextRequest) {
               throw new Error(`PURCHASE_UPDATE_INVALID_QUANTITY: ${item.name}`)
             }
             const existingItem = findPurchaseInventoryItem(item)
+            if (existingItem?.itemType === 'SERVICE') continue
             if (existingItem) {
               // Recalculate moving weighted-average cost from the remaining balance
               // and this replacement receipt; do not overwrite all units at latest rate.
