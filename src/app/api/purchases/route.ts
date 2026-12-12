@@ -346,7 +346,7 @@ export async function POST(req: NextRequest) {
       }
 
       // ===== AUTO-POST JOURNAL ENTRY (Double-Entry) =====
-      try {
+      {
         const accounts = await tx.account.findMany({ where: { tenantId } })
         const findAccount = (code: string) => accounts.find(a => a.accountCode === code)
 
@@ -443,9 +443,6 @@ export async function POST(req: NextRequest) {
             }
           })
         }
-      } catch (jeError) {
-        recordWarning('journal-entry', jeError)
-      }
 
       // v4.159: Create Payment record if amountPaid > 0 (was missing — broke cash flow tracking)
       if (data.amountPaid && data.amountPaid > 0) {
