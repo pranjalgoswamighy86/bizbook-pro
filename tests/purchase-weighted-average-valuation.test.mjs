@@ -69,3 +69,19 @@ test('purchase create rolls back when payment-register creation fails', () => {
   assert.ok(!paymentBlock.includes('catch (payErr)'))
   assert.ok(!paymentBlock.includes("recordWarning('payment'"))
 })
+
+
+test('purchase create rolls back when supplier creditor or party balance synchronization fails', () => {
+  const payableStart = createBlock.indexOf('// ===== AUTO PAYABLES UPDATE =====')
+  const partyStart = createBlock.indexOf('// ===== AUTO PARTY GET-OR-CREATE =====', payableStart)
+  const journalStart = createBlock.indexOf('// ===== AUTO-POST JOURNAL ENTRY (Double-Entry) =====', partyStart)
+  const payableBlock = createBlock.slice(payableStart, journalStart)
+  assert.ok(payableBlock.includes('await tx.creditor.updateMany'))
+  assert.ok(payableBlock.includes('await tx.creditor.create'))
+  assert.ok(payableBlock.includes('await tx.party.updateMany'))
+  assert.ok(payableBlock.includes('await tx.party.create'))
+  assert.ok(!payableBlock.includes('catch (payableError)'))
+  assert.ok(!payableBlock.includes('catch (partyError)'))
+  assert.ok(!payableBlock.includes("recordWarning('payables'"))
+  assert.ok(!payableBlock.includes("recordWarning('party'"))
+})
