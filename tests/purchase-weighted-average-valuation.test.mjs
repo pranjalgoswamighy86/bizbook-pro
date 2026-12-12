@@ -38,3 +38,13 @@ test('inventory failures abort purchase writes instead of committing a purchase 
   assert.ok(createBlock.includes('PURCHASE_STOCK_CONFLICT'))
   assert.ok(updateBlock.includes('PURCHASE_UPDATE_STOCK_CONFLICT'))
 })
+
+
+test('purchase stock receipt and reversal exclude service-classified lines', () => {
+  const createLoop = createBlock.slice(createBlock.indexOf('for (const item of items)'))
+  assert.ok(createLoop.includes("if (item.saleItemType === 'SERVICE') continue"))
+  assert.ok(createLoop.includes("if (existingItem.itemType === 'SERVICE') continue"))
+  assert.ok(updateBlock.includes("item.saleItemType === 'SERVICE'"))
+  assert.ok(updateBlock.includes("existingItem.itemType === 'SERVICE'"))
+  assert.ok(updateBlock.includes("saleItemType: String(item?.saleItemType || '').trim().toUpperCase()"))
+})
