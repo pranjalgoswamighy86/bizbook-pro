@@ -408,6 +408,7 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
           const inventoryUpdates: string[] = []
           for (const item of items) {
             if (!item.name || !item.qty || item.qty <= 0) continue
+            if (item.saleItemType === 'SERVICE') continue
             const netUnitCost = getPurchaseLineUnitCost(Number(item.qty), Number(item.rate || 0), Number(item.discount || 0))
 
             // Prefer an exact product-name match. HSN is only a fallback when
@@ -427,9 +428,11 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
               existingItem = hsnMatches[0]
             }
 
+            if (existingItem?.itemType === 'SERVICE') continue
             if (existingItem) {
               const newStock = existingItem.currentStock + item.qty
-              const weightedValue = (existingItem.currentStock * existingItem.purchasePrice) + (item.qty * netUnitCost)
+              const receivedUnitCost = Number(item.rate || 0) > 0 ? netUnitCost : existingItem.purchasePrice
+              const weightedValue = (existingItem.currentStock * existingItem.purchasePrice) + (item.qty * receivedUnitCost)
               const purchasePrice = roundTo2(weightedValue / newStock)
               const stockUpdate = await tx.inventoryItem.updateMany({
                 where: {
