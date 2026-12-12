@@ -75,42 +75,71 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'create') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
-      const { inventoryItemId, batchNumber, manufacturingDate, expiryDate, quantity, supplier, notes } = body.data
-      const batch = await db.batch.create({
-        data: {
-          tenantId,
-          inventoryItemId,
-          batchNumber,
-          manufacturingDate: manufacturingDate ? new Date(manufacturingDate) : null,
-          expiryDate: expiryDate ? new Date(expiryDate) : null,
-          quantity: parseFloat(quantity) || 0,
-          supplier: supplier || null,
-          notes: notes || null,
-        },
-        include: { inventoryItem: { select: { name: true } } },
+      const rawData = body.data
+      if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+        return NextResponse.json({ error: 'Invalid batch data' }, { status: 400 })
+      }
+      const { inventoryItemId, batchNumber, manufacturingDate, expiryDate, quantity, supplier, notes } = rawData
+      if (typeof inventoryItemId !== 'string' || !inventoryItemId.trim() || typeof batchNumber !== 'string' || !batchNumber.trim()) {
+        return NextResponse.json({ error: 'An inventory item and batch number are required.' }, { status: 400 })
+      }
+
+      const normalizedQuantity = Number(quantity ?? 0)
+      if (!Number.isFinite(normalizedQuantity) || normalizedQuantity < 0) {
+        return NextResponse.json({ error: 'Batch quantity must be a valid non-negative number.' }, { status: 422 })
+      }
+      const normalizedManufacturingDate = manufacturingDate ? new Date(manufacturingDate) : null
+      const normalizedExpiryDate = expiryDate ? new Date(expiryDate) : null
+      if ((normalizedManufacturingDate && Number.isNaN(normalizedManufacturingDate.getTime())) ||
+          (normalizedExpiryDate && Number.isNaN(normalizedExpiryDate.getTime()))) {
+        return NextResponse.json({ error: 'Batch dates must be valid dates.' }, { status: 422 })
+      }
+      if (normalizedManufacturingDate && normalizedExpiryDate && normalizedExpiryDate < normalizedManufacturingDate) {
+        return NextResponse.json({ error: 'Expiry date cannot be before the manufacturing date.' }, { status: 422 })
+      }
+
+      const inventoryItem = await db.inventoryItem.findFirst({
+        where: { id: inventoryItemId, tenantId: access.tenantId, isDeleted: false },
+        select: { id: true },
       })
+      if (!inventoryItem) return NextResponse.json({ error: 'Inventory item not found' }, { status: 404 })
 
-      // Audit log
-      await db.auditLog.create({
-        data: {
-          tenantId,
-          userId: body.userId || null,
-          userName: body.userName || null,
-          action: 'CREATE',
-          entityType: 'Batch',
-          entityId: batch.id,
-          entityName: `${batch.inventoryItem.name} - ${batchNumber}`,
-          changes: JSON.stringify({ batchNumber, quantity, expiryDate }),
-        },
+      const batch = await db.$transaction(async (tx) => {
+        const created = await tx.batch.create({
+          data: {
+            tenantId: access.tenantId,
+            inventoryItemId,
+            batchNumber: batchNumber.trim(),
+            manufacturingDate: normalizedManufacturingDate,
+            expiryDate: normalizedExpiryDate,
+            quantity: normalizedQuantity,
+            supplier: supplier || null,
+            notes: notes || null,
+          },
+          include: { inventoryItem: { select: { name: true } } },
+        })
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user.name,
+            action: 'CREATE',
+            entityType: 'Batch',
+            entityId: created.id,
+            entityName: created.inventoryItem.name + ' - ' + created.batchNumber,
+            changes: JSON.stringify({ batchNumber: created.batchNumber, quantity: normalizedQuantity, expiryDate: normalizedExpiryDate }),
+          },
+        })
+        return created
       })
 
       return NextResponse.json({ batch })
     }
+
+
 
     if (action === 'update') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
@@ -134,7 +163,13 @@ export async function POST(req: NextRequest) {
       if (data.batchNumber !== undefined) updateData.batchNumber = data.batchNumber
       if (data.manufacturingDate !== undefined) updateData.manufacturingDate = data.manufacturingDate ? new Date(data.manufacturingDate) : null
       if (data.expiryDate !== undefined) updateData.expiryDate = data.expiryDate ? new Date(data.expiryDate) : null
-      if (data.quantity !== undefined) updateData.quantity = parseFloat(data.quantity) || 0
+      if (data.quantity !== undefined) {
+        const quantity = Number(data.quantity)
+        if (!Number.isFinite(quantity) || quantity < 0) {
+          return NextResponse.json({ error: 'Batch quantity must be a valid non-negative number.' }, { status: 422 })
+        }
+        updateData.quantity = quantity
+      }
       if (data.supplier !== undefined) updateData.supplier = data.supplier
       if (data.notes !== undefined) updateData.notes = data.notes
       if (data.isActive !== undefined) updateData.isActive = data.isActive
@@ -201,8 +236,11 @@ export async function POST(req: NextRequest) {
 
     // Get inventory items for dropdown
     if (action === 'inventory-items') {
+      const access = await requireAuthAndTenant(req, tenantId)
+      if (access instanceof NextResponse) return access
+
       const items = await db.inventoryItem.findMany({
-        where: { tenantId, isDeleted: false },
+        where: { tenantId: access.tenantId, isDeleted: false },
         select: { id: true, name: true, sku: true, unit: true },
         orderBy: { name: 'asc' },
       })
