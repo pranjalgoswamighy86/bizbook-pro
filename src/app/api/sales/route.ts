@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
 import { assertJEBalance } from '@/lib/je-balance'
+import { findInvalidStockTrackedLines } from '@/lib/stock-line-validation'
 // ---- SECURITY PATCH v1 imports ----
 import { requireAuthAndTenant, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 // v4.155: Auto Excel backup after every sale create/update/delete
@@ -143,6 +144,14 @@ export async function POST(req: NextRequest) {
           error: `Negative values are not allowed in sales. The following fields have negative values: ${negativeFields.join(', ')}. Per GST law, if you need to reverse a sale, issue a Credit Note instead of entering negative values.`,
           fields: negativeFields,
           code: 'NEGATIVE_VALUE_NOT_ALLOWED',
+        }, { status: 422 })
+      }
+      const invalidStockLines = findInvalidStockTrackedLines(saleItems)
+      if (invalidStockLines.length > 0) {
+        return NextResponse.json({
+          error: `Stock-tracked sale lines require an item name and a positive quantity. Invalid rows: ${invalidStockLines.map(line => line.row).join(', ')}.`,
+          fields: invalidStockLines,
+          code: 'INVALID_SALE_STOCK_QUANTITY',
         }, { status: 422 })
       }
       data.createdBy = access.userId  // ← use authenticated user, not body

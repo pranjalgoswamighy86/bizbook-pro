@@ -3,6 +3,7 @@ import { db } from '@/lib/db-soft-delete'
 import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
 import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
 import { assertJEBalance } from '@/lib/je-balance'
+import { findInvalidStockTrackedLines } from '@/lib/stock-line-validation'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 // v4.155: Auto Excel backup after every purchase create/update/delete
 import { triggerAutoBackup } from '@/lib/auto-backup'
@@ -102,6 +103,14 @@ export async function POST(req: NextRequest) {
           error: `Negative values are not allowed in purchases. Fields: ${negFields.join(', ')}. Use a Debit Note to reverse a purchase instead of negative values.`,
           fields: negFields,
           code: 'NEGATIVE_VALUE_NOT_ALLOWED',
+        }, { status: 422 })
+      }
+      const invalidStockLines = findInvalidStockTrackedLines(purItems)
+      if (invalidStockLines.length > 0) {
+        return NextResponse.json({
+          error: `Stock-tracked purchase lines require an item name and a positive quantity. Invalid rows: ${invalidStockLines.map(line => line.row).join(', ')}.`,
+          fields: invalidStockLines,
+          code: 'INVALID_PURCHASE_STOCK_QUANTITY',
         }, { status: 422 })
       }
       // Ensure empty strings for optional fields become null
@@ -553,6 +562,34 @@ export async function POST(req: NextRequest) {
           ? 'UNPAID'
           : (effectiveTotalAmount > 0 && effectiveAmountPaid >= effectiveTotalAmount - 0.01 ? 'PAID' : 'PARTIAL')
         if (data.paymentStatus === 'PAID') data.amountPaid = effectiveTotalAmount
+      }
+
+      // Validate replacement purchase lines before reversing or reposting any side effects.
+      if (data.items !== undefined) {
+        let parsedItems: unknown
+        try {
+          parsedItems = typeof data.items === 'string' ? JSON.parse(data.items) : data.items
+        } catch {
+          return NextResponse.json({ error: 'Purchase items must contain valid JSON.', code: 'INVALID_PURCHASE_ITEMS' }, { status: 422 })
+        }
+        if (!Array.isArray(parsedItems)) {
+          return NextResponse.json({ error: 'Purchase items must be an array.', code: 'INVALID_PURCHASE_ITEMS' }, { status: 422 })
+        }
+        for (let index = 0; index < parsedItems.length; index++) {
+          const item = parsedItems[index]
+          if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            return NextResponse.json({ error: `Invalid purchase item at row ${index + 1}.`, code: 'INVALID_PURCHASE_ITEM', index }, { status: 422 })
+          }
+        }
+        const invalidStockLines = findInvalidStockTrackedLines(parsedItems)
+        if (invalidStockLines.length > 0) {
+          return NextResponse.json({
+            error: `Stock-tracked purchase lines require an item name and a positive quantity. Invalid rows: ${invalidStockLines.map(line => line.row).join(', ')}.`,
+            fields: invalidStockLines,
+            code: 'INVALID_PURCHASE_STOCK_QUANTITY',
+          }, { status: 422 })
+        }
+        data.items = JSON.stringify(parsedItems)
       }
 
       let updateResult: { purchase: any; inventoryUpdates: string[] }
