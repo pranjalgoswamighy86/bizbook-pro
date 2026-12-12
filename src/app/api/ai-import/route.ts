@@ -3,6 +3,7 @@ import { db } from '@/lib/db-soft-delete'
 import { analyzeWithAI } from '@/lib/multi-ai'
 import { requireAuthAndTenant, requireAuthAndRole } from '@/lib/api-helpers'
 import { postSaleJE, postPurchaseJE, postExpenseJE } from '@/lib/gl-posting'
+import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
 import { roundTo2 } from '@/lib/gst-utils'
 import { chunkSpreadsheetRows, mergeSpreadsheetImportData, reconcileSourceRows, reconcileImportedRecordSources, type SourceRowResult, type SpreadsheetBatch } from '@/lib/ai-import-chunking'
 import { isLikelyScannedPdf, preparePdfText, MAX_PDF_IMPORT_PAGES, MAX_PDF_IMPORT_TEXT_CHARS } from '@/lib/pdf-import-policy'
@@ -1058,6 +1059,7 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
     if (!item.name || !item.qty || Number(item.qty) <= 0) continue
     const qty = Number(item.qty)
     const rate = Number(item.rate || 0)
+    const netUnitCost = getPurchaseLineUnitCost(qty, rate, Number(item.discount || 0))
     // Match the live purchase route: prefer an exact item name. Use HSN
     // only as a fallback when it identifies exactly one inventory item;
     // multiple products can legitimately share the same HSN classification.
@@ -1076,7 +1078,8 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
       // is still current. Concurrent purchase/sale writes cause this record to
       // fail and roll back instead of overwriting a newer stock quantity.
       const newStock = existingItem.currentStock + qty
-      const effPrice = rate > 0 ? rate : existingItem.purchasePrice
+      const weightedValue = (existingItem.currentStock * existingItem.purchasePrice) + (qty * netUnitCost)
+      const effPrice = roundTo2(weightedValue / newStock)
       const changed = await tx.inventoryItem.updateMany({
         where: {
           id: existingItem.id,
@@ -1090,7 +1093,7 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
           currentStock: newStock,
           value: roundTo2(newStock * effPrice),
           version: { increment: 1 },
-          ...(rate > 0 ? { purchasePrice: rate } : {}),
+          purchasePrice: effPrice,
           ...(item.hsn && !existingItem.hsnCode ? { hsnCode: item.hsn } : {}),
           ...(item.category && !existingItem.category ? { category: item.category } : {}),
         },
@@ -1111,14 +1114,14 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
           // the same conservative default instead of silently marking stock
           // purchases as finished goods.
           itemType: 'RAW_MATERIAL',
-          purchasePrice: rate,
+          purchasePrice: roundTo2(netUnitCost),
           salePrice: roundTo2(Number(item.salePrice || 0)),
           mrp: item.mrp || null,
           openingStock: 0,
           currentStock: qty,
           minStock: 0,
           gstRate: Array.isArray(item.taxes) && item.taxes.length > 0 ? Number(item.taxes[0].percent || 0) : Number(item.gstPercent || 0),
-          value: roundTo2(qty * rate),
+          value: roundTo2(qty * roundTo2(netUnitCost)),
         },
       })
     }
