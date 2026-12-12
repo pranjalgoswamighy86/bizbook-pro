@@ -447,21 +447,17 @@ export async function POST(req: NextRequest) {
 
       // v4.159: Create Payment record if amountPaid > 0 (was missing — broke cash flow tracking)
       if (data.amountPaid && data.amountPaid > 0) {
-        try {
-          await tx.payment.create({
-            data: {
-              date: purchase.date,
-              partyName: purchase.partyName,
-              amount: roundTo2(data.amountPaid),
-              paymentMode: data.paymentMode || 'BANK',
-              reference: purchase.invoiceNumber,
-              notes: `Payment for purchase ${purchase.invoiceNumber}`,
-              tenantId,
-            },
-          })
-        } catch (payErr) {
-          recordWarning('payment', payErr)
-        }
+        await tx.payment.create({
+          data: {
+            date: purchase.date,
+            partyName: purchase.partyName,
+            amount: roundTo2(data.amountPaid),
+            paymentMode: data.paymentMode || 'BANK',
+            reference: purchase.invoiceNumber,
+            notes: `Payment for purchase ${purchase.invoiceNumber}`,
+            tenantId,
+          },
+        })
       }
 
       // Audit log participates in the same transaction; failure rolls back all purchase side effects.
