@@ -440,42 +440,19 @@ async function runRemediation(tenantId: string, userId: string, userName: string
     }
   }
 
-  // Fix unbalanced Journal Entries: add an adjusting line to balance
+  // Unbalanced posted entries are never auto-balanced with a plug account.
+  // The difference may represent a missing source posting, a wrong account, or
+  // a material accounting error; only source-level investigation can determine
+  // the correct correction. Preserve the immutable ledger and report for review.
+  const manualReview: string[] = []
   if (byTable.JournalEntry) {
     for (const d of byTable.JournalEntry) {
-      await db.$transaction(async (tx) => {
-        const je = await tx.journalEntry.findUnique({
-          where: { id: d.id, tenantId },
-          include: { lines: true },
-        })
-        if (!je) return
-        const totalDebits = roundTo2(je.lines.reduce((s, l) => s + (l.debit || 0), 0))
-        const totalCredits = roundTo2(je.lines.reduce((s, l) => s + (l.credit || 0), 0))
-        const diff = roundTo2(totalDebits - totalCredits)
-        if (Math.abs(diff) <= TOLERANCE) return
-
-        // Add an adjusting line to a rounding/clearing account
-        // If debits > credits, credit the diff; if credits > debits, debit the diff
-        let clearingAccount = await tx.account.findFirst({
-          where: { accountCode: '59999', tenantId },
-        })
-        if (!clearingAccount) {
-          clearingAccount = await tx.account.create({
-            data: { accountCode: '59999', name: 'Rounding Adjustment', type: 'Expense', tenantId, isActive: true },
-          })
-        }
-        await tx.journalEntryLine.create({
-          data: {
-            entryId: d.id,
-            accountId: clearingAccount.id,
-            debit: diff > 0 ? 0 : Math.abs(diff),
-            credit: diff > 0 ? diff : 0,
-            description: `Auto-adjustment to balance JE ${je.reference || d.id.slice(0, 8)}`,
-          },
-        })
-        fixed++
-        fixes.push(`JE ${je.reference || d.id.slice(0, 8)}: added adjusting line for ₹${Math.abs(diff)}`)
+      const je = await db.journalEntry.findFirst({
+        where: { id: d.id, tenantId, isPosted: true },
+        select: { id: true, reference: true },
       })
+      if (!je) continue
+      manualReview.push(`JournalEntry ${je.reference || je.id}: debit/credit imbalance ${roundTo2(d.difference)} requires source-level review; no ledger line was changed.`)
     }
   }
 
@@ -485,14 +462,16 @@ async function runRemediation(tenantId: string, userId: string, userName: string
     entityType: 'Reconciliation',
     entityId: 'remediate',
     entityName: `Database remediation: ${fixed} records fixed`,
-    changes: { fixedCount: fixed, fixes: fixes.slice(0, 50) },
+    changes: { fixedCount: fixed, fixes: fixes.slice(0, 50), manualReviewRequired: manualReview.length, manualReview: manualReview.slice(0, 50) },
   }).catch(() => {})
 
   return NextResponse.json({
     success: true,
-    message: `Remediation complete. ${fixed} records fixed across ${Object.keys(byTable).length} tables.`,
+    message: `Remediation complete. ${fixed} records fixed. ${manualReview.length} journal entries require source-level review and were not auto-adjusted.`,
     fixed,
     fixes: fixes.slice(0, 50), // return first 50 fixes
+    manualReviewRequired: manualReview.length,
+    manualReview: manualReview.slice(0, 50)
   })
 }
 

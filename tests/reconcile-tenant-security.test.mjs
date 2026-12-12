@@ -10,7 +10,18 @@ test('reconciliation remediation fetches and updates records tenant-scoped and a
     assert.ok(route.includes(`where: { id: d.id, tenantId, isDeleted: false }`), `${model} remediation updates must tenant and soft-delete scope`)
   }
   const compactRoute = route.replace(/\s+/g, ' ')
-  assert.ok(compactRoute.includes('tx.journalEntry.findUnique({ where: { id: d.id, tenantId }'), 'journal-entry remediation lookup must be tenant scoped')
+  assert.ok(compactRoute.includes('db.journalEntry.findFirst({ where: { id: d.id, tenantId, isPosted: true }'), 'journal-entry manual-review lookup must be tenant scoped and posted-only')
   assert.ok(route.includes('db.sale.findFirst({ where: { id: je.sourceId, tenantId }'), 'orphan audit must inspect tenant-owned soft-deleted sales')
   assert.ok(route.includes('where: { id: je.sourceId, tenantId, isDeleted: false }'), 'sale JE repair must exclude soft-deleted sales')
+})
+
+
+test('reconciliation never plugs arbitrary differences into a rounding account', () => {
+  const route = readFileSync('src/app/api/admin/reconcile/route.ts', 'utf8')
+  assert.ok(route.includes('const manualReview: string[] = []'))
+  assert.ok(route.includes('where: { id: d.id, tenantId, isPosted: true }'), 'manual-review journal-entry lookup must be tenant scoped')
+  assert.ok(route.includes('requires source-level review; no ledger line was changed'))
+  assert.ok(!route.includes("accountCode: '59999'"))
+  assert.ok(!route.includes('tx.journalEntryLine.create'))
+  assert.ok(route.includes('manualReviewRequired: manualReview.length'))
 })
