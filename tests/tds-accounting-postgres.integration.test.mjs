@@ -6,6 +6,7 @@ import {
   postTdsJournal,
   reverseOriginalTdsJE,
   applyTdsSupplierSettlement,
+  runTdsSerializableTransaction,
 } from '../.test-build/tds-accounting.js'
 
 const validInput = {
@@ -54,7 +55,7 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
     const foreignCreditor = await prisma.creditor.create({ data: { name: 'Acme Supplier', currentBalance: 5000, tenantId: otherTenantId } })
 
     let recordId
-    await prisma.$transaction(async tx => {
+    await runTdsSerializableTransaction(prisma, async tx => {
       const record = await tx.tDSRecord.create({ data: {
         ...validateTdsInput(validInput), tenantId, createdBy: null,
       } })
@@ -78,7 +79,7 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
     assert.equal(journal.lines.find(line => line.credit > 0 && line.account.accountCode === '20300').credit, 10)
     assert.equal(journal.lines.find(line => line.credit > 0 && line.account.accountCode === '10200').credit, 990)
 
-    await prisma.$transaction(async tx => {
+    await runTdsSerializableTransaction(prisma, async tx => {
       await reverseOriginalTdsJE(tx, tenantId, null, recordId)
       await applyTdsSupplierSettlement(tx, tenantId, 'Acme Supplier', 1000, true)
     }, { isolationLevel: 'Serializable' })
