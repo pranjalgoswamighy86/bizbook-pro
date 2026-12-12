@@ -26,3 +26,11 @@ test('sales creation rejects goods lines that would otherwise skip inventory ded
 test('service lines remain exempt from physical stock quantity validation', () => {
   assert.ok(helper.includes("if (kind === 'SERVICE') continue"))
 })
+
+test('purchase edits reject invalid goods quantities before reversing or reposting stock', () => {
+  const updateStart = purchase.indexOf("if (action === 'update')")
+  const deleteStart = purchase.indexOf("if (action === 'delete')", updateStart)
+  const updateBlock = purchase.slice(updateStart, deleteStart)
+  assert.ok(updateBlock.includes('findInvalidStockTrackedLines(parsedItems)'))
+  assert.ok(updateBlock.includes("code: 'INVALID_PURCHASE_STOCK_QUANTITY'"))
+})
