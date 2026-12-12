@@ -10,7 +10,7 @@ test('reconciliation remediation fetches and updates records tenant-scoped and a
     assert.ok(route.includes(`where: { id: d.id, tenantId, isDeleted: false }`), `${model} remediation updates must tenant and soft-delete scope`)
   }
   const compactRoute = route.replace(/\s+/g, ' ')
-  assert.ok(compactRoute.includes('tx.journalEntry.findUnique({ where: { id: d.id, tenantId }'), 'journal-entry remediation lookup must be tenant scoped')
+  assert.ok(compactRoute.includes('db.journalEntry.findFirst({ where: { id: d.id, tenantId, isPosted: true }'), 'journal-entry manual-review lookup must be tenant scoped and posted-only')
   assert.ok(route.includes('db.sale.findFirst({ where: { id: je.sourceId, tenantId }'), 'orphan audit must inspect tenant-owned soft-deleted sales')
   assert.ok(route.includes('where: { id: je.sourceId, tenantId, isDeleted: false }'), 'sale JE repair must exclude soft-deleted sales')
 })
