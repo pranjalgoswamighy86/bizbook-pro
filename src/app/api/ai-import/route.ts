@@ -1057,6 +1057,7 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
   let adjusted = 0
   for (const item of items) {
     if (!item.name || !item.qty || Number(item.qty) <= 0) continue
+    if (item.saleItemType === 'SERVICE') continue
     const qty = Number(item.qty)
     const rate = Number(item.rate || 0)
     const netUnitCost = getPurchaseLineUnitCost(qty, rate, Number(item.discount || 0))
@@ -1073,12 +1074,14 @@ async function syncInventoryForImportedPurchase(tx: any, tenantId: string, items
         })
       : []
     const existingItem = exactNameMatch ?? (hsnMatches.length === 1 ? hsnMatches[0] : undefined)
+    if (existingItem?.itemType === 'SERVICE') continue
     if (existingItem) {
       // Optimistic stock guard: only apply this purchase if the stock snapshot
       // is still current. Concurrent purchase/sale writes cause this record to
       // fail and roll back instead of overwriting a newer stock quantity.
       const newStock = existingItem.currentStock + qty
-      const weightedValue = (existingItem.currentStock * existingItem.purchasePrice) + (qty * netUnitCost)
+      const receivedUnitCost = rate > 0 ? netUnitCost : existingItem.purchasePrice
+      const weightedValue = (existingItem.currentStock * existingItem.purchasePrice) + (qty * receivedUnitCost)
       const effPrice = roundTo2(weightedValue / newStock)
       const changed = await tx.inventoryItem.updateMany({
         where: {
