@@ -447,7 +447,12 @@ async function runRemediation(tenantId: string, userId: string, userName: string
   const manualReview: string[] = []
   if (byTable.JournalEntry) {
     for (const d of byTable.JournalEntry) {
-      manualReview.push(`JournalEntry ${d.id}: debit/credit imbalance ${roundTo2(d.difference)} requires source-level review; no ledger line was changed.`)
+      const je = await db.journalEntry.findFirst({
+        where: { id: d.id, tenantId, isPosted: true },
+        select: { id: true, reference: true },
+      })
+      if (!je) continue
+      manualReview.push(`JournalEntry ${je.reference || je.id}: debit/credit imbalance ${roundTo2(d.difference)} requires source-level review; no ledger line was changed.`)
     }
   }
 
