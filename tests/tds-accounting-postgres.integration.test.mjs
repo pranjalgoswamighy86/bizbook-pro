@@ -63,7 +63,7 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
       const journal = await postTdsJournal(tx, tenantId, null, record)
       await tx.tDSRecord.update({ where: { id: record.id }, data: { currentJournalEntryId: journal.id } })
       await applyTdsSupplierSettlement(tx, tenantId, record.partyName, record.amount)
-    }, { isolationLevel: 'Serializable' })
+    })
 
     assert.equal((await prisma.creditor.findUniqueOrThrow({ where: { id: creditor.id } })).currentBalance, 0)
     assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: party.id } })).currentBalance, 0)
@@ -82,7 +82,7 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
     await runTdsSerializableTransaction(prisma, async tx => {
       await reverseOriginalTdsJE(tx, tenantId, null, recordId)
       await applyTdsSupplierSettlement(tx, tenantId, 'Acme Supplier', 1000, true)
-    }, { isolationLevel: 'Serializable' })
+    })
     assert.equal((await prisma.creditor.findUniqueOrThrow({ where: { id: creditor.id } })).currentBalance, 1000)
     assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: party.id } })).currentBalance, 1000)
     const reversalCount = await prisma.journalEntry.count({
