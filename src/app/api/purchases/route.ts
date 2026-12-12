@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
+import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
 import { assertJEBalance } from '@/lib/je-balance'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 // v4.155: Auto Excel backup after every purchase create/update/delete
@@ -193,9 +194,10 @@ export async function POST(req: NextRequest) {
             // Use moving weighted-average cost. A new receipt must not reprice
             // the entire pre-existing balance at the latest supplier rate.
             const receivedQuantity = Number(item.qty || 0)
-            const receivedUnitCost = item.rate === undefined || item.rate === null || item.rate === ''
+            const unitRate = item.rate === undefined || item.rate === null || item.rate === ''
               ? existingItem.purchasePrice
               : Number(item.rate)
+            const receivedUnitCost = getPurchaseLineUnitCost(receivedQuantity, unitRate, Number(item.discount || 0))
             if (!Number.isFinite(receivedQuantity) || receivedQuantity <= 0 ||
                 !Number.isFinite(receivedUnitCost) || receivedUnitCost < 0) {
               throw new Error(`PURCHASE_INVALID_INVENTORY_COST: ${item.name}`)
@@ -242,7 +244,7 @@ export async function POST(req: NextRequest) {
             inventoryUpdates.push(`${item.name}: +${item.qty} ${item.unit || 'PCS'} (stock now ${newStock})`)
           } else {
             // Create new inventory item from purchase line item
-            const purchasePrice = roundTo2(item.rate || 0)
+            const purchasePrice = roundTo2(getPurchaseLineUnitCost(Number(item.qty), Number(item.rate || 0), Number(item.discount || 0)))
             const createdItem = await tx.inventoryItem.create({
               data: {
                 tenantId,
@@ -670,9 +672,10 @@ export async function POST(req: NextRequest) {
             if (existingItem) {
               // Recalculate moving weighted-average cost from the remaining balance
               // and this replacement receipt; do not overwrite all units at latest rate.
-              const receivedUnitCost = item.rate === undefined || item.rate === null || item.rate === ''
+              const unitRate = item.rate === undefined || item.rate === null || item.rate === ''
                 ? existingItem.purchasePrice
                 : Number(item.rate)
+              const receivedUnitCost = getPurchaseLineUnitCost(quantity, unitRate, Number(item.discount || 0))
               if (!Number.isFinite(receivedUnitCost) || receivedUnitCost < 0) {
                 throw new Error(`PURCHASE_UPDATE_INVALID_COST: ${item.name}`)
               }
