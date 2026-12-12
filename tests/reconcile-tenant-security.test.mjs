@@ -19,6 +19,7 @@ test('reconciliation remediation fetches and updates records tenant-scoped and a
 test('reconciliation never plugs arbitrary differences into a rounding account', () => {
   const route = readFileSync('src/app/api/admin/reconcile/route.ts', 'utf8')
   assert.ok(route.includes('const manualReview: string[] = []'))
+  assert.ok(route.includes('where: { id: d.id, tenantId, isPosted: true }'), 'manual-review journal-entry lookup must be tenant scoped')
   assert.ok(route.includes('requires source-level review; no ledger line was changed'))
   assert.ok(!route.includes("accountCode: '59999'"))
   assert.ok(!route.includes('tx.journalEntryLine.create'))
