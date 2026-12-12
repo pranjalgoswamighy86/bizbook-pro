@@ -3,6 +3,7 @@ import { analyzeWithAI } from '@/lib/multi-ai'
 import { db } from '@/lib/db-soft-delete'
 import { postPurchaseJE } from '@/lib/gl-posting'
 import { roundTo2, reconcileInvoiceLineTaxes } from '@/lib/gst-utils'
+import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
 import { triggerAutoBackup } from '@/lib/auto-backup'
 import { writeFile, mkdir, unlink } from 'fs/promises'
 import { join } from 'path'
@@ -407,6 +408,7 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
           const inventoryUpdates: string[] = []
           for (const item of items) {
             if (!item.name || !item.qty || item.qty <= 0) continue
+            const netUnitCost = getPurchaseLineUnitCost(Number(item.qty), Number(item.rate || 0), Number(item.discount || 0))
 
             // Prefer an exact product-name match. HSN is only a fallback when
             // it identifies exactly one active item; many unrelated products
@@ -427,7 +429,8 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
 
             if (existingItem) {
               const newStock = existingItem.currentStock + item.qty
-              const purchasePrice = roundTo2(item.rate || existingItem.purchasePrice)
+              const weightedValue = (existingItem.currentStock * existingItem.purchasePrice) + (item.qty * netUnitCost)
+              const purchasePrice = roundTo2(weightedValue / newStock)
               const stockUpdate = await tx.inventoryItem.updateMany({
                 where: {
                   id: existingItem.id,
@@ -466,14 +469,14 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
                   hsnCode: item.hsn || null,
                   unit: item.unit || 'PCS',
                   itemType: 'RAW_MATERIAL',
-                  purchasePrice: roundTo2(item.rate || 0),
+                  purchasePrice: roundTo2(netUnitCost),
                   salePrice: 0,
                   mrp: item.mrp || null,
                   openingStock: 0,
                   currentStock: item.qty,
                   minStock: 0,
                   gstRate: item.taxes?.[0]?.percent || 0,
-                  value: roundTo2(item.qty * (item.rate || 0)),
+                  value: roundTo2(item.qty * roundTo2(netUnitCost)),
                 }
               })
               allItems.push(createdItem)
