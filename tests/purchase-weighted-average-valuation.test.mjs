@@ -59,3 +59,13 @@ test('purchase create rolls back when journal-entry posting fails instead of swa
   assert.ok(!journalBlock.includes('catch (jeError)'))
   assert.ok(!journalBlock.includes("recordWarning('journal-entry'"))
 })
+
+
+test('purchase create rolls back when payment-register creation fails', () => {
+  const paymentStart = createBlock.indexOf('// v4.159: Create Payment record')
+  const auditStart = createBlock.indexOf('// Audit log participates in the same transaction', paymentStart)
+  const paymentBlock = createBlock.slice(paymentStart, auditStart)
+  assert.ok(paymentBlock.includes('await tx.payment.create'))
+  assert.ok(!paymentBlock.includes('catch (payErr)'))
+  assert.ok(!paymentBlock.includes("recordWarning('payment'"))
+})
