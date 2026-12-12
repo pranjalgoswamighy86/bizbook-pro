@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
     // -------------------------------------------------------
     if (action === 'create') {
       const { tenantId, data } = body
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
       if (!data || typeof data !== 'object' || !await hasOnlyTenantIngredients(data.ingredients, access.tenantId)) {
@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
     // -------------------------------------------------------
     if (action === 'update') {
       const { tenantId, id, data } = body
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
       if (typeof id !== 'string' || !id || !data || typeof data !== 'object' ||
@@ -210,7 +210,7 @@ export async function POST(req: NextRequest) {
     // -------------------------------------------------------
     if (action === 'delete') {
       const { tenantId, id } = body
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       if (typeof id !== 'string' || !id) {
         return NextResponse.json({ error: 'A valid product ID is required' }, { status: 400 })
@@ -307,7 +307,7 @@ export async function POST(req: NextRequest) {
     // -------------------------------------------------------
     if (action === 'produce') {
       const { tenantId, productId } = body
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
       const productionQuantity = Number(body.quantity)

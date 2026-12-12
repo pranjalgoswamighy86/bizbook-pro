@@ -1,0 +1,55 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const read = (path) => readFileSync(path, 'utf8')
+const attendance = read('src/app/api/attendance/route.ts')
+const parties = read('src/app/api/parties/route.ts')
+const products = read('src/app/api/products/route.ts')
+const tds = read('src/app/api/tds/route.ts')
+const autoBackup = read('src/app/api/auto-backup/route.ts')
+const eway = read('src/app/api/eway-bill/route.ts')
+const einvoice = read('src/app/api/einvoice/route.ts')
+
+test('attendance check-in and check-out require a write role; corrections require admins', () => {
+  for (const action of ['check-in', 'check-out']) {
+    const start = attendance.indexOf(`if (action === '${action}')`)
+    const next = attendance.indexOf("if (action === '", start + 1)
+    assert.match(attendance.slice(start, next), /requireAuthAndRole\(req, tenantId, \['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+  }
+  const start = attendance.indexOf("if (action === 'update')")
+  const end = attendance.indexOf("if (action === 'monthly-summary')", start)
+  assert.match(attendance.slice(start, end), /requireAuthAndRole\(req, tenantId, \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+})
+
+test('party master and balance mutations are role restricted', () => {
+  assert.match(parties, /requireAuthAndRole\(req, tenantId, Number\(data\?\.openingBalance/)
+  assert.match(parties, /action === 'update-balance'[\s\S]*?requireAuthAndRole\(req, tenantId, \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+  assert.match(parties, /action === 'delete'[\s\S]*?requireAuthAndRole\(req, tenantId, \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+})
+
+test('product creation, editing and production use write roles; deletion is admin-only', () => {
+  assert.match(products, /action === 'create'[\s\S]*?requireAuthAndRole\(req, tenantId, \['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+  assert.match(products, /action === 'update'[\s\S]*?requireAuthAndRole\(req, tenantId, \['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+  assert.match(products, /action === 'delete'[\s\S]*?requireAuthAndRole\(req, tenantId, \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+  assert.match(products, /action === 'produce'[\s\S]*?requireAuthAndRole\(req, tenantId, \['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+})
+
+test('TDS journal side effects require write roles', () => {
+  assert.match(tds, /const access = action === 'list'[\s\S]*?action === 'delete'/)
+  assert.match(tds, /action === 'delete'[\s\S]*?\['JUNIOR_ADMIN', 'MAIN_ADMIN'\]/)
+})
+
+test('backup trigger remains restricted to the main administrator', () => {
+  assert.match(autoBackup, /action === 'trigger'[\s\S]*?requireAuthAndRole\(req, tenantId, \['MAIN_ADMIN'\]\)/)
+})
+
+test('E-Way bill cancellation and extension require admin roles', () => {
+  assert.match(eway, /cancel: \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]/)
+  assert.match(eway, /extend: \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]/)
+  assert.match(eway, /'update-status': \['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'\]/)
+})
+
+test('IRP cancellation requires an administrator role', () => {
+  assert.match(einvoice, /action === 'cancel' \|\| action === 'cancel-irp'[\s\S]*?\['JUNIOR_ADMIN', 'MAIN_ADMIN'\]/)
+})

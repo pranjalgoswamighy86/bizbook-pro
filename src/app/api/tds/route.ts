@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuthAndTenant } from '@/lib/api-helpers'
+import { requireAuthAndTenant, requireAuthAndRole } from '@/lib/api-helpers'
 import { validateTdsInput, postTdsJournal, reverseOriginalTdsJE, applyTdsSupplierSettlement } from '@/lib/tds-accounting'
 
 function toInput(data: any) {
@@ -38,7 +38,11 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
     const { action, tenantId } = body
-    const access = await requireAuthAndTenant(req, tenantId)
+    const access = action === 'list'
+      ? await requireAuthAndTenant(req, tenantId)
+      : await requireAuthAndRole(req, tenantId, action === 'delete'
+        ? ['JUNIOR_ADMIN', 'MAIN_ADMIN']
+        : ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
     if (access instanceof NextResponse) return access
 
     if (action === 'create') {

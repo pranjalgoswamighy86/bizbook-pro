@@ -94,7 +94,7 @@ export async function POST(req: NextRequest) {
   const tenantId = body.tenantId
 
   if (body.action === 'trigger') {
-    const access = await requireAuthAndTenant(req, tenantId)
+    const access = await requireAuthAndRole(req, tenantId, ['MAIN_ADMIN'])
     if (access instanceof NextResponse) return access
     triggerAutoBackup(access.tenantId, typeof body.trigger === 'string' ? body.trigger : 'manual')
     return NextResponse.json({ success: true, message: 'Backup triggered' })

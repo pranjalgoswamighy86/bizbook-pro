@@ -52,7 +52,10 @@ export async function POST(req: NextRequest) {
 
     const writeActions = ['update-status', 'cancel', 'submit-to-irp', 'update-purchase-status', 'cancel-irp']
     if (writeActions.includes(action)) {
-      const roleAccess = await requireTenantRole(requestAccess.userId, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
+      const allowedRoles = action === 'cancel' || action === 'cancel-irp'
+        ? ['JUNIOR_ADMIN', 'MAIN_ADMIN']
+        : ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN']
+      const roleAccess = await requireTenantRole(requestAccess.userId, tenantId, allowedRoles)
       if (roleAccess instanceof NextResponse) return roleAccess
     }
 
