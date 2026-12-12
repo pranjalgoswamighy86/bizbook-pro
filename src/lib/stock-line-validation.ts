@@ -6,8 +6,9 @@ export interface InvalidStockTrackedLine {
 /**
  * Goods must carry a description and a positive finite quantity before a
  * sale/purchase can be persisted. Service lines do not consume physical stock.
- * Empty, zero, NaN and infinite quantities must never silently bypass stock
- * movement while the financial document is still posted.
+ * The document-line discriminator is saleItemType, matching the sales and
+ * purchase transaction handlers. InventoryItem.itemType is a separate
+ * persisted inventory classification and must not exempt an invoice line.
  */
 export function findInvalidStockTrackedLines(items: unknown): InvalidStockTrackedLine[] {
   if (!Array.isArray(items)) return []
@@ -18,7 +19,7 @@ export function findInvalidStockTrackedLines(items: unknown): InvalidStockTracke
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
 
     const line = item as Record<string, unknown>
-    const kind = String(line.saleItemType ?? line.itemType ?? '').trim().toUpperCase()
+    const kind = String(line.saleItemType ?? '').trim().toUpperCase()
     if (kind === 'SERVICE') continue
 
     const name = String(line.name ?? '').trim()

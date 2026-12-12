@@ -13,6 +13,13 @@ test('stock-tracked transaction lines require a non-empty name and positive fini
   assert.ok(helper.includes('!Number.isFinite(quantity) || quantity <= 0'))
 })
 
+test('service exemption uses the same document-line field as transaction handlers', () => {
+  assert.ok(helper.includes("String(line.saleItemType ?? '')"))
+  assert.ok(!helper.includes('line.itemType'))
+  assert.ok(purchase.includes("item.saleItemType === 'SERVICE'"))
+  assert.ok(sales.includes("item.saleItemType === 'SERVICE'"))
+})
+
 test('purchase creation rejects goods lines that would otherwise skip inventory receipt', () => {
   assert.ok(purchase.includes('findInvalidStockTrackedLines(purItems)'))
   assert.ok(purchase.includes("code: 'INVALID_PURCHASE_STOCK_QUANTITY'"))
