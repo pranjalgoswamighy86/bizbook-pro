@@ -443,6 +443,7 @@ export async function POST(req: NextRequest) {
             }
           })
         }
+      }
 
       // v4.159: Create Payment record if amountPaid > 0 (was missing — broke cash flow tracking)
       if (data.amountPaid && data.amountPaid > 0) {
