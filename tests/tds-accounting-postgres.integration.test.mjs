@@ -29,6 +29,38 @@ test('TDS input validation rejects invalid deduction, PAN, and inconsistent rate
   assert.throws(() => validateTdsInput({ ...validInput, tdsRate: 101 }), /TDS_INVALID_RATE/)
 })
 
+
+test('TDS serializable transaction retries only PostgreSQL serialization failures', async () => {
+  let attempts = 0
+  const fakeClient = {
+    async $transaction(work, options) {
+      assert.equal(options.isolationLevel, 'Serializable')
+      attempts += 1
+      if (attempts < 3) {
+        const error = new Error('serialization conflict')
+        error.code = 'P2034'
+        throw error
+      }
+      return work({ attempt: attempts })
+    },
+  }
+  const result = await runTdsSerializableTransaction(fakeClient, async tx => tx.attempt)
+  assert.equal(result, 3)
+  assert.equal(attempts, 3)
+})
+
+test('TDS serializable transaction does not retry domain conflicts', async () => {
+  let attempts = 0
+  const fakeClient = {
+    async $transaction() {
+      attempts += 1
+      throw new Error('TDS_SUBLEDGER_CONFLICT')
+    },
+  }
+  await assert.rejects(runTdsSerializableTransaction(fakeClient, async () => true), /TDS_SUBLEDGER_CONFLICT/)
+  assert.equal(attempts, 1)
+})
+
 const databaseUrl = process.env.BIZBOOK_TEST_DATABASE_URL
 const safeTestUrl = (() => {
   if (!databaseUrl) return false
