@@ -48,3 +48,40 @@ test('purchase stock receipt and reversal exclude service-classified lines', () 
   assert.ok(updateBlock.includes("existingItem.itemType === 'SERVICE'"))
   assert.ok(updateBlock.includes("saleItemType: String(item?.saleItemType || '').trim().toUpperCase()"))
 })
+
+
+test('purchase create rolls back when journal-entry posting fails instead of swallowing the error', () => {
+  const journalStart = createBlock.indexOf('// ===== AUTO-POST JOURNAL ENTRY (Double-Entry) =====')
+  const paymentStart = createBlock.indexOf('// v4.159: Create Payment record', journalStart)
+  const journalBlock = createBlock.slice(journalStart, paymentStart)
+  assert.ok(journalBlock.includes('assertJEBalance(jeLines'))
+  assert.ok(journalBlock.includes('await tx.journalEntry.create'))
+  assert.ok(!journalBlock.includes('catch (jeError)'))
+  assert.ok(!journalBlock.includes("recordWarning('journal-entry'"))
+})
+
+
+test('purchase create rolls back when payment-register creation fails', () => {
+  const paymentStart = createBlock.indexOf('// v4.159: Create Payment record')
+  const auditStart = createBlock.indexOf('// Audit log participates in the same transaction', paymentStart)
+  const paymentBlock = createBlock.slice(paymentStart, auditStart)
+  assert.ok(paymentBlock.includes('await tx.payment.create'))
+  assert.ok(!paymentBlock.includes('catch (payErr)'))
+  assert.ok(!paymentBlock.includes("recordWarning('payment'"))
+})
+
+
+test('purchase create rolls back when supplier creditor or party balance synchronization fails', () => {
+  const payableStart = createBlock.indexOf('// ===== AUTO PAYABLES UPDATE =====')
+  const partyStart = createBlock.indexOf('// ===== AUTO PARTY GET-OR-CREATE =====', payableStart)
+  const journalStart = createBlock.indexOf('// ===== AUTO-POST JOURNAL ENTRY (Double-Entry) =====', partyStart)
+  const payableBlock = createBlock.slice(payableStart, journalStart)
+  assert.ok(payableBlock.includes('await tx.creditor.updateMany'))
+  assert.ok(payableBlock.includes('await tx.creditor.create'))
+  assert.ok(payableBlock.includes('await tx.party.updateMany'))
+  assert.ok(payableBlock.includes('await tx.party.create'))
+  assert.ok(!payableBlock.includes('catch (payableError)'))
+  assert.ok(!payableBlock.includes('catch (partyError)'))
+  assert.ok(!payableBlock.includes("recordWarning('payables'"))
+  assert.ok(!payableBlock.includes("recordWarning('party'"))
+})

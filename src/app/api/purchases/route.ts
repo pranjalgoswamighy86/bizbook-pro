@@ -270,83 +270,74 @@ export async function POST(req: NextRequest) {
         }
 
       // ===== AUTO PAYABLES UPDATE =====
-      // If purchase is not fully paid and party is not Cash, update Creditor
+      // Supplier balances are financial records. Any failed creditor/party
+      // synchronization must abort the enclosing purchase transaction.
       if (!isCashPurchase && data.paymentStatus !== 'PAID') {
-        try {
-          const amountDue = roundTo2(data.totalAmount - (data.amountPaid || 0))
-          if (amountDue > 0) {
-            // Upsert Creditor record
-            const existingCreditor = await tx.creditor.findFirst({
-              where: { name: data.partyName, tenantId }
-            })
-            if (existingCreditor) {
-              const creditorUpdate = await tx.creditor.updateMany({
-                where: { id: existingCreditor.id, tenantId: access.tenantId, isDeleted: false },
-                data: {
-                  currentBalance: { increment: amountDue },
-                  address: data.partyAddress || undefined,
-                  gstNumber: data.partyGst || undefined,
-                }
-              })
-              if (creditorUpdate.count !== 1) {
-                throw new Error('PURCHASE_LEDGER_CONFLICT: Supplier creditor changed during transaction')
+        const amountDue = roundTo2(data.totalAmount - (data.amountPaid || 0))
+        if (amountDue > 0) {
+          const existingCreditor = await tx.creditor.findFirst({
+            where: { name: data.partyName, tenantId }
+          })
+          if (existingCreditor) {
+            const creditorUpdate = await tx.creditor.updateMany({
+              where: { id: existingCreditor.id, tenantId: access.tenantId, isDeleted: false },
+              data: {
+                currentBalance: { increment: amountDue },
+                address: data.partyAddress || undefined,
+                gstNumber: data.partyGst || undefined,
               }
-            } else {
-              await tx.creditor.create({
-                data: {
-                  name: data.partyName,
-                  address: data.partyAddress || null,
-                  gstNumber: data.partyGst || null,
-                  openingBalance: 0,
-                  currentBalance: amountDue,
-                  tenantId,
-                }
-              })
+            })
+            if (creditorUpdate.count !== 1) {
+              throw new Error('PURCHASE_LEDGER_CONFLICT: Supplier creditor changed during transaction')
             }
-            // Also update Party record if exists
-            const existingParty = await tx.party.findFirst({
-              where: { name: data.partyName, tenantId }
-            })
-            if (existingParty) {
-              const partyUpdate = await tx.party.updateMany({
-                where: { id: existingParty.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentBalance: { increment: amountDue } }
-              })
-              if (partyUpdate.count !== 1) {
-                throw new Error('PURCHASE_LEDGER_CONFLICT: Supplier party changed during transaction')
+          } else {
+            await tx.creditor.create({
+              data: {
+                name: data.partyName,
+                address: data.partyAddress || null,
+                gstNumber: data.partyGst || null,
+                openingBalance: 0,
+                currentBalance: amountDue,
+                tenantId,
               }
+            })
+          }
+          const existingParty = await tx.party.findFirst({
+            where: { name: data.partyName, tenantId }
+          })
+          if (existingParty) {
+            const partyUpdate = await tx.party.updateMany({
+              where: { id: existingParty.id, tenantId: access.tenantId, isDeleted: false },
+              data: { currentBalance: { increment: amountDue } }
+            })
+            if (partyUpdate.count !== 1) {
+              throw new Error('PURCHASE_LEDGER_CONFLICT: Supplier party changed during transaction')
             }
           }
-        } catch (payableError) {
-          recordWarning('payables', payableError)
         }
       }
 
       // ===== AUTO PARTY GET-OR-CREATE =====
       if (!isCashPurchase) {
-        try {
-          const existingParty = await tx.party.findFirst({
-            where: { name: data.partyName, tenantId }
+        const existingParty = await tx.party.findFirst({
+          where: { name: data.partyName, tenantId }
+        })
+        if (!existingParty) {
+          await tx.party.create({
+            data: {
+              name: data.partyName,
+              address: data.partyAddress || null,
+              gstNumber: data.partyGst || null,
+              type: 'SUPPLIER',
+              currentBalance: data.paymentStatus !== 'PAID' ? roundTo2(data.totalAmount - (data.amountPaid || 0)) : 0,
+              tenantId,
+            }
           })
-          if (!existingParty) {
-            await tx.party.create({
-              data: {
-                name: data.partyName,
-                address: data.partyAddress || null,
-                gstNumber: data.partyGst || null,
-                type: 'SUPPLIER',
-                currentBalance: data.paymentStatus !== 'PAID' ? roundTo2(data.totalAmount - (data.amountPaid || 0)) : 0,
-                tenantId,
-              }
-            })
-          }
-        } catch (partyError) {
-          recordWarning('party', partyError)
         }
       }
 
       // ===== AUTO-POST JOURNAL ENTRY (Double-Entry) =====
-      try {
+      {
         const accounts = await tx.account.findMany({ where: { tenantId } })
         const findAccount = (code: string) => accounts.find(a => a.accountCode === code)
 
@@ -443,27 +434,21 @@ export async function POST(req: NextRequest) {
             }
           })
         }
-      } catch (jeError) {
-        recordWarning('journal-entry', jeError)
       }
 
       // v4.159: Create Payment record if amountPaid > 0 (was missing — broke cash flow tracking)
       if (data.amountPaid && data.amountPaid > 0) {
-        try {
-          await tx.payment.create({
-            data: {
-              date: purchase.date,
-              partyName: purchase.partyName,
-              amount: roundTo2(data.amountPaid),
-              paymentMode: data.paymentMode || 'BANK',
-              reference: purchase.invoiceNumber,
-              notes: `Payment for purchase ${purchase.invoiceNumber}`,
-              tenantId,
-            },
-          })
-        } catch (payErr) {
-          recordWarning('payment', payErr)
-        }
+        await tx.payment.create({
+          data: {
+            date: purchase.date,
+            partyName: purchase.partyName,
+            amount: roundTo2(data.amountPaid),
+            paymentMode: data.paymentMode || 'BANK',
+            reference: purchase.invoiceNumber,
+            notes: `Payment for purchase ${purchase.invoiceNumber}`,
+            tenantId,
+          },
+        })
       }
 
       // Audit log participates in the same transaction; failure rolls back all purchase side effects.
