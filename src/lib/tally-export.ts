@@ -48,16 +48,25 @@ function tallyDate(value: unknown): string {
 }
 
 function listItems(value: unknown): RecordLike[] {
-  if (Array.isArray(value)) return value.filter((entry): entry is RecordLike => !!entry && typeof entry === 'object' && !Array.isArray(entry))
-  if (typeof value !== 'string' || !value.trim()) return []
+  if (typeof value !== 'string' || !value.trim()) {
+    if (Array.isArray(value)) {
+      if (value.some(entry => !entry || typeof entry !== 'object' || Array.isArray(entry))) {
+        throw new Error('Tally export found an invalid invoice item row.')
+      }
+      return value as RecordLike[]
+    }
+    return []
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(value)
   } catch {
     throw new Error('Tally export cannot read one or more invoice item lists.')
   }
-  if (!Array.isArray(parsed)) throw new Error('Tally export found an invalid invoice item list.')
-  return parsed.filter((entry): entry is RecordLike => !!entry && typeof entry === 'object' && !Array.isArray(entry))
+  if (!Array.isArray(parsed) || parsed.some(entry => !entry || typeof entry !== 'object' || Array.isArray(entry))) {
+    throw new Error('Tally export found an invalid invoice item list.')
+  }
+  return parsed as RecordLike[]
 }
 
 function message(objectXml: string): string {
@@ -203,7 +212,11 @@ export function buildTallyMastersXml(companyName: string, data: TallyExportData)
 
   for (const debtor of data.debtors || []) addLedger(debtor.name, 'Sundry Debtors', -Math.abs(amount(debtor.openingBalance, 'debtor opening balance')))
   for (const creditor of data.creditors || []) addLedger(creditor.name, 'Sundry Creditors', Math.abs(amount(creditor.openingBalance, 'creditor opening balance')))
-  for (const party of data.parties || []) addLedger(party.name, parentGroupName(party.type), amount(party.openingBalance, 'party opening balance'))
+  for (const party of data.parties || []) {
+    const parent = parentGroupName(party.type)
+    const openingBalance = Math.abs(amount(party.openingBalance, 'party opening balance'))
+    addLedger(party.name, parent, parent === 'Sundry Creditors' ? openingBalance : -openingBalance)
+  }
   for (const sale of data.sales || []) {
     if (String(sale.invoiceStatus || '').toUpperCase() !== 'QUOTATION') addLedger(sale.partyName, 'Sundry Debtors')
     for (const item of listItems(sale.items)) for (const [name] of recordTaxBuckets([item], Number(item.totalTax || 0))) addLedger(name, 'Duties & Taxes')
@@ -212,7 +225,7 @@ export function buildTallyMastersXml(companyName: string, data: TallyExportData)
     addLedger(purchase.partyName, 'Sundry Creditors')
     for (const item of listItems(purchase.items)) for (const [name] of recordTaxBuckets([item], Number(item.totalTax || 0))) addLedger(name, 'Duties & Taxes')
   }
-  for (const expense of data.expenses || []) addLedger(expense.category, 'Indirect Expenses')
+  for (const expense of data.expenses || []) addLedger(expense.category || 'Other Expense', 'Indirect Expenses')
   addLedger('Sales Account', 'Sales Accounts')
   addLedger('Purchase Account', 'Purchase Accounts')
   addLedger('Discount Allowed', 'Indirect Expenses')
@@ -263,7 +276,9 @@ export function buildTallyVouchersXml(companyName: string, data: TallyExportData
     if (lines.items.length && Math.abs(lines.goodsAmount + lines.serviceAmount - subtotal) > 0.02) {
       throw new Error('Tally export item lines do not match sales invoice ' + String(sale.invoiceNumber || '') + '.')
     }
-    const received = Math.min(total, Math.max(0, amount(sale.amountReceived ?? sale.amountPaid, 'sales amount received')))
+    const rawReceived = amount(sale.amountReceived ?? sale.amountPaid, 'sales amount received')
+    if (rawReceived < 0 || rawReceived > total + 0.01) throw new Error('Tally export found an invalid amount received on invoice ' + String(sale.invoiceNumber || '') + '.')
+    const received = Math.min(total, rawReceived)
     const isCash = normalizedName(sale.partyName).toLowerCase() === 'cash'
     const due = isCash ? 0 : amount(total - received, 'sales balance due')
     const entries: string[] = []
@@ -294,7 +309,9 @@ export function buildTallyVouchersXml(companyName: string, data: TallyExportData
     if (lines.items.length && Math.abs(lines.goodsAmount + lines.serviceAmount - subtotal) > 0.02) {
       throw new Error('Tally export item lines do not match purchase invoice ' + String(purchase.invoiceNumber || '') + '.')
     }
-    const paid = Math.min(total, Math.max(0, amount(purchase.amountPaid, 'purchase amount paid')))
+    const rawPaid = amount(purchase.amountPaid, 'purchase amount paid')
+    if (rawPaid < 0 || rawPaid > total + 0.01) throw new Error('Tally export found an invalid amount paid on invoice ' + String(purchase.invoiceNumber || '') + '.')
+    const paid = Math.min(total, rawPaid)
     const due = amount(total - paid, 'purchase balance due')
     const party = normalizedName(purchase.partyName)
     if (!party) throw new Error('Tally export found a purchase without a supplier name.')
