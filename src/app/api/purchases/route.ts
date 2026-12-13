@@ -1172,9 +1172,9 @@ export async function POST(req: NextRequest) {
             code: 'PURCHASE_DELETE_LEDGER_CONFLICT',
           }, { status: 409 })
         }
-        if (message.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK:') || message.includes('PURCHASE_DELETE_INVENTORY_MISSING:')) {
+        if (message.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK:') || message.includes('PURCHASE_DELETE_INVENTORY_MISSING:') || message.includes('PURCHASE_DELETE_STOCK_CONFLICT:')) {
           return NextResponse.json({
-            error: message.replace(/^PURCHASE_DELETE_(?:INSUFFICIENT_STOCK|INVENTORY_MISSING): /, ''),
+            error: message.replace(/^PURCHASE_DELETE_(?:INSUFFICIENT_STOCK|INVENTORY_MISSING|STOCK_CONFLICT): /, ''),
             code: message.includes('PURCHASE_DELETE_INVENTORY_MISSING:') ? 'PURCHASE_DELETE_INVENTORY_MISSING' : 'PURCHASE_DELETE_STOCK_CONFLICT',
           }, { status: 409 })
         }
