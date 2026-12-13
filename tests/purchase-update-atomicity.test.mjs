@@ -10,12 +10,13 @@ const updateBlock = source.slice(updateStart, updateEnd)
 test('purchase update commits purchase, stock, payable, GL and audit side effects atomically', () => {
   assert.ok(updateBlock.includes("db.$transaction(async (tx) =>"))
   assert.ok(updateBlock.includes("isolationLevel: 'Serializable'"))
-  for (const model of ['purchase', 'inventoryItem', 'creditor', 'account', 'journalEntry', 'tenant', 'auditLog']) {
+  for (const model of ['purchase', 'inventoryItem', 'creditor', 'tenant', 'auditLog']) {
     assert.ok(updateBlock.includes('tx.' + model + '.'), 'missing tx.' + model + ' operation')
     if (model === 'purchase') assert.ok(!updateBlock.includes('db.purchase.update'), 'unexpected non-transactional purchase update')
     else assert.ok(!updateBlock.includes('db.' + model + '.'), 'unexpected non-transactional db.' + model + ' operation')
   }
   assert.ok(updateBlock.includes("entityType: 'Purchase'"))
+  assert.ok(updateBlock.includes('postPurchaseJE(tx, access.tenantId, access.userId'))
 })
 
 test('purchase update failures propagate and external backup runs after commit', () => {
