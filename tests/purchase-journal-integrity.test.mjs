@@ -29,13 +29,12 @@ test('manual purchase update validates effective old/new totals before changing 
 })
 
 test('purchase create and update assert journal balance before posting', () => {
-  const createAssert = createBlock.indexOf('assertJEBalance(jeLines,')
-  const createPost = createBlock.indexOf('tx.journalEntry.create', createAssert)
-  assert.ok(createAssert >= 0 && createPost > createAssert)
-
-  const updateAssert = updateBlock.indexOf('assertJEBalance(newJELines,')
-  const updatePost = updateBlock.indexOf('tx.journalEntry.create', updateAssert)
-  assert.ok(updateAssert >= 0 && updatePost > updateAssert)
+  const gl = readFileSync('src/lib/gl-posting.ts', 'utf8')
+  const poster = gl.slice(gl.indexOf('export async function postPurchaseJE'))
+  assert.ok(createBlock.includes('postPurchaseJE(tx, tenantId, access.userId'))
+  assert.ok(updateBlock.includes('postPurchaseJE(tx, access.tenantId, access.userId'))
+  assert.ok(poster.includes('assertJEBalance(jeLines'))
+  assert.ok(poster.indexOf('assertJEBalance(jeLines') < poster.indexOf('await tx.journalEntry.create'))
 })
 
 test('purchase updates and deletes refuse unbalanced historical journal reversals', () => {
