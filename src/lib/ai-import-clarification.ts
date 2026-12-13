@@ -300,8 +300,8 @@ export function normalizeFreeTextAnswer(field: ClarificationField, raw: string):
 }
 
 export function categoryForTargetModule(value: string): string | null {
-  const module = TARGET_TO_MODULE[value]
-  return module ? MODULE_TO_CATEGORY[module] || null : null
+  const targetModule = TARGET_TO_MODULE[value]
+  return targetModule ? MODULE_TO_CATEGORY[targetModule] || null : null
 }
 
 export function allowedModulesForAnswers(answers: ClarificationAnswer[]): string[] | null {
