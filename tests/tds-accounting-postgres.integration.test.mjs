@@ -29,6 +29,21 @@ test('TDS input validation rejects invalid deduction, PAN, and inconsistent rate
 })
 
 const databaseUrl = process.env.BIZBOOK_TEST_DATABASE_URL
+
+async function withSerializableRetry(prisma, callback, maxAttempts = 4) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await prisma.$transaction(callback, { isolationLevel: 'Serializable' })
+    } catch (error) {
+      const isSerializationConflict = Boolean(
+        error && typeof error === 'object' && 'code' in error && error.code === 'P2034'
+      )
+      if (!isSerializationConflict || attempt === maxAttempts - 1) throw error
+      await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)))
+    }
+  }
+  throw new Error('Serializable transaction retry limit reached')
+}
 const safeTestUrl = (() => {
   if (!databaseUrl) return false
   try {
@@ -54,7 +69,7 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
     const foreignCreditor = await prisma.creditor.create({ data: { name: 'Acme Supplier', currentBalance: 5000, tenantId: otherTenantId } })
 
     let recordId
-    await prisma.$transaction(async tx => {
+    await withSerializableRetry(prisma, async tx => {
       const record = await tx.tDSRecord.create({ data: {
         ...validateTdsInput(validInput), tenantId, createdBy: null,
       } })
@@ -62,7 +77,7 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
       const journal = await postTdsJournal(tx, tenantId, null, record)
       await tx.tDSRecord.update({ where: { id: record.id }, data: { currentJournalEntryId: journal.id } })
       await applyTdsSupplierSettlement(tx, tenantId, record.partyName, record.amount)
-    }, { isolationLevel: 'Serializable' })
+    })
 
     assert.equal((await prisma.creditor.findUniqueOrThrow({ where: { id: creditor.id } })).currentBalance, 0)
     assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: party.id } })).currentBalance, 0)
@@ -78,10 +93,10 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
     assert.equal(journal.lines.find(line => line.credit > 0 && line.account.accountCode === '20300').credit, 10)
     assert.equal(journal.lines.find(line => line.credit > 0 && line.account.accountCode === '10200').credit, 990)
 
-    await prisma.$transaction(async tx => {
+    await withSerializableRetry(prisma, async tx => {
       await reverseOriginalTdsJE(tx, tenantId, null, recordId)
       await applyTdsSupplierSettlement(tx, tenantId, 'Acme Supplier', 1000, true)
-    }, { isolationLevel: 'Serializable' })
+    })
     assert.equal((await prisma.creditor.findUniqueOrThrow({ where: { id: creditor.id } })).currentBalance, 1000)
     assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: party.id } })).currentBalance, 1000)
     const reversalCount = await prisma.journalEntry.count({
