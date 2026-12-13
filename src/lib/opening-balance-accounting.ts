@@ -118,3 +118,49 @@ export async function syncOpeningBalanceJournal(
   })
   return { changed: true, delta, entryId: entry.id }
 }
+
+
+/** Finds opening-balance amounts that are missing from or out of sync with the GL. */
+export async function auditOpeningBalanceJournals(tx: any, tenantId: string) {
+  const [debtors, creditors] = await Promise.all([
+    tx.debtor.findMany({ where: { tenantId, isDeleted: false }, select: { id: true, name: true, openingBalance: true } }),
+    tx.creditor.findMany({ where: { tenantId, isDeleted: false }, select: { id: true, name: true, openingBalance: true } }),
+  ])
+  const ledgers: Array<{ kind: OpeningBalanceLedgerKind; id: string; name: string; openingBalance: number }> = [
+    ...debtors.map((row: any) => ({ kind: 'DEBTOR' as const, id: row.id, name: row.name, openingBalance: row.openingBalance })),
+    ...creditors.map((row: any) => ({ kind: 'CREDITOR' as const, id: row.id, name: row.name, openingBalance: row.openingBalance })),
+  ]
+  const discrepancies: Array<{
+    table: string
+    id: string
+    field: string
+    storedValue: number
+    computedValue: number
+    difference: number
+    description: string
+  }> = []
+
+  for (let offset = 0; offset < ledgers.length; offset += 20) {
+    const batch = ledgers.slice(offset, offset + 20)
+    const balances = await Promise.all(batch.map(async ledger => ({
+      ledger,
+      posted: await getPostedOpeningBalance(tx, tenantId, ledger.kind, ledger.id),
+    })))
+    for (const { ledger, posted } of balances) {
+      const expected = roundTo2(ledger.openingBalance || 0)
+      if (Math.abs(posted - expected) > 0.01) {
+        discrepancies.push({
+          table: 'OpeningBalance',
+          id: ledger.id,
+          field: ledger.kind,
+          storedValue: posted,
+          computedValue: expected,
+          difference: roundTo2(posted - expected),
+          description: `${ledger.kind === 'DEBTOR' ? 'Debtor' : 'Creditor'} "${ledger.name}" opening balance is ${expected}, but its posted GL balance is ${posted}`,
+        })
+      }
+    }
+  }
+
+  return discrepancies
+}
