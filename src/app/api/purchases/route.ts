@@ -1018,6 +1018,9 @@ export async function POST(req: NextRequest) {
             where: { tenantId: access.tenantId, isDeleted: false },
           })
           for (const item of items) {
+            // Service purchase lines never create stock on purchase creation;
+            // deletion must therefore never reverse inventory for them.
+            if (String(item?.saleItemType || '').trim().toUpperCase() === 'SERVICE') continue
             const quantity = Number(item?.qty)
             if (!item?.name || !Number.isFinite(quantity) || quantity <= 0) continue
             // Keep deletion aligned with purchase creation: exact name first,
