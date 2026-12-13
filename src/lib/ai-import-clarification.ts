@@ -187,7 +187,7 @@ function fallbackQuestion(file: ClarificationFileSummary, field: ClarificationFi
     accountingImpact: 'Should this update transaction registers with ledger posting, or master records only?',
   }
   return {
-    id: 'clarify-fallback-' + field,
+    id: 'clarify-fallback-' + file.fileId + '-' + field,
     fileId: file.fileId,
     field,
     question: prompts[field],
@@ -250,9 +250,10 @@ export function normalizeClarificationQuestions(
     !routePriority.includes(question.field) || preferredRouteQuestions.get(question.fileId)?.id === question.id
   )
 
-  if (compatibleQuestions.length === 0) {
-    const uncertainFile = files.find(hasReviewSignal)
-    if (uncertainFile) compatibleQuestions.push(fallbackQuestion(uncertainFile, fallbackField(uncertainFile)))
+  for (const file of files) {
+    if (!hasReviewSignal(file) || compatibleQuestions.some(question => question.fileId === file.fileId)) continue
+    if (compatibleQuestions.length >= 3) break
+    compatibleQuestions.push(fallbackQuestion(file, fallbackField(file)))
   }
   return { summary, questions: compatibleQuestions }
 }
