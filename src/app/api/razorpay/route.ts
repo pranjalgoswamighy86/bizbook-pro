@@ -425,12 +425,32 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Razorpay order amount or gateway fees do not match the approved server pricing. No entitlement was credited.' }, { status: 409 })
       }
 
-      // Payment verified — find subscription. The receipt, entitlement,
-      // recharge history, and audit log are committed as one transaction.
-      const subscription = await db.subscription.findUnique({ where: { tenantId } })
+      // Resolve the same canonical subscription row used by the shared wallet
+      // shown by /api/subscription. A user may purchase from any owned company,
+      // while the wallet subscription can be stored against another owner company.
+      const selectedTenantOwner = await db.userTenant.findFirst({
+        where: { tenantId: access.tenantId, role: 'MAIN_ADMIN', isOwner: true, tenant: { isDeleted: false } },
+        orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
+        select: { userId: true },
+      })
+      const ownerWalletMemberships = selectedTenantOwner
+        ? await db.userTenant.findMany({
+            where: { userId: selectedTenantOwner.userId, role: 'MAIN_ADMIN', isOwner: true, tenant: { isDeleted: false } },
+            orderBy: [{ createdAt: 'asc' }, { tenantId: 'asc' }],
+            select: { tenantId: true },
+          })
+        : []
+      const walletTenantIds = [...new Set(ownerWalletMemberships.map(row => row.tenantId))]
+      const subscription = await db.subscription.findFirst({
+        where: { tenantId: { in: walletTenantIds.length > 0 ? walletTenantIds : [access.tenantId] } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      })
       if (!subscription) {
-        return NextResponse.json({ error: 'No subscription found' }, { status: 404 })
+        return NextResponse.json({ error: 'No subscription found for this shared wallet' }, { status: 404 })
       }
+
+      // The receipt tenant remains the company that initiated checkout; the
+      // subscriptionId points to the canonical shared-wallet subscription.
 
       let applied: { subscription: typeof subscription; newMaxUsers?: number }
       try {

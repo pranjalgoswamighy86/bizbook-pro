@@ -31,7 +31,7 @@ test('subscription pricing is checked against the approved plan table', () => {
 
 test('price validation completes before any paid entitlement update', () => {
   const route = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
-  const validationEnd = route.indexOf('// Payment verified — find subscription')
+  const validationEnd = route.indexOf('// Resolve the same canonical subscription row used by the shared wallet')
   const extraIdCredit = route.indexOf('tx.subscription.updateMany')
   const planCredit = route.indexOf('remainingSeconds: { increment: plan.totalSeconds }')
   assert.ok(validationEnd > 0, 'pricing validation section should exist')
