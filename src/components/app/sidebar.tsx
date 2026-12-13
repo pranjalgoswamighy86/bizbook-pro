@@ -391,6 +391,7 @@ export function AppSidebar() {
       {/* Backup buttons */}
       <div className="px-3 py-2 space-y-1 shrink-0">
         <p className="text-xs font-medium text-sidebar-foreground/60 px-2 mb-1">Data Backup</p>
+        <p className="px-2 text-[10px] text-sidebar-foreground/50">Import Tally Masters before Vouchers.</p>
         <button
           onClick={() => handleDownloadBackup('json')}
           disabled={backupLoading}
@@ -606,6 +607,7 @@ export function AppSidebar() {
       {sidebarOpen && (
         <div className="px-3 py-2 space-y-1 shrink-0">
           <p className="text-xs font-medium text-sidebar-foreground/60 px-2 mb-1">Data Backup</p>
+        <p className="px-2 text-[10px] text-sidebar-foreground/50">Import Tally Masters before Vouchers.</p>
           <button
             onClick={() => handleDownloadBackup('json')}
             disabled={backupLoading}
