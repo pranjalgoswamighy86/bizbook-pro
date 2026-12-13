@@ -209,7 +209,12 @@ export function AppSidebar() {
       })
 
       if (!res.ok) {
-        toast({ title: 'Export Failed', description: 'Could not generate backup.', variant: 'destructive' })
+        const errorData = await res.json().catch(() => ({}))
+        toast({
+          title: 'Export Failed',
+          description: errorData.error || 'Could not generate the requested export.',
+          variant: 'destructive',
+        })
         return
       }
 
@@ -232,7 +237,7 @@ export function AppSidebar() {
         URL.revokeObjectURL(url)
       }
 
-      toast({ title: 'Backup Downloaded', description: `${format === 'json' ? 'JSON' : (format === 'tally-masters' ? 'Tally masters XML' : 'Tally vouchers XML')} export saved successfully.` })
+      toast({ title: 'Export Downloaded', description: `${format === 'json' ? 'JSON backup' : (format === 'tally-masters' ? 'Tally masters XML' : 'Tally vouchers XML')} saved successfully.` })
     } catch {
       toast({ title: 'Export Failed', description: 'Network error. Please try again.', variant: 'destructive' })
     } finally {
