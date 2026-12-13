@@ -75,3 +75,14 @@ test('legacy subscription orders without purpose metadata remain recoverable onl
   assert.match(route, /basePrice !== expectedBasePrice/)
   assert.match(route, /LEGACY_PLAN_BASE_PRICES\[planHours\]/)
 })
+
+
+test('Razorpay credits the canonical subscription from the authenticated shared owner wallet', () => {
+  const route = readFileSync('src/app/api/razorpay/route.ts', 'utf8')
+  assert.match(route, /where: \{ tenantId: access\.tenantId, role: 'MAIN_ADMIN', isOwner: true/)
+  assert.match(route, /where: \{ userId: selectedTenantOwner\.userId, role: 'MAIN_ADMIN', isOwner: true/)
+  assert.match(route, /const walletTenantIds = \[\.\.\.new Set\(ownerWalletMemberships\.map\(row => row\.tenantId\)\)\]/)
+  assert.match(route, /where: \{ tenantId: \{ in: walletTenantIds\.length > 0 \? walletTenantIds : \[access\.tenantId\] \} \}/)
+  assert.match(route, /orderBy: \[\{ createdAt: 'asc' \}, \{ id: 'asc' \}\]/)
+  assert.doesNotMatch(route, /const subscription = await db\.subscription\.findUnique\(\{ where: \{ tenantId \} \}\)/)
+})
