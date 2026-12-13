@@ -33,6 +33,19 @@ test('uncertain analysis always gets a safe fallback question when the model ret
   assert.equal(result.questions[0].field, 'targetModule')
 })
 
+test('multiple uncertain files receive questions in safe batches of at most three', () => {
+  const files = Array.from({ length: 5 }, (_, index) => ({
+    fileId: 'file-' + index,
+    fileName: 'unknown-' + index + '.xlsx',
+    confidence: 0.4,
+    detectedDocumentType: 'unknown',
+    warnings: [],
+  }))
+  const result = normalizeClarificationQuestions({ summary: 'Several files need mapping.', questions: [] }, files)
+  assert.equal(result.questions.length, 3)
+  assert.deepEqual(result.questions.map(question => question.fileId), ['file-0', 'file-1', 'file-2'])
+})
+
 test('stock-column ambiguity is surfaced even when model confidence is high', () => {
   const result = normalizeClarificationQuestions(
     { summary: 'Inventory review', questions: [] },
