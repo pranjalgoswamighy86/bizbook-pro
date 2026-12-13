@@ -116,7 +116,7 @@ export async function POST(req: NextRequest) {
             const updateResult = await tx.creditor.updateMany({
               where: { id, tenantId: access.tenantId, isDeleted: false },
               data: {
-                ...data as any,
+                ...(data as any),
                 ...(openingDelta !== 0 ? { currentBalance: { increment: openingDelta } } : {}),
               },
             })
@@ -134,7 +134,7 @@ export async function POST(req: NextRequest) {
           if (error instanceof Error && error.message === 'CREDITOR_NOT_FOUND') {
             return NextResponse.json({ error: 'Creditor not found' }, { status: 404 })
           }
-          if (error instanceof Error && error.message === 'CREDITOR_UPDATE_CONFLICT' || prismaError.code === 'P2034') {
+          if ((error instanceof Error && error.message === 'CREDITOR_UPDATE_CONFLICT') || prismaError.code === 'P2034') {
             return NextResponse.json({ error: 'Creditor changed concurrently. Refresh and retry.' }, { status: 409 })
           }
           throw error
