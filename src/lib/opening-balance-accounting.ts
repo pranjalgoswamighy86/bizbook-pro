@@ -98,8 +98,9 @@ export async function getPostedOpeningBalance(
 
 /**
  * Posts only the missing difference between the ledger opening balance and
- * the amount already posted. Safe to call repeatedly inside the source write's
- * transaction; retries become a no-op after the first successful commit.
+ * the amount already posted. New ledgers and reviewed reconciliation can
+ * initialize missing history; normal updates fail closed for legacy ledgers
+ * that have no source-controlled opening-balance journal yet.
  */
 export async function syncOpeningBalanceJournal(
   tx: any,
@@ -109,9 +110,23 @@ export async function syncOpeningBalanceJournal(
   ledgerId: string,
   partyName: string,
   openingBalance: number,
+  options: { allowUntrackedInitialization?: boolean; previousOpeningBalance?: number } = {},
 ): Promise<{ changed: boolean; delta: number; entryId?: string }> {
   if (!Number.isFinite(openingBalance)) throw new Error('OPENING_BALANCE_INVALID')
   const target = roundTo2(openingBalance)
+  if (options.allowUntrackedInitialization === false) {
+    const trackedEntries = await tx.journalEntry.findMany({
+      where: { tenantId, sourceType: 'OPENING_BALANCE', sourceId: sourceKey(kind, ledgerId), isPosted: true },
+      select: { id: true },
+      take: 1,
+    })
+    if (trackedEntries.length === 0) {
+      if (options.previousOpeningBalance !== undefined && roundTo2(options.previousOpeningBalance) === target) {
+        return { changed: false, delta: 0 }
+      }
+      throw new Error('OPENING_BALANCE_RECONCILIATION_REQUIRED')
+    }
+  }
   const posted = await getPostedOpeningBalance(tx, tenantId, kind, ledgerId)
   const delta = roundTo2(target - posted)
   if (Math.abs(delta) < 0.01) return { changed: false, delta: 0 }
