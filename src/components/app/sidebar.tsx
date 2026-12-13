@@ -198,7 +198,7 @@ export function AppSidebar() {
     return unsubscribe
   }, [closeMobileDrawer])
 
-  const handleDownloadBackup = async (format: 'json' | 'tally') => {
+  const handleDownloadBackup = async (format: 'json' | 'tally-masters' | 'tally-vouchers') => {
     if (!tenantId) return
     setBackupLoading(true)
     try {
@@ -213,12 +213,12 @@ export function AppSidebar() {
         return
       }
 
-      if (format === 'tally') {
+      if (format !== 'json') {
         const blob = await res.blob()
         const url = URL.createObjectURL(blob)
         const a = document.createElement('a')
         a.href = url
-        a.download = `${tenantName.replace(/[^a-zA-Z0-9]/g, '_')}_tally_export.xml`
+        a.download = `${tenantName.replace(/[^a-zA-Z0-9]/g, '_')}_${format === 'tally-masters' ? 'tally_masters' : 'tally_vouchers'}.xml`
         a.click()
         URL.revokeObjectURL(url)
       } else {
@@ -232,7 +232,7 @@ export function AppSidebar() {
         URL.revokeObjectURL(url)
       }
 
-      toast({ title: 'Backup Downloaded', description: `${format === 'tally' ? 'Tally XML' : 'JSON'} backup saved successfully.` })
+      toast({ title: 'Backup Downloaded', description: `${format === 'json' ? 'JSON' : (format === 'tally-masters' ? 'Tally masters XML' : 'Tally vouchers XML')} export saved successfully.` })
     } catch {
       toast({ title: 'Export Failed', description: 'Network error. Please try again.', variant: 'destructive' })
     } finally {
@@ -276,132 +276,21 @@ export function AppSidebar() {
           {/* v4.65: Switch Company only for MAIN_ADMIN (staff should only see their assigned company) */}
           {canManage(user?.role || 'VIEW_ONLY') && (
             <button
-              onClick={handleSwitchCompany}
-              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-primary hover:bg-sidebar-accent transition-colors"
+              onClick={() => handleDownloadBackup('tally-masters')}
+              disabled={backupLoading}
+              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
             >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              {companies.length > 1 ? 'Switch Company' : 'My Companies'}
+              <Download className="h-3.5 w-3.5" />
+              Export Tally Masters (XML)
             </button>
-          )}
-          {/* v4.65: Add New Company ONLY for MAIN_ADMIN (staff can't open new companies) */}
-          {canManage(user?.role || 'VIEW_ONLY') && (
             <button
-              onClick={() => { setView('company-select'); closeMobileDrawer() }}
-              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-primary hover:bg-sidebar-accent transition-colors"
+              onClick={() => handleDownloadBackup('tally-vouchers')}
+              disabled={backupLoading}
+              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
             >
-              <Plus className="h-3.5 w-3.5" />
-              Add New Company
+              <Download className="h-3.5 w-3.5" />
+              Export Tally Vouchers (XML)
             </button>
-          )}
-          {/* v4.65: Import Backup only for MAIN_ADMIN */}
-          {tenantId && canManage(user?.role || 'VIEW_ONLY') && (
-            <button
-              onClick={() => { setShowBackupImport(true); closeMobileDrawer() }}
-              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-amber-400 hover:bg-sidebar-accent transition-colors"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              Import Backup
-            </button>
-          )}
-        </div>
-      </div>
-
-      <Separator />
-
-      {/* Navigation */}
-      <ScrollArea className="flex-1 min-h-0 px-2 py-2">
-        <nav className="space-y-1">
-          {filteredItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => handleNavClick(item.id)}
-              onMouseEnter={() => {
-                // v4.59: Prefetch module chunk on hover — instant load when clicked
-                // Next.js dynamic imports are cached after first load, so this
-                // only downloads the chunk if it hasn't been loaded yet
-                if (item.id !== currentView && item.id !== 'dashboard' && item.id !== 'company-select') {
-                  const chunkMap: Record<string, () => Promise<unknown>> = {
-                    'sales': () => import('@/components/modules/sale-register'),
-                    'purchases': () => import('@/components/modules/purchase-register'),
-                    'expenses': () => import('@/components/modules/expense-register'),
-                    'inventory': () => import('@/components/modules/inventory'),
-                    'bank': () => import('@/components/modules/bank-statement'),
-                    'pnl': () => import('@/components/modules/pnl-summary'),
-                    'day-report': () => import('@/components/modules/day-report'),
-                    'balance-sheet': () => import('@/components/modules/balance-sheet'),
-                    'debtors': () => import('@/components/modules/debtors'),
-                    'creditors': () => import('@/components/modules/creditors'),
-                    'payments': () => import('@/components/modules/payments'),
-                    'receipts': () => import('@/components/modules/receipts'),
-                    'staff': () => import('@/components/modules/staff-salary'),
-                    'settings': () => import('@/components/modules/settings'),
-                    'audit-log': () => import('@/components/modules/audit-log'),
-                    'batch-expiry': () => import('@/components/modules/batch-expiry'),
-                    'price-lists': () => import('@/components/modules/price-lists'),
-                    'gst-reports': () => import('@/components/modules/gst-reports'),
-                    'backup': () => import('@/components/modules/backup'),
-                    'chart-of-accounts': () => import('@/components/modules/chart-of-accounts'),
-                    'general-ledger': () => import('@/components/modules/general-ledger'),
-                    'ai-import': () => import('@/components/modules/ai-import'),
-                    'subscription': () => import('@/components/modules/subscription'),
-                    'ai-valuation': () => import('@/components/modules/ai-valuation'),
-                    'super-admin-subscriptions': () => import('@/components/modules/super-admin-subscriptions'),
-                    'help-support-management': () => import('@/components/modules/help-support-management'),
-                  }
-                  chunkMap[item.id]?.().catch(() => {})
-                }
-              }}
-              className={cn(
-                'w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors',
-                currentView === item.id
-                  ? 'bg-sidebar-accent text-sidebar-primary font-medium'
-                  : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground'
-              )}
-              title={!sidebarOpen && !isMobile ? item.label : undefined}
-            >
-              {item.icon}
-              <span className="truncate">{item.label}</span>
-            </button>
-          ))}
-
-          {/* v4.49: Help button — opens Help modal with FAQ + guides + AI chat
-              v4.51: Use handleHelpClick to close mobile drawer first
-              v4.67: Hide for Super Admin (they have Help & Support Management panel)
-              v4.110: Show for ALL users — Help & Support Management is now a tab inside
-                     the Help modal (Manage tab, SUPER_ADMIN only). One unified panel. */}
-          <NotificationCenterButton />
-          <button
-            onClick={handleHelpClick}
-            className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-            title={!sidebarOpen && !isMobile ? 'Help & Support' : undefined}
-          >
-            <HelpCircle className="h-4 w-4" />
-            <span className="truncate">Help &amp; Support</span>
-          </button>
-        </nav>
-      </ScrollArea>
-
-      <Separator />
-
-      {/* Backup buttons */}
-      <div className="px-3 py-2 space-y-1 shrink-0">
-        <p className="text-xs font-medium text-sidebar-foreground/60 px-2 mb-1">Data Backup</p>
-        <button
-          onClick={() => handleDownloadBackup('json')}
-          disabled={backupLoading}
-          className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Download Backup (JSON)
-        </button>
-        <button
-          onClick={() => handleDownloadBackup('tally')}
-          disabled={backupLoading}
-          className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export for Tally (XML)
-        </button>
       </div>
 
       <Separator />
@@ -512,103 +401,21 @@ export function AppSidebar() {
             {/* v4.65: Switch/Add Company only for MAIN_ADMIN */}
             {canManage(user?.role || 'VIEW_ONLY') && (
               <button
-                onClick={handleSwitchCompany}
-                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-primary hover:bg-sidebar-accent transition-colors"
+                onClick={() => handleDownloadBackup('tally-masters')}
+                disabled={backupLoading}
+                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
               >
-                <ArrowLeftRight className="h-3.5 w-3.5" />
-                {companies.length > 1 ? 'Switch Company' : 'My Companies'}
+                <Download className="h-3.5 w-3.5" />
+                Export Tally Masters (XML)
               </button>
-            )}
-            {canManage(user?.role || 'VIEW_ONLY') && (
               <button
-                onClick={() => setView('company-select')}
-                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-primary hover:bg-sidebar-accent transition-colors"
+                onClick={() => handleDownloadBackup('tally-vouchers')}
+                disabled={backupLoading}
+                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
               >
-                <Plus className="h-3.5 w-3.5" />
-                Add New Company
+                <Download className="h-3.5 w-3.5" />
+                Export Tally Vouchers (XML)
               </button>
-            )}
-            {tenantId && canManage(user?.role || 'VIEW_ONLY') && (
-              <button
-                onClick={() => setShowBackupImport(true)}
-                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-amber-400 hover:bg-sidebar-accent transition-colors"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                Import Backup
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      <Button
-        variant="ghost"
-        size="icon"
-        className="absolute -right-3 top-6 h-6 w-6 rounded-full border bg-card shadow-sm z-10"
-        onClick={() => setSidebarOpen(!sidebarOpen)}
-      >
-        {sidebarOpen ? <ChevronLeft className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-      </Button>
-
-      <Separator />
-
-      {/* Navigation */}
-      <ScrollArea className="flex-1 min-h-0 px-2 py-2">
-        <nav className="space-y-1">
-          {filteredItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setView(item.id)}
-              className={cn(
-                'w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors',
-                currentView === item.id
-                  ? 'bg-sidebar-accent text-sidebar-primary font-medium'
-                  : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground'
-              )}
-              title={!sidebarOpen ? item.label : undefined}
-            >
-              {item.icon}
-              {sidebarOpen && <span className="truncate">{item.label}</span>}
-            </button>
-          ))}
-
-          <NotificationCenterButton collapsed={!sidebarOpen} />
-
-          {/* v4.50: Help button — desktop sidebar version (always show, even when collapsed)
-              v4.51: Use handleHelpClick for consistent behavior */}
-          <button
-            onClick={handleHelpClick}
-            className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-            title="Help & Support"
-          >
-            <HelpCircle className="h-4 w-4 flex-shrink-0" />
-            {sidebarOpen && <span className="truncate">Help &amp; Support</span>}
-          </button>
-        </nav>
-      </ScrollArea>
-
-      <Separator />
-
-      {/* Backup buttons */}
-      {sidebarOpen && (
-        <div className="px-3 py-2 space-y-1 shrink-0">
-          <p className="text-xs font-medium text-sidebar-foreground/60 px-2 mb-1">Data Backup</p>
-          <button
-            onClick={() => handleDownloadBackup('json')}
-            disabled={backupLoading}
-            className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Download Backup (JSON)
-          </button>
-          <button
-            onClick={() => handleDownloadBackup('tally')}
-            disabled={backupLoading}
-            className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export for Tally (XML)
-          </button>
         </div>
       )}
 
