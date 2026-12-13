@@ -23,6 +23,7 @@ import {
   buildMappingInstructions,
   categoryForTargetModule,
   filterImportDataByAnswers,
+  hasStockMovementSourceFields,
   type ClarificationAnswer,
 } from '@/lib/ai-import-clarification'
 
@@ -368,6 +369,9 @@ export function AIImportPage() {
       if (allowed && allowed.length === 0) throw new Error('The confirmed target module conflicts with the stock or accounting treatment.')
       const target = fileAnswers.find(answer => answer.field === 'targetModule')
       const stockTreatment = fileAnswers.find(answer => answer.field === 'stockTreatment')?.value
+      if (stockTreatment === 'stock_in_out_movements' && !hasStockMovementSourceFields(entry.parsedData)) {
+        throw new Error('Stock movement entries need source date, party, invoice or bill number, and quantity columns. Choose opening quantity or upload a complete register with those source details.')
+      }
       const category = target
         ? categoryForTargetModule(target.value) || entry.category || 'auto'
         : stockTreatment === 'stock_in_out_movements'
@@ -399,6 +403,10 @@ export function AIImportPage() {
         const originalImportData = data.analysis?.importData || {}
         const mappedImportData = filterImportDataByAnswers(originalImportData, fileAnswers) as AnalysisResult['importData']
         const allowed = allowedModulesForAnswers(fileAnswers)
+        const stockTreatment = fileAnswers.find(answer => answer.field === 'stockTreatment')?.value
+        const openingStockWarning = stockTreatment === 'closing_as_opening_stock'
+          ? 'Closing quantity is imported to the product master only. This flow does not post an opening inventory journal to the general ledger.'
+          : ''
         const originalCount = Object.values(originalImportData).reduce((count: number, value: any) => count + (Array.isArray(value) ? value.length : 0), 0)
         const mappedCount = Object.values(mappedImportData).reduce((count: number, value: any) => count + (Array.isArray(value) ? value.length : 0), 0)
         const mappingWarning = originalCount > mappedCount
@@ -407,7 +415,7 @@ export function AIImportPage() {
         const analysis: AnalysisResult = {
           ...data.analysis,
           importData: mappedImportData,
-          warnings: [...(data.analysis?.warnings || []), ...(mappingWarning ? [mappingWarning] : [])],
+          warnings: [...(data.analysis?.warnings || []), ...(mappingWarning ? [mappingWarning] : []), ...(openingStockWarning ? [openingStockWarning] : [])],
         }
         setFileQueue(prev => prev.map(item => item.id === entry.id ? {
           ...item,
@@ -509,6 +517,9 @@ export function AIImportPage() {
       merged.importData.products = Array.from(seen.values())
     }
 
+    if (merged.importData.products?.length) {
+      merged.warnings.push('Product imports update item-master quantities and valuation only; they do not create opening inventory ledger journals.')
+    }
     setMergedAnalysis(merged)
     setAcknowledgePartialExtraction(false)
     const modulesWith = new Set<string>()
