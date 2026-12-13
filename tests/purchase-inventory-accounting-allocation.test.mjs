@@ -51,3 +51,11 @@ test('AI Import and invoice auto-save pass the original purchase lines to shared
   assert.match(aiImport, /await postPurchaseJE\(tx, tid, uid, \{[\s\S]{0,700}items: created\.items/)
   assert.match(invoice, /await postPurchaseJE\(tx, authorizedTenantId, auth\.userId, \{[\s\S]{0,700}items: purchase\.items/)
 })
+test('manual purchase UI explicitly preserves goods versus service classification', () => {
+  const ui = readFileSync('src/components/modules/purchase-register.tsx', 'utf8')
+  assert.match(ui, /saleItemType: 'GOODS' \| 'SERVICE'/)
+  assert.match(ui, /SelectItem value="GOODS">Goods \/ Stock/)
+  assert.match(ui, /SelectItem value="SERVICE">Service \/ Non-stock/)
+  assert.match(ui, /updateItem\(idx, 'saleItemType', v\)/)
+  assert.match(ui, /inv\.itemType === 'SERVICE' \? 'SERVICE' : 'GOODS'/)
+})
