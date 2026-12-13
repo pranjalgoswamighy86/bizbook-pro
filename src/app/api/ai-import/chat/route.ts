@@ -162,7 +162,11 @@ export async function POST(req: NextRequest) {
       ].join('\n\n')
       const response = await analyzeWithAI(prompt, undefined, undefined, { jsonMode: true, maxTokens: 750, temperature: 0.1, timeoutMs: 90000 })
       const normalized = normalizeClarificationQuestions(response.result, fileSummaries)
-      return NextResponse.json({ success: true, mode, provider: response.provider, ...normalized })
+      const askedFileIds = new Set(normalized.questions.map(question => question.fileId))
+      const reviewedFileIds = fileSummaries
+        .filter(file => !askedFileIds.has(file.fileId) && !requiresImportClarification([file]))
+        .map(file => file.fileId)
+      return NextResponse.json({ success: true, mode, provider: response.provider, ...normalized, reviewedFileIds })
     }
 
     const prompt = [
