@@ -84,6 +84,11 @@ function normalizedName(value: unknown): string {
   return String(value ?? '').trim()
 }
 
+function settlementLedger(paymentMode: unknown): string {
+  const mode = normalizedName(paymentMode).toUpperCase()
+  return !mode || mode === 'CASH' ? 'Cash' : 'Bank'
+}
+
 function parentGroupName(type: unknown): string {
   return String(type ?? '').toUpperCase() === 'SUPPLIER' ? 'Sundry Creditors' : 'Sundry Debtors'
 }
@@ -229,6 +234,7 @@ export function buildTallyMastersXml(companyName: string, data: TallyExportData)
   addLedger('Sales Account', 'Sales Accounts')
   addLedger('Purchase Account', 'Purchase Accounts')
   addLedger('Discount Allowed', 'Indirect Expenses')
+  addLedger('Bank', 'Bank Accounts')
   addLedger('CGST', 'Duties & Taxes')
   addLedger('SGST', 'Duties & Taxes')
   addLedger('IGST', 'Duties & Taxes')
@@ -286,7 +292,7 @@ export function buildTallyVouchersXml(companyName: string, data: TallyExportData
     if (!party) throw new Error('Tally export found a sale without a customer name.')
     if (due > 0) entries.push(ledgerEntry(party, -due, true))
     if (isCash) entries.push(ledgerEntry('Cash', -total, true))
-    else if (received > 0) entries.push(ledgerEntry('Cash', -received, true))
+    else if (received > 0) entries.push(ledgerEntry(settlementLedger(sale.paymentMode), -received, true))
     if (lines.goodsAmount > 0) entries.push(ledgerEntry('Sales Account', lines.goodsAmount, false, lines.allocations))
     if (lines.serviceAmount > 0) entries.push(ledgerEntry('Sales Account', lines.serviceAmount, false))
     if (!lines.items.length && subtotal > 0) entries.push(ledgerEntry('Sales Account', subtotal, false))
@@ -317,7 +323,7 @@ export function buildTallyVouchersXml(companyName: string, data: TallyExportData
     if (!party) throw new Error('Tally export found a purchase without a supplier name.')
     const entries: string[] = []
     if (due > 0) entries.push(ledgerEntry(party, due, false))
-    if (paid > 0) entries.push(ledgerEntry('Cash', paid, false))
+    if (paid > 0) entries.push(ledgerEntry(settlementLedger(purchase.paymentMode), paid, false))
     if (lines.goodsAmount > 0) entries.push(ledgerEntry('Purchase Account', -lines.goodsAmount, true, lines.allocations))
     if (lines.serviceAmount > 0) entries.push(ledgerEntry('Purchase Account', -lines.serviceAmount, true))
     if (!lines.items.length && subtotal > 0) entries.push(ledgerEntry('Purchase Account', -subtotal, true))
@@ -337,7 +343,7 @@ export function buildTallyVouchersXml(companyName: string, data: TallyExportData
     const narration = category + ': ' + normalizedName(expense.description) + (expense.notes ? '. ' + String(expense.notes) : '')
     const entries = [
       ledgerEntry(category, -expenseAmount, true),
-      ledgerEntry('Cash', expenseAmount, false),
+      ledgerEntry(settlementLedger(expense.paymentMode), expenseAmount, false),
     ]
     messages.push(voucher('Journal', 'EXP-' + String(expense.id || expense.createdAt || messages.length + 1), expense.date, '', narration, entries))
   }
