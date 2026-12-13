@@ -34,8 +34,8 @@ export type ClarificationFileSummary = {
 const MODULE_CHOICES: ClarificationChoice[] = [
   { value: 'sales', label: 'Sales Register' },
   { value: 'purchases', label: 'Purchase Register' },
-  { value: 'opening_stock', label: 'Inventory / Opening Stock' },
-  { value: 'product_master', label: 'Product Master / Price List' },
+  { value: 'opening_stock', label: 'Inventory / Opening Stock (quantity and value only; no GL entry)' },
+  { value: 'product_master', label: 'Product Master / Price List (no GL entry)' },
   { value: 'expenses', label: 'Expense Register' },
   { value: 'parties', label: 'Party List' },
   { value: 'bankTransactions', label: 'Bank Transactions' },
@@ -45,7 +45,7 @@ const MODULE_CHOICES: ClarificationChoice[] = [
 const FIELD_CHOICES: Record<ClarificationField, ClarificationChoice[]> = {
   targetModule: MODULE_CHOICES,
   stockTreatment: [
-    { value: 'closing_as_opening_stock', label: 'Use Closing Balance as Opening Stock' },
+    { value: 'closing_as_opening_stock', label: 'Use Closing Balance as opening quantity (no GL entry)' },
     { value: 'stock_in_out_movements', label: 'Import Stock-In / Stock-Out as purchase / sales entries' },
     { value: 'product_master_only', label: 'Import product details only; leave quantities unchanged' },
   ],
@@ -108,6 +108,39 @@ function parseResponse(value: unknown): Record<string, unknown> | null {
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
     } catch { return null }
   }
+}
+
+export function collectImportColumnNames(value: unknown): string[] {
+  const output = new Set<string>()
+  const visit = (current: unknown, depth: number) => {
+    if (depth > 5 || output.size >= 60 || current == null) return
+    if (Array.isArray(current)) {
+      for (const item of current.slice(0, 15)) {
+        if (item && typeof item === 'object') visit(item, depth + 1)
+        if (output.size >= 60) break
+      }
+      return
+    }
+    if (typeof current !== 'object') return
+    for (const [key, child] of Object.entries(current as Record<string, unknown>)) {
+      if (['base64', 'dataUrl', 'password', 'token', '_rawResponse'].includes(key)) continue
+      output.add(key.slice(0, 100))
+      if (output.size >= 60) break
+      if (child && typeof child === 'object') visit(child, depth + 1)
+    }
+  }
+  visit(value, 0)
+  return Array.from(output)
+}
+
+export function hasStockMovementSourceFields(value: unknown): boolean {
+  const columns = collectImportColumnNames(value).map(name => name.toLowerCase().replace(/[^a-z0-9]/g, ''))
+  const has = (patterns: RegExp[]) => columns.some(column => patterns.some(pattern => pattern.test(column)))
+  const hasDate = has([/^date$/, /invoicedate/, /billdate/, /transactiondate/])
+  const hasParty = has([/^party(name)?$/, /^customer(name)?$/, /^supplier(name)?$/, /^vendor(name)?$/])
+  const hasSourceNumber = has([/invoiceno/, /invoicenumber/, /billno/, /billnumber/, /voucherno/, /vouchernumber/, /documentno/])
+  const hasMovement = has([/stockin/, /stockout/, /inward/, /outward/, /^quantity$/, /^qty$/])
+  return hasDate && hasParty && hasSourceNumber && hasMovement
 }
 
 function columnText(file: ClarificationFileSummary): string {
@@ -306,6 +339,3 @@ export function buildMappingInstructions(answers: ClarificationAnswer[]): string
   })).join('\n').slice(0, 2000)
 }
 
-export function targetModuleForAnswer(value: string): string | null {
-  return TARGET_TO_MODULE[value] || null
-}
