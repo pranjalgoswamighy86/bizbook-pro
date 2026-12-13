@@ -55,3 +55,11 @@ test('purchase deletion reverses supplier balances with tenant-scoped atomic dec
   assert.ok(!block.includes('currentBalance: roundTo2(creditor.currentBalance - due)'))
   assert.ok(!block.includes('currentBalance: roundTo2(party.currentBalance - due)'))
 })
+
+ 
+test('purchase deletion refuses to reduce stock below zero after units have been consumed', () => {
+  const deleteBlock = source.slice(source.indexOf("if (action === 'delete')"))
+  assert.ok(deleteBlock.includes('currentStock: { equals: inventoryItem.currentStock, gte: quantity }'))
+  assert.ok(deleteBlock.includes('latestItem.currentStock < quantity'))
+  assert.ok(deleteBlock.includes('PURCHASE_DELETE_STOCK_CONFLICT'))
+})
