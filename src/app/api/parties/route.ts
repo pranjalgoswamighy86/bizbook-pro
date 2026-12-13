@@ -240,6 +240,64 @@ export async function POST(req: NextRequest) {
             }
           }
 
+          const partyNames = Array.from(new Set([current.name, nextName]))
+          const retiresCustomer = ['CUSTOMER', 'BOTH'].includes(current.type) && !['CUSTOMER', 'BOTH'].includes(nextType)
+          const retiresSupplier = ['SUPPLIER', 'BOTH'].includes(current.type) && !['SUPPLIER', 'BOTH'].includes(nextType)
+
+          // A type downgrade must not strand an active sub-ledger. The Party
+          // model has one shared opening balance, so any non-zero opening
+          // balance makes a downgrade ambiguous and requires manual reclassification.
+          if ((retiresCustomer || retiresSupplier) && Number(current.openingBalance) !== 0) {
+            throw new Error('PARTY_UPDATE_TYPE_BALANCE_CONFLICT')
+          }
+
+          if (retiresCustomer) {
+            const debtor = await tx.debtor.findFirst({
+              where: { name: nextName, tenantId: access.tenantId, isDeleted: false },
+            })
+            const sales = await tx.sale.findMany({
+              where: { tenantId: access.tenantId, isDeleted: false, partyName: { in: partyNames } },
+              select: { totalAmount: true, amountReceived: true, amountPaid: true },
+            })
+            const hasOpenReceivable = sales.some((sale: { totalAmount: number; amountReceived: number; amountPaid: number }) => {
+              const paid = sale.amountReceived || sale.amountPaid || 0
+              return Math.abs(Math.round((sale.totalAmount - paid) * 100) / 100) >= 0.01
+            })
+            if (hasOpenReceivable || (debtor && (Number(debtor.openingBalance) !== 0 || Number(debtor.currentBalance) !== 0))) {
+              throw new Error('PARTY_UPDATE_TYPE_BALANCE_CONFLICT')
+            }
+            if (debtor) {
+              const archived = await tx.debtor.updateMany({
+                where: { id: debtor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { isDeleted: true, deletedAt: new Date() },
+              })
+              if (archived.count !== 1) throw new Error('PARTY_UPDATE_CONFLICT')
+            }
+          }
+
+          if (retiresSupplier) {
+            const creditor = await tx.creditor.findFirst({
+              where: { name: nextName, tenantId: access.tenantId, isDeleted: false },
+            })
+            const purchases = await tx.purchase.findMany({
+              where: { tenantId: access.tenantId, isDeleted: false, partyName: { in: partyNames } },
+              select: { totalAmount: true, amountPaid: true },
+            })
+            const hasOpenPayable = purchases.some((purchase: { totalAmount: number; amountPaid: number }) =>
+              Math.abs(Math.round((purchase.totalAmount - purchase.amountPaid) * 100) / 100) >= 0.01
+            )
+            if (hasOpenPayable || (creditor && (Number(creditor.openingBalance) !== 0 || Number(creditor.currentBalance) !== 0))) {
+              throw new Error('PARTY_UPDATE_TYPE_BALANCE_CONFLICT')
+            }
+            if (creditor) {
+              const archived = await tx.creditor.updateMany({
+                where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false },
+                data: { isDeleted: true, deletedAt: new Date() },
+              })
+              if (archived.count !== 1) throw new Error('PARTY_UPDATE_CONFLICT')
+            }
+          }
+
           const nextOpeningBalance = Object.prototype.hasOwnProperty.call(updateData, 'openingBalance')
             ? Number(updateData.openingBalance)
             : current.openingBalance
@@ -278,6 +336,12 @@ export async function POST(req: NextRequest) {
         const prismaError = error as { code?: string }
         if (error instanceof Error && error.message === 'PARTY_UPDATE_NOT_FOUND') {
           return NextResponse.json({ error: 'Party not found' }, { status: 404 })
+        }
+        if (error instanceof Error && error.message === 'PARTY_UPDATE_TYPE_BALANCE_CONFLICT') {
+          return NextResponse.json({
+            error: 'Settle or reclassify the opening and outstanding balance before changing this party type.',
+            code: 'PARTY_TYPE_CHANGE_HAS_BALANCE',
+          }, { status: 409 })
         }
         if (error instanceof Error && ['PARTY_UPDATE_NAME_CONFLICT', 'PARTY_UPDATE_LEDGER_NAME_CONFLICT'].includes(error.message)) {
           return NextResponse.json({ error: 'A party or ledger with this name already exists in this company' }, { status: 409 })
@@ -540,79 +604,18 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // ── UPDATE-BALANCE ──────────────────────────────────────
+    // Direct balance writes bypass the general ledger and, for BOTH parties,
+    // changed receivable and payable balances together. No client uses this legacy
+    // action, so reject it until an offset account and transaction side are supplied.
     if (action === 'update-balance') {
-      const { tenantId, partyName, amount, direction } = body
+      const { tenantId } = body
       const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      if (
-        typeof amount !== 'number' ||
-        !Number.isFinite(amount) ||
-        amount < 0 ||
-        (direction !== 'increase' && direction !== 'decrease') ||
-        typeof partyName !== 'string' ||
-        !partyName.trim()
-      ) {
-        return NextResponse.json({ error: 'A valid party name, non-negative amount and direction are required' }, { status: 400 })
-      }
 
-      const normalizedPartyName = partyName.trim()
-      const balanceChange = direction === 'increase' ? { increment: amount } : { decrement: amount }
-
-      try {
-        const updated = await db.$transaction(async (tx: any) => {
-          const tenantScope = { tenantId: access.tenantId, isDeleted: false }
-          const party = await tx.party.findFirst({
-            where: { name: normalizedPartyName, ...tenantScope },
-          })
-          if (!party) return null
-
-          const partyWrite = await tx.party.updateMany({
-            where: { id: party.id, ...tenantScope },
-            data: { currentBalance: balanceChange },
-          })
-          if (partyWrite.count !== 1) throw new Error('PARTY_BALANCE_CONFLICT')
-
-          if (party.type === 'CUSTOMER' || party.type === 'BOTH') {
-            const debtor = await tx.debtor.findFirst({
-              where: { name: normalizedPartyName, ...tenantScope },
-            })
-            if (debtor) {
-              const debtorWrite = await tx.debtor.updateMany({
-                where: { id: debtor.id, ...tenantScope },
-                data: { currentBalance: balanceChange },
-              })
-              if (debtorWrite.count !== 1) throw new Error('PARTY_BALANCE_CONFLICT')
-            }
-          }
-
-          if (party.type === 'SUPPLIER' || party.type === 'BOTH') {
-            const creditor = await tx.creditor.findFirst({
-              where: { name: normalizedPartyName, ...tenantScope },
-            })
-            if (creditor) {
-              const creditorWrite = await tx.creditor.updateMany({
-                where: { id: creditor.id, ...tenantScope },
-                data: { currentBalance: balanceChange },
-              })
-              if (creditorWrite.count !== 1) throw new Error('PARTY_BALANCE_CONFLICT')
-            }
-          }
-
-          return tx.party.findFirst({ where: { id: party.id, ...tenantScope } })
-        }, { isolationLevel: 'Serializable' })
-
-        if (!updated) return NextResponse.json({ error: 'Party not found' }, { status: 404 })
-        return NextResponse.json({ party: updated })
-      } catch (error) {
-        if (
-          (error instanceof Error && error.message === 'PARTY_BALANCE_CONFLICT') ||
-          (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034')
-        ) {
-          return NextResponse.json({ error: 'Party balance changed concurrently; please retry' }, { status: 409 })
-        }
-        throw error
-      }
+      return NextResponse.json({
+        error: 'Direct party balance adjustments are disabled. Record the balance through its sale, purchase, payment, receipt, or opening-balance workflow.',
+        code: 'DIRECT_PARTY_BALANCE_ADJUSTMENT_DISABLED',
+      }, { status: 410 })
     }
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })

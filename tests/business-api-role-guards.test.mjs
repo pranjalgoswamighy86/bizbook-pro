@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs'
 const read = (path) => readFileSync(path, 'utf8')
 const attendance = read('src/app/api/attendance/route.ts')
 const parties = read('src/app/api/parties/route.ts')
+const debtors = read('src/app/api/debtors/route.ts')
+const creditors = read('src/app/api/creditors/route.ts')
 const products = read('src/app/api/products/route.ts')
 const tds = read('src/app/api/tds/route.ts')
 const autoBackup = read('src/app/api/auto-backup/route.ts')
@@ -24,7 +26,7 @@ test('attendance check-in and check-out require a write role; corrections requir
 
 test('party master and balance mutations are role restricted', () => {
   assert.match(parties, /requireAuthAndRole\(req, tenantId, Number\(data\?\.openingBalance/)
-  assert.match(parties, /action === 'update-balance'[\s\S]*?requireAuthAndRole\(req, tenantId, \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+  assert.match(parties, /DIRECT_PARTY_BALANCE_ADJUSTMENT_DISABLED/)
   assert.match(parties, /action === 'delete'[\s\S]*?requireAuthAndRole\(req, tenantId, \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
 })
 
@@ -52,4 +54,13 @@ test('E-Way bill cancellation and extension require admin roles', () => {
 
 test('IRP cancellation requires an administrator role', () => {
   assert.match(einvoice, /action === 'cancel' \|\| action === 'cancel-irp'[\s\S]*?\['JUNIOR_ADMIN', 'MAIN_ADMIN'\]/)
+})
+
+test('debtor and creditor opening balances and deletion require administrator roles', () => {
+  for (const route of [debtors, creditors]) {
+    assert.match(route, /openingBalance !== 0 && access\.role === 'DATA_ENTRY'/)
+    assert.match(route, /Number\(current\.openingBalance\) !== Number\(data\.openingBalance\)/)
+    assert.match(route, /Opening balance changes require an administrator role/)
+    assert.match(route, /action === 'delete'[\s\S]*?requireAuthAndRole\(req, tenantId, \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+  }
 })
