@@ -89,6 +89,9 @@ test('voucher export posts balanced sales, purchase, and expense vouchers with i
   assert.match(xml, /<ACTUALQTY>2 PCS<\/ACTUALQTY>/)
   assert.match(xml, /<ACTUALQTY>4 PCS<\/ACTUALQTY>/)
   assert.match(xml, /<LEDGERNAME>Customer &amp; Co\.<\/LEDGERNAME>/)
+  assert.match(xml, /<LEDGERNAME>Customer &amp; Co\.<\/LEDGERNAME><ISDEEMEDPOSITIVE>Yes<\/ISDEEMEDPOSITIVE><AMOUNT>-100\.00<\/AMOUNT>/)
+  assert.match(xml, /<LEDGERNAME>Supplier Co\.<\/LEDGERNAME><ISDEEMEDPOSITIVE>No<\/ISDEEMEDPOSITIVE><AMOUNT>100\.00<\/AMOUNT>/)
+  assert.match(xml, /<LEDGERNAME>Purchase Account<\/LEDGERNAME><ISDEEMEDPOSITIVE>Yes<\/ISDEEMEDPOSITIVE><AMOUNT>-100\.00<\/AMOUNT>/)
   assert.match(xml, /<LEDGERNAME>Bank<\/LEDGERNAME>/)
   assert.match(xml, /<LEDGERNAME>CGST<\/LEDGERNAME>/)
   assert.match(xml, /<LEDGERNAME>SGST<\/LEDGERNAME>/)
@@ -137,4 +140,33 @@ test('backup export reads records only from the authenticated tenant', () => {
   assert.match(route, /const authorizedTenantId = access\.tenantId/)
   assert.match(route, /const where = \{ tenantId: authorizedTenantId, isDeleted: false \}/)
   assert.doesNotMatch(route, /findMany\(\{ where: \{ tenantId, isDeleted: false \} \}\)/)
+})
+
+test('sale-level discount and reduced GST remain balanced in the voucher', () => {
+  const xml = buildTallyVouchersXml('Bakers Mart', {
+    sales: [{
+      invoiceNumber: 'S-DISCOUNT',
+      date: '2026-04-01',
+      partyName: 'Customer',
+      invoiceStatus: 'CONFIRMED',
+      items: JSON.stringify([{
+        name: 'Consulting',
+        saleItemType: 'SERVICE',
+        qty: 1,
+        rate: 100,
+        amount: 100,
+        totalTax: 18,
+        taxes: [{ name: 'GST', amount: 18 }],
+      }]),
+      subtotal: 100,
+      gstAmount: 16.2,
+      totalAmount: 106.2,
+      amountReceived: 0,
+      discountPercent: 10,
+    }],
+  })
+
+  assert.match(xml, /<LEDGERNAME>Discount Allowed<\/LEDGERNAME><ISDEEMEDPOSITIVE>Yes<\/ISDEEMEDPOSITIVE><AMOUNT>-10\.00<\/AMOUNT>/)
+  assert.match(xml, /<LEDGERNAME>CGST<\/LEDGERNAME><ISDEEMEDPOSITIVE>No<\/ISDEEMEDPOSITIVE><AMOUNT>8\.10<\/AMOUNT>/)
+  assert.match(xml, /<LEDGERNAME>SGST<\/LEDGERNAME><ISDEEMEDPOSITIVE>No<\/ISDEEMEDPOSITIVE><AMOUNT>8\.10<\/AMOUNT>/)
 })
