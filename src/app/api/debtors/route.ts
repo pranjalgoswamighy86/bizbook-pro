@@ -116,7 +116,7 @@ export async function POST(req: NextRequest) {
             const updateResult = await tx.debtor.updateMany({
               where: { id, tenantId: access.tenantId, isDeleted: false },
               data: {
-                ...data as any,
+                ...(data as any),
                 ...(openingDelta !== 0 ? { currentBalance: { increment: openingDelta } } : {}),
               },
             })
@@ -134,7 +134,7 @@ export async function POST(req: NextRequest) {
           if (error instanceof Error && error.message === 'DEBTOR_NOT_FOUND') {
             return NextResponse.json({ error: 'Debtor not found' }, { status: 404 })
           }
-          if (error instanceof Error && error.message === 'DEBTOR_UPDATE_CONFLICT' || prismaError.code === 'P2034') {
+          if ((error instanceof Error && error.message === 'DEBTOR_UPDATE_CONFLICT') || prismaError.code === 'P2034') {
             return NextResponse.json({ error: 'Debtor changed concurrently. Refresh and retry.' }, { status: 409 })
           }
           throw error
