@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
+import { syncOpeningBalanceJournal } from '@/lib/opening-balance-accounting'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 
 // Helper: sync Party data to Debtor/Creditor models
@@ -10,7 +11,8 @@ async function syncToDebtorCreditor(
   data: { phone?: string | null; email?: string | null; address?: string | null; gstNumber?: string | null },
   type: string,
   openingBalance?: number,
-  currentBalanceAdjustment?: number
+  currentBalanceAdjustment?: number,
+  userId: string | null = null
 ) {
   const syncData = {
     phone: data.phone ?? null,
@@ -22,17 +24,19 @@ async function syncToDebtorCreditor(
   // If CUSTOMER or BOTH → upsert Debtor
   if (type === 'CUSTOMER' || type === 'BOTH') {
     const existingDebtor = await client.debtor.findFirst({ where: { name, tenantId, isDeleted: false } })
+    let debtor = existingDebtor
     if (existingDebtor) {
       const updateData: Record<string, unknown> = { ...syncData }
-      if (openingBalance !== undefined) {
-        updateData.openingBalance = openingBalance
+      if (openingBalance !== undefined) updateData.openingBalance = openingBalance
+      const balanceDelta = openingBalance !== undefined
+        ? Number(openingBalance) - Number(existingDebtor.openingBalance)
+        : currentBalanceAdjustment
+      if (balanceDelta !== undefined && balanceDelta !== 0) {
+        updateData.currentBalance = existingDebtor.currentBalance + balanceDelta
       }
-      if (currentBalanceAdjustment !== undefined) {
-        updateData.currentBalance = existingDebtor.currentBalance + currentBalanceAdjustment
-      }
-      await client.debtor.update({ where: { id: existingDebtor.id, tenantId, isDeleted: false }, data: updateData })
+      debtor = await client.debtor.update({ where: { id: existingDebtor.id, tenantId, isDeleted: false }, data: updateData })
     } else {
-      await client.debtor.create({
+      debtor = await client.debtor.create({
         data: {
           name,
           tenantId,
@@ -42,22 +46,25 @@ async function syncToDebtorCreditor(
         },
       })
     }
+    await syncOpeningBalanceJournal(client, tenantId, userId, 'DEBTOR', debtor.id, name, debtor.openingBalance)
   }
 
   // If SUPPLIER or BOTH → upsert Creditor
   if (type === 'SUPPLIER' || type === 'BOTH') {
     const existingCreditor = await client.creditor.findFirst({ where: { name, tenantId, isDeleted: false } })
+    let creditor = existingCreditor
     if (existingCreditor) {
       const updateData: Record<string, unknown> = { ...syncData }
-      if (openingBalance !== undefined) {
-        updateData.openingBalance = openingBalance
+      if (openingBalance !== undefined) updateData.openingBalance = openingBalance
+      const balanceDelta = openingBalance !== undefined
+        ? Number(openingBalance) - Number(existingCreditor.openingBalance)
+        : currentBalanceAdjustment
+      if (balanceDelta !== undefined && balanceDelta !== 0) {
+        updateData.currentBalance = existingCreditor.currentBalance + balanceDelta
       }
-      if (currentBalanceAdjustment !== undefined) {
-        updateData.currentBalance = existingCreditor.currentBalance + currentBalanceAdjustment
-      }
-      await client.creditor.update({ where: { id: existingCreditor.id, tenantId, isDeleted: false }, data: updateData })
+      creditor = await client.creditor.update({ where: { id: existingCreditor.id, tenantId, isDeleted: false }, data: updateData })
     } else {
-      await client.creditor.create({
+      creditor = await client.creditor.create({
         data: {
           name,
           tenantId,
@@ -67,6 +74,7 @@ async function syncToDebtorCreditor(
         },
       })
     }
+    await syncOpeningBalanceJournal(client, tenantId, userId, 'CREDITOR', creditor.id, name, creditor.openingBalance)
   }
 }
 
@@ -117,7 +125,9 @@ export async function POST(req: NextRequest) {
             created.name,
             { phone: created.phone, email: created.email, address: created.address, gstNumber: created.gstNumber },
             created.type,
-            openingBalance
+            openingBalance,
+            undefined,
+            access.userId
           )
           return created
         }, { isolationLevel: 'Serializable' })
@@ -138,7 +148,9 @@ export async function POST(req: NextRequest) {
                 existing.name,
                 { phone: existing.phone, email: existing.email, address: existing.address, gstNumber: existing.gstNumber },
                 existing.type,
-                existing.openingBalance
+                existing.openingBalance,
+                undefined,
+                access.userId
               )
             }, { isolationLevel: 'Serializable' })
             return NextResponse.json({ party: existing })
@@ -326,7 +338,8 @@ export async function POST(req: NextRequest) {
             { phone: updated.phone, email: updated.email, address: updated.address, gstNumber: updated.gstNumber },
             nextType,
             nextOpeningBalance,
-            balanceAdjustment !== 0 ? balanceAdjustment : undefined
+            balanceAdjustment !== 0 ? balanceAdjustment : undefined,
+            access.userId
           )
           return updated
         }, { isolationLevel: 'Serializable' })
@@ -583,7 +596,9 @@ export async function POST(req: NextRequest) {
             resolved.name,
             { phone: resolved.phone, email: resolved.email, address: resolved.address, gstNumber: resolved.gstNumber },
             resolved.type,
-            resolved.openingBalance
+            resolved.openingBalance,
+            undefined,
+            access.userId
           )
           return resolved
         }, { isolationLevel: 'Serializable' })

@@ -22,6 +22,12 @@ export async function POST(req: NextRequest) {
 
       const { entryDate, reference, description, lines, sourceType, sourceId, createdBy } = body
 
+      // Manual-entry clients cannot label arbitrary journals as a source-owned
+      // transaction or opening-balance entry.
+      if ((sourceType && sourceType !== 'MANUAL') || sourceId) {
+        return NextResponse.json({ error: 'Manual journal entries cannot claim a protected source type or source ID.' }, { status: 400 })
+      }
+
       if (!entryDate || !description || !lines || !Array.isArray(lines) || lines.length < 2) {
         return NextResponse.json({ error: 'Entry date, description, and at least 2 lines are required' }, { status: 400 })
       }
@@ -58,8 +64,8 @@ export async function POST(req: NextRequest) {
           entryDate: new Date(entryDate),
           reference: reference || null,
           description,
-          sourceType: sourceType || 'MANUAL',
-          sourceId: sourceId || null,
+          sourceType: 'MANUAL',
+          sourceId: null,
           isPosted: true,
           tenantId,
           createdBy: createdBy || null,
@@ -156,6 +162,23 @@ export async function POST(req: NextRequest) {
         })
 
         if (!originalEntry) return { error: 'NOT_FOUND' as const }
+
+        // Opening-balance journals are controlled by their debtor/creditor
+        // source records. Reversing them directly would desynchronize GL from
+        // the sub-ledger, and reversing that reversal would recreate the same
+        // mismatch in the opposite direction.
+        if (originalEntry.sourceType === 'OPENING_BALANCE') {
+          return { error: 'SOURCE_CONTROLLED_OPENING_BALANCE' as const }
+        }
+        if (originalEntry.sourceType === 'MANUAL' && originalEntry.sourceId) {
+          const reversedSource = await tx.journalEntry.findFirst({
+            where: { id: originalEntry.sourceId, tenantId },
+            select: { sourceType: true },
+          })
+          if (reversedSource?.sourceType === 'OPENING_BALANCE') {
+            return { error: 'SOURCE_CONTROLLED_OPENING_BALANCE' as const }
+          }
+        }
         if (!originalEntry.isPosted) return { error: 'UNPOSTED' as const }
         if (originalEntry.lines.length < 2) return { error: 'INVALID_LINES' as const }
 
@@ -239,6 +262,12 @@ export async function POST(req: NextRequest) {
       if ('error' in reversalResult) {
         if (reversalResult.error === 'NOT_FOUND') return NextResponse.json({ error: 'Entry not found' }, { status: 404 })
         if (reversalResult.error === 'UNPOSTED') return NextResponse.json({ error: 'Cannot reverse an unposted entry' }, { status: 400 })
+        if (reversalResult.error === 'SOURCE_CONTROLLED_OPENING_BALANCE') {
+          return NextResponse.json({
+            error: 'Opening-balance entries are controlled by the debtor or creditor ledger. Change the source balance and run reconciliation instead.',
+            code: 'OPENING_BALANCE_JOURNAL_SOURCE_CONTROLLED',
+          }, { status: 409 })
+        }
         if (reversalResult.error === 'UNBALANCED') return NextResponse.json({ error: 'Cannot reverse an unbalanced journal entry. Correct the source entry first.', code: 'JOURNAL_ENTRY_UNBALANCED' }, { status: 422 })
         return NextResponse.json({ error: 'Cannot reverse a journal entry with invalid debit/credit lines.', code: 'JOURNAL_ENTRY_INVALID_LINES' }, { status: 422 })
       }

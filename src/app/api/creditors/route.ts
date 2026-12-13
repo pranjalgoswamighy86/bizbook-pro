@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
+import { syncOpeningBalanceJournal } from '@/lib/opening-balance-accounting'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 
 // =====================================================================
@@ -50,9 +51,13 @@ export async function POST(req: NextRequest) {
       if (openingBalance !== 0 && access.role === 'DATA_ENTRY') {
         return NextResponse.json({ error: 'Opening balance changes require an administrator role.' }, { status: 403 })
       }
-      const creditor = await db.creditor.create({
-        data: { ...data, tenantId: access.tenantId, currentBalance: openingBalance } as any,
-      })
+      const creditor = await db.$transaction(async (tx) => {
+        const created = await tx.creditor.create({
+          data: { ...data, tenantId: access.tenantId, currentBalance: openingBalance } as any,
+        })
+        await syncOpeningBalanceJournal(tx, access.tenantId, access.userId, 'CREDITOR', created.id, created.name, created.openingBalance)
+        return created
+      }, { isolationLevel: 'Serializable' })
       return NextResponse.json({ creditor })
     }
 
@@ -100,6 +105,42 @@ export async function POST(req: NextRequest) {
         if (!creditor) return NextResponse.json({ error: 'Creditor not found' }, { status: 404 })
         return NextResponse.json({ creditor })
       }
+      if (data.openingBalance !== undefined) {
+        try {
+          const creditor = await db.$transaction(async (tx) => {
+            const current = await tx.creditor.findFirst({
+              where: { id, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (!current) throw new Error('CREDITOR_NOT_FOUND')
+            const openingDelta = Number(data.openingBalance) - Number(current.openingBalance)
+            const updateResult = await tx.creditor.updateMany({
+              where: { id, tenantId: access.tenantId, isDeleted: false },
+              data: {
+                ...(data as any),
+                ...(openingDelta !== 0 ? { currentBalance: { increment: openingDelta } } : {}),
+              },
+            })
+            if (updateResult.count !== 1) throw new Error('CREDITOR_UPDATE_CONFLICT')
+            const updated = await tx.creditor.findFirst({
+              where: { id, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (!updated) throw new Error('CREDITOR_UPDATE_CONFLICT')
+            await syncOpeningBalanceJournal(tx, access.tenantId, access.userId, 'CREDITOR', updated.id, updated.name, updated.openingBalance)
+            return updated
+          }, { isolationLevel: 'Serializable' })
+          return NextResponse.json({ creditor })
+        } catch (error: unknown) {
+          const prismaError = error as { code?: string }
+          if (error instanceof Error && error.message === 'CREDITOR_NOT_FOUND') {
+            return NextResponse.json({ error: 'Creditor not found' }, { status: 404 })
+          }
+          if ((error instanceof Error && error.message === 'CREDITOR_UPDATE_CONFLICT') || prismaError.code === 'P2034') {
+            return NextResponse.json({ error: 'Creditor changed concurrently. Refresh and retry.' }, { status: 409 })
+          }
+          throw error
+        }
+      }
+
       const updateResult = await db.creditor.updateMany({
         where: { id, tenantId: access.tenantId, isDeleted: false },
         data: data as any,

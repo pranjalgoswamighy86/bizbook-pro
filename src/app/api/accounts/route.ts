@@ -195,6 +195,7 @@ export async function POST(req: NextRequest) {
         { accountCode: '30100', name: 'Capital', type: 'Equity', description: 'Owner capital contributions' },
         { accountCode: '30200', name: 'Retained Earnings', type: 'Equity', description: 'Accumulated profits' },
         { accountCode: '30300', name: 'Drawings', type: 'Equity', description: 'Owner withdrawals' },
+        { accountCode: '30400', name: 'Opening Balance Equity', type: 'Equity', description: 'Temporary offset for verified opening balances; clear against owner capital or retained earnings during opening balance review' },
         // Revenue
         { accountCode: '40000', name: 'Revenue', type: 'Revenue', description: 'All income' },
         { accountCode: '40100', name: 'Sales Revenue', type: 'Revenue', description: 'Income from sales of goods/services' },
