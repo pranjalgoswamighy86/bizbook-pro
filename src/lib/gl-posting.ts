@@ -295,12 +295,26 @@ export async function allocatePurchaseAccounting(
   rawItems: unknown,
   subtotal: number,
 ): Promise<{ inventoryAmount: number; expenseAmount: number }> {
-  const parsed = Array.isArray(rawItems)
-    ? rawItems
-    : typeof rawItems === 'string'
-      ? JSON.parse(rawItems || '[]')
-      : []
-  if (!Array.isArray(parsed) || parsed.length === 0) {
+  let parsed: unknown
+  if (Array.isArray(rawItems)) {
+    parsed = rawItems
+  } else if (rawItems === undefined || rawItems === null || rawItems === '') {
+    // Legacy purchases may not have persisted line details; retain their
+    // previous expense treatment rather than inventing inventory values.
+    parsed = []
+  } else if (typeof rawItems === 'string') {
+    try {
+      parsed = JSON.parse(rawItems)
+    } catch {
+      throw new Error('PURCHASE_ACCOUNTING_INVALID_ITEMS: Purchase line data is not valid JSON.')
+    }
+  } else {
+    throw new Error('PURCHASE_ACCOUNTING_INVALID_ITEMS: Purchase lines must be an array.')
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error('PURCHASE_ACCOUNTING_INVALID_ITEMS: Purchase lines must be an array.')
+  }
+  if (parsed.length === 0) {
     return { inventoryAmount: 0, expenseAmount: roundTo2(subtotal) }
   }
 
