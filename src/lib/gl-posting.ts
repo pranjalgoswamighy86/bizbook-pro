@@ -283,6 +283,83 @@ export async function postSaleJE(
 //   Cr Cash              = amountPaid
 //   Cr Accounts Payable  = totalAmount - amountPaid
 // =====================================================================
+/**
+ * Allocate the net purchase subtotal between stock-tracked goods and services.
+ * Goods receipts are capitalized to Inventory; services/non-stock lines remain
+ * Purchase Expenses. The line totals must reconcile to the persisted subtotal
+ * so an incomplete or ambiguous invoice cannot silently distort the ledger.
+ */
+export async function allocatePurchaseAccounting(
+  tx: any,
+  tenantId: string,
+  rawItems: unknown,
+  subtotal: number,
+): Promise<{ inventoryAmount: number; expenseAmount: number }> {
+  const parsed = Array.isArray(rawItems)
+    ? rawItems
+    : typeof rawItems === 'string'
+      ? JSON.parse(rawItems || '[]')
+      : []
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    return { inventoryAmount: 0, expenseAmount: roundTo2(subtotal) }
+  }
+
+  const inventoryRows = await tx.inventoryItem.findMany({
+    where: { tenantId, isDeleted: false },
+    select: { name: true, hsnCode: true, itemType: true },
+  })
+  let inventoryAmount = 0
+  let expenseAmount = 0
+  let calculatedSubtotal = 0
+
+  for (let index = 0; index < parsed.length; index++) {
+    const item = parsed[index]
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`PURCHASE_ACCOUNTING_INVALID_LINE: Row ${index + 1} is invalid.`)
+    }
+    const qty = Number(item.qty)
+    const rate = Number(item.rate ?? item.price ?? 0)
+    const discount = Number(item.discount ?? 0)
+    if (!Number.isFinite(qty) || qty < 0 || !Number.isFinite(rate) || rate < 0 ||
+        !Number.isFinite(discount) || discount < 0) {
+      throw new Error(`PURCHASE_ACCOUNTING_INVALID_LINE: Row ${index + 1} has invalid quantity, rate or discount.`)
+    }
+    const gross = roundTo2(qty * rate)
+    if (discount > gross + 0.01) {
+      throw new Error(`PURCHASE_ACCOUNTING_INVALID_DISCOUNT: Row ${index + 1} discount exceeds its line amount.`)
+    }
+    const net = roundTo2(Math.max(0, gross - discount))
+    calculatedSubtotal = roundTo2(calculatedSubtotal + net)
+
+    const name = String(item.name || '').trim().toLowerCase()
+    const exactMatches = name ? inventoryRows.filter((row: any) => row.name.trim().toLowerCase() === name) : []
+    if (exactMatches.length > 1) {
+      throw new Error(`PURCHASE_ACCOUNTING_AMBIGUOUS_ITEM: Multiple inventory items match row ${index + 1}.`)
+    }
+    let matched = exactMatches[0]
+    if (!matched && item.hsn) {
+      const hsnMatches = inventoryRows.filter((row: any) => row.hsnCode === item.hsn)
+      if (hsnMatches.length > 1) {
+        throw new Error(`PURCHASE_ACCOUNTING_AMBIGUOUS_HSN: HSN on row ${index + 1} matches multiple inventory items.`)
+      }
+      matched = hsnMatches[0]
+    }
+    const isService = String(item.saleItemType || '').trim().toUpperCase() === 'SERVICE' ||
+      matched?.itemType === 'SERVICE'
+    if (isService) expenseAmount = roundTo2(expenseAmount + net)
+    else inventoryAmount = roundTo2(inventoryAmount + net)
+  }
+
+  const difference = roundTo2(roundTo2(subtotal) - calculatedSubtotal)
+  if (Math.abs(difference) > 0.01) {
+    throw new Error(`PURCHASE_ACCOUNTING_SUBTOTAL_MISMATCH: Line net total ${calculatedSubtotal.toFixed(2)} does not match purchase subtotal ${roundTo2(subtotal).toFixed(2)}.`)
+  }
+  // Assign any one-paise rounding residue to the expense side so the debit
+  // allocation always equals the persisted invoice subtotal exactly.
+  expenseAmount = roundTo2(expenseAmount + difference)
+  return { inventoryAmount, expenseAmount }
+}
+
 export async function postPurchaseJE(
   tx: any,
   tenantId: string,
@@ -299,9 +376,11 @@ export async function postPurchaseJE(
     amountPaid?: number | null
     paymentStatus?: string | null
     paymentMode?: string | null
+    items?: unknown
   },
 ): Promise<void> {
   const accounts = new AccountCache(tx, tenantId)
+  const allocation = await allocatePurchaseAccounting(tx, tenantId, purchase.items, purchase.subtotal)
 
   const [
     creditorsAccount, cashAccount, purchaseAccount,
@@ -319,11 +398,14 @@ export async function postPurchaseJE(
   const isCashPurchase = (purchase.partyName || '').trim().toLowerCase() === 'cash'
   const jeLines: JELineInput[] = []
 
-  // Dr Purchase Expenses (excluding GST)
-  jeLines.push({
-    accountId: purchaseAccount.id, debit: roundTo2(purchase.subtotal), credit: 0,
-    description: `Purchase ${purchase.invoiceNumber}`,
-  })
+  // Capitalize goods receipts; expense service/non-stock purchase lines.
+  if (allocation.inventoryAmount > 0) {
+    const inventoryAccount = await accounts.ensure(AC.INVENTORY, 'Inventory', 'Asset')
+    jeLines.push({ accountId: inventoryAccount.id, debit: allocation.inventoryAmount, credit: 0, description: `Inventory received on purchase ${purchase.invoiceNumber}` })
+  }
+  if (allocation.expenseAmount > 0) {
+    jeLines.push({ accountId: purchaseAccount.id, debit: allocation.expenseAmount, credit: 0, description: `Purchase expenses ${purchase.invoiceNumber}` })
+  }
 
   // Dr GST Input Credit
   if (purchase.gstAmount > 0) {
