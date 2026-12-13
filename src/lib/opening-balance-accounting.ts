@@ -25,35 +25,75 @@ async function ensureAccount(tx: any, tenantId: string, code: string, name: stri
 }
 
 /**
- * Returns the amount already represented in the control account by opening
- * balance journals, including any explicit journal reversals.
+ * Returns the amounts already represented in control accounts by opening
+ * balance journals, including explicit journal reversals. The batch form keeps
+ * reconciliation bounded to a few indexed tenant queries instead of one query
+ * per party.
  */
+export async function getPostedOpeningBalances(
+  tx: any,
+  tenantId: string,
+  ledgers: Array<{ kind: OpeningBalanceLedgerKind; ledgerId: string }>,
+): Promise<Map<string, number>> {
+  const balances = new Map<string, number>()
+  const kindByKey = new Map<string, OpeningBalanceLedgerKind>()
+  for (const ledger of ledgers) {
+    const key = sourceKey(ledger.kind, ledger.ledgerId)
+    balances.set(key, 0)
+    kindByKey.set(key, ledger.kind)
+  }
+  const keys = [...kindByKey.keys()]
+  const chunkSize = 500
+
+  for (let offset = 0; offset < keys.length; offset += chunkSize) {
+    const keyChunk = keys.slice(offset, offset + chunkSize)
+    const entries = await tx.journalEntry.findMany({
+      where: { tenantId, sourceType: 'OPENING_BALANCE', sourceId: { in: keyChunk }, isPosted: true },
+      include: { lines: { include: { account: { select: { accountCode: true } } } } },
+    })
+    if (entries.length === 0) continue
+
+    const keyByEntryId = new Map<string, string>(entries.map((entry: any) => [entry.id, entry.sourceId]))
+    const reversals = await tx.journalEntry.findMany({
+      where: { tenantId, sourceType: 'MANUAL', sourceId: { in: entries.map((entry: any) => entry.id) }, isPosted: true },
+      include: { lines: { include: { account: { select: { accountCode: true } } } } },
+    })
+    for (const entry of entries) {
+      const key = entry.sourceId
+      const kind = kindByKey.get(key)
+      if (!kind) continue
+      const controlCode = CONTROL_ACCOUNTS[kind].code
+      for (const line of entry.lines) {
+        if (line.account.accountCode !== controlCode) continue
+        const signed = kind === 'DEBTOR' ? line.debit - line.credit : line.credit - line.debit
+        balances.set(key, (balances.get(key) || 0) + signed)
+      }
+    }
+    for (const reversal of reversals) {
+      const key = keyByEntryId.get(reversal.sourceId)
+      const kind = key ? kindByKey.get(key) : undefined
+      if (!key || !kind) continue
+      const controlCode = CONTROL_ACCOUNTS[kind].code
+      for (const line of reversal.lines) {
+        if (line.account.accountCode !== controlCode) continue
+        const signed = kind === 'DEBTOR' ? line.debit - line.credit : line.credit - line.debit
+        balances.set(key, (balances.get(key) || 0) + signed)
+      }
+    }
+  }
+
+  for (const [key, balance] of balances) balances.set(key, roundTo2(balance))
+  return balances
+}
+
 export async function getPostedOpeningBalance(
   tx: any,
   tenantId: string,
   kind: OpeningBalanceLedgerKind,
   ledgerId: string,
 ): Promise<number> {
-  const key = sourceKey(kind, ledgerId)
-  const entries = await tx.journalEntry.findMany({
-    where: { tenantId, sourceType: 'OPENING_BALANCE', sourceId: key, isPosted: true },
-    include: { lines: { include: { account: { select: { accountCode: true } } } } },
-  })
-  if (entries.length === 0) return 0
-
-  const reversals = await tx.journalEntry.findMany({
-    where: { tenantId, sourceType: 'MANUAL', sourceId: { in: entries.map((entry: any) => entry.id) }, isPosted: true },
-    include: { lines: { include: { account: { select: { accountCode: true } } } } },
-  })
-  const controlCode = CONTROL_ACCOUNTS[kind].code
-  let balance = 0
-  for (const entry of [...entries, ...reversals]) {
-    for (const line of entry.lines) {
-      if (line.account.accountCode !== controlCode) continue
-      balance += kind === 'DEBTOR' ? line.debit - line.credit : line.credit - line.debit
-    }
-  }
-  return roundTo2(balance)
+  const balances = await getPostedOpeningBalances(tx, tenantId, [{ kind, ledgerId }])
+  return balances.get(sourceKey(kind, ledgerId)) || 0
 }
 
 /**
@@ -140,13 +180,12 @@ export async function auditOpeningBalanceJournals(tx: any, tenantId: string) {
     description: string
   }> = []
 
-  for (let offset = 0; offset < ledgers.length; offset += 20) {
-    const batch = ledgers.slice(offset, offset + 20)
-    const balances = await Promise.all(batch.map(async ledger => ({
-      ledger,
-      posted: await getPostedOpeningBalance(tx, tenantId, ledger.kind, ledger.id),
-    })))
-    for (const { ledger, posted } of balances) {
+  const postedBalances = await getPostedOpeningBalances(tx, tenantId, ledgers.map(ledger => ({
+    kind: ledger.kind,
+    ledgerId: ledger.id,
+  })))
+  for (const ledger of ledgers) {
+      const posted = postedBalances.get(sourceKey(ledger.kind, ledger.id)) || 0
       const expected = roundTo2(ledger.openingBalance || 0)
       if (Math.abs(posted - expected) > 0.01) {
         discrepancies.push({
@@ -159,7 +198,6 @@ export async function auditOpeningBalanceJournals(tx: any, tenantId: string) {
           description: `${ledger.kind === 'DEBTOR' ? 'Debtor' : 'Creditor'} "${ledger.name}" opening balance is ${expected}, but its posted GL balance is ${posted}`,
         })
       }
-    }
   }
 
   return discrepancies
