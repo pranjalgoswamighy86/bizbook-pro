@@ -125,7 +125,10 @@ export async function POST(req: NextRequest) {
               where: { id, tenantId: access.tenantId, isDeleted: false },
             })
             if (!updated) throw new Error('CREDITOR_UPDATE_CONFLICT')
-            await syncOpeningBalanceJournal(tx, access.tenantId, access.userId, 'CREDITOR', updated.id, updated.name, updated.openingBalance)
+            await syncOpeningBalanceJournal(tx, access.tenantId, access.userId, 'CREDITOR', updated.id, updated.name, updated.openingBalance, {
+              allowUntrackedInitialization: false,
+              previousOpeningBalance: Number(current.openingBalance),
+            })
             return updated
           }, { isolationLevel: 'Serializable' })
           return NextResponse.json({ creditor })
@@ -133,6 +136,9 @@ export async function POST(req: NextRequest) {
           const prismaError = error as { code?: string }
           if (error instanceof Error && error.message === 'CREDITOR_NOT_FOUND') {
             return NextResponse.json({ error: 'Creditor not found' }, { status: 404 })
+          }
+          if (error instanceof Error && error.message === 'OPENING_BALANCE_RECONCILIATION_REQUIRED') {
+            return NextResponse.json({ error: 'Review and reconcile legacy opening-balance journal entries before changing this balance.', code: error.message }, { status: 409 })
           }
           if ((error instanceof Error && error.message === 'CREDITOR_UPDATE_CONFLICT') || prismaError.code === 'P2034') {
             return NextResponse.json({ error: 'Creditor changed concurrently. Refresh and retry.' }, { status: 409 })

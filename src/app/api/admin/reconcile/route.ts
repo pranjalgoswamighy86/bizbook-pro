@@ -449,7 +449,7 @@ async function runRemediation(tenantId: string, userId: string, userName: string
           select: { id: true, name: true, openingBalance: true },
         })
         if (!ledger) return null
-        return syncOpeningBalanceJournal(tx, tenantId, userId, kind, ledger.id, ledger.name, ledger.openingBalance)
+        return syncOpeningBalanceJournal(tx, tenantId, userId, kind, ledger.id, ledger.name, ledger.openingBalance, { allowUntrackedInitialization: true })
       }, { isolationLevel: 'Serializable' })
       if (result?.changed) {
         fixed++
