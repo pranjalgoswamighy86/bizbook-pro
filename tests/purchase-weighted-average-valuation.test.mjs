@@ -53,7 +53,7 @@ test('purchase stock receipt and reversal exclude service-classified lines', () 
 test('purchase create rolls back when journal-entry posting fails instead of swallowing the error', () => {
   const gl = readFileSync('src/lib/gl-posting.ts', 'utf8')
   assert.ok(createBlock.includes('await postPurchaseJE(tx, tenantId, access.userId'))
-  assert.ok(gl.includes('assertJEBalance(jeLines, `Purchase CREATE'))
+  assert.ok(gl.includes('assertJEBalance(jeLines, `AI-Import Purchase CREATE'))
   assert.ok(gl.includes('await tx.journalEntry.create'))
   assert.ok(!createBlock.includes('catch (jeError)'))
   assert.ok(!createBlock.includes("recordWarning('journal-entry'"))
