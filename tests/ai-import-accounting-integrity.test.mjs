@@ -23,7 +23,9 @@ test('AI-import payment statuses normalize paid states and derive settled amount
   assert.match(route, /rawPaymentStatus\s*=\s*String\(s\.paymentStatus\s*\|\|\s*'PENDING'\)/)
   assert.match(route, /paymentStatus\s*===\s*'RECEIVED'\s*\?\s*totalAmount\s*:\s*0/)
   assert.match(route, /rawPaymentStatus\s*=\s*String\(p\.paymentStatus\s*\|\|\s*'UNPAID'\)/)
-  assert.match(route, /paymentStatus\s*===\s*'PAID'\s*\?\s*totalAmount\s*:\s*0/)
+  assert.match(route, /requestedPaymentStatus\s*===\s*'PAID'\s*\?\s*totalAmount\s*:\s*0/)
+  assert.match(route, /normalizedPaymentStatus:\s*'UNPAID'\s*\|\s*'PARTIAL'\s*\|\s*'PAID'/)
+  assert.match(route, /normalizedPaymentStatus\s*=\s*'PARTIAL'/)
 })
 
 test('AI-import subledger balances clamp overpayment and exclude cash counterparties', () => {
@@ -33,11 +35,19 @@ test('AI-import subledger balances clamp overpayment and exclude cash counterpar
 })
 
 test('AI-imported PAID and cash purchases are fully settled before persistence', () => {
-  assert.match(route, /const isCashPurchase = partyName\.trim\(\)\.toLowerCase\(\) === 'cash'/)
-  assert.match(route, /const normalizedPaymentStatus = isCashPurchase \? 'PAID' : paymentStatus/)
-  assert.match(route, /if \(normalizedPaymentStatus === 'PAID'\) amountPaid = totalAmount/)
-  assert.match(route, /paymentStatus: normalizedPaymentStatus/)
-  assert.ok(route.indexOf('if (amountPaid > totalAmount)') < route.indexOf("if (normalizedPaymentStatus === 'PAID') amountPaid = totalAmount"))
+  const purchaseValidation = route.indexOf("const requestedPaymentStatus = rawPaymentStatus === 'RECEIVED' ? 'PAID' : rawPaymentStatus")
+  const purchaseCreate = route.indexOf('const created = await tx.purchase.create', purchaseValidation)
+  assert.ok(purchaseValidation >= 0, 'purchase status must be normalized before persistence')
+  assert.ok(purchaseCreate > purchaseValidation, 'payment normalization must precede purchase creation')
+  const normalization = route.slice(purchaseValidation, purchaseCreate)
+  assert.match(normalization, /const isCashPurchase = partyName\.trim\(\)\.toLowerCase\(\) === 'cash'/)
+  assert.match(normalization, /if \(isCashPurchase \|\| requestedPaymentStatus === 'PAID'/)
+  assert.match(normalization, /normalizedPaymentStatus = 'PAID'/)
+  assert.match(normalization, /amountPaid = totalAmount/)
+  assert.match(normalization, /normalizedPaymentStatus = 'UNPAID'/)
+  assert.match(normalization, /normalizedPaymentStatus = 'PARTIAL'/)
+  assert.match(route.slice(purchaseCreate), /paymentStatus: normalizedPaymentStatus/)
+  assert.ok(normalization.indexOf('if (amountPaid > totalAmount)') < normalization.indexOf('if (isCashPurchase || requestedPaymentStatus === \'PAID\''))
 })
 
 test('AI-imported sales reject overpayments before persistence while allowing exact settlement', () => {
@@ -49,7 +59,6 @@ test('AI-imported sales reject overpayments before persistence while allowing ex
   assert.ok(saleCreate > amountValidation, 'overpayment guard must run before sale persistence')
   assert.match(route.slice(amountValidation, saleTransaction), /throw new Error\('Sale amount received cannot exceed the sale total/)
   assert.match(route.slice(amountValidation, saleTransaction), /roundTo2\(amountReceived\) > roundTo2\(totalAmount\)/)
-  // Strict greater-than preserves the valid exact-payment boundary.
   assert.doesNotMatch(route.slice(amountValidation, saleTransaction), /roundTo2\(amountReceived\) >= roundTo2\(totalAmount\)/)
 })
 
