@@ -24,6 +24,12 @@ test('purchase accounting allocates stock goods to Inventory and service lines t
   assert.match(posting, /debit: allocation\.expenseAmount/)
 })
 
+test('purchase accounting rejects malformed line payloads instead of silently expensing the full subtotal', () => {
+  assert.match(allocation, /PURCHASE_ACCOUNTING_INVALID_ITEMS/)
+  assert.match(allocation, /Purchase lines must be an array/)
+  assert.match(allocation, /Purchase line data is not valid JSON/)
+})
+
 test('purchase line discounts are deducted before inventory or expense allocation', () => {
   assert.match(allocation, /const gross = roundTo2\(qty \* rate\)/)
   assert.match(allocation, /const net = roundTo2\(Math\.max\(0, gross - discount\)\)/)
