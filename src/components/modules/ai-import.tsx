@@ -817,7 +817,7 @@ export function AIImportPage() {
 
               {fileQueue.length > 0 && (
                 <div className="pt-4 flex justify-end">
-                  <Button className="bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 px-8" onClick={mergeAnalyses} disabled={analyzingCount > 0 || doneCount === 0 || mergingFiles || clarificationStatus !== 'ready'}>
+                  <Button className="bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 px-8" onClick={() => mergeAnalyses(false)} disabled={analyzingCount > 0 || doneCount === 0 || mergingFiles || clarificationStatus !== 'ready'}>
                     {mergingFiles ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Sparkles className="h-4 w-4 mr-2" />}
                     {mergingFiles ? 'Merging...' : analyzingCount > 0 ? `Wait for ${analyzingCount} file(s)...` : clarificationStatus === 'checking' ? 'Checking mappings…' : clarificationStatus === 'clarifying' ? 'Answer mapping questions…' : clarificationStatus === 'applying' ? 'Updating preview…' : clarificationStatus !== 'ready' ? 'Waiting for mapping review…' : `Merge & Analyze ${doneCount} File(s)`}
                   </Button>
