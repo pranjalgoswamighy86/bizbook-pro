@@ -34,7 +34,7 @@ test('structured user answers update the preview by re-analyzing original files'
   assert.match(chatUi, /onApplyInstructions\(nextAnswers\)/)
   assert.match(importUi, /formData\.append\('file', entry\.file\)/)
   assert.match(importUi, /onApplyInstructions=\{applyChatClarifications\}/)
-  assert.match(importUi, /Review the updated files and merge them again before importing/)
+  assert.match(importUi, /Review the updated preview before importing/)
 })
 
 test('AI file chat is visible before merge and can add files directly', () => {
