@@ -43,7 +43,22 @@ export async function POST(req: NextRequest) {
           }
         }
       }
-      data.value = (Number(data.currentStock) || 0) * (Number(data.purchasePrice) || 0)
+      // A newly created item's opening quantity is its initial on-hand quantity.
+      // If one field is omitted by an older client, mirror the supplied value;
+      // reject contradictory values rather than creating an impossible opening state.
+      const hasOpeningStock = rawData.openingStock !== undefined
+      const hasCurrentStock = rawData.currentStock !== undefined
+      const openingStock = hasOpeningStock ? Number(rawData.openingStock) : (hasCurrentStock ? Number(rawData.currentStock) : 0)
+      const currentStock = hasCurrentStock ? Number(rawData.currentStock) : openingStock
+      if (Math.abs(openingStock - currentStock) > 0.000001) {
+        return NextResponse.json({
+          error: 'Opening Stock and initial Current Stock must match. Use Stock In / Stock Out after creating the item to record subsequent movements.',
+          code: 'INVENTORY_OPENING_STOCK_MISMATCH',
+        }, { status: 400 })
+      }
+      data.openingStock = openingStock
+      data.currentStock = currentStock
+      data.value = currentStock * (Number(data.purchasePrice) || 0)
 
       // Keep the case-insensitive duplicate check and insert in one Serializable
       // transaction. The previous read-then-create sequence allowed two concurrent
