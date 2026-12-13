@@ -47,6 +47,9 @@ export async function POST(req: NextRequest) {
       }
       data.name = name
       data.openingBalance = openingBalance
+      if (openingBalance !== 0 && access.role === 'DATA_ENTRY') {
+        return NextResponse.json({ error: 'Opening balance changes require an administrator role.' }, { status: 403 })
+      }
       const creditor = await db.creditor.create({
         data: { ...data, tenantId: access.tenantId, currentBalance: openingBalance } as any,
       })
@@ -77,6 +80,16 @@ export async function POST(req: NextRequest) {
         if (!Number.isFinite(openingBalance)) return NextResponse.json({ error: 'Opening balance must be a valid number' }, { status: 400 })
         data.openingBalance = openingBalance
       }
+      if (data.openingBalance !== undefined && access.role === 'DATA_ENTRY') {
+        const current = await db.creditor.findFirst({
+          where: { id, tenantId: access.tenantId, isDeleted: false },
+          select: { openingBalance: true },
+        })
+        if (!current) return NextResponse.json({ error: 'Creditor not found' }, { status: 404 })
+        if (Number(current.openingBalance) !== Number(data.openingBalance)) {
+          return NextResponse.json({ error: 'Opening balance changes require an administrator role.' }, { status: 403 })
+        }
+      }
       const updateResult = await db.creditor.updateMany({
         where: { id, tenantId: access.tenantId, isDeleted: false },
         data: data as any,
@@ -91,7 +104,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'delete') {
-      const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
       const { id } = body
