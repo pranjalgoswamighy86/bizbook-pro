@@ -14,7 +14,7 @@ test('purchase deletion is tenant scoped and serializable', () => {
 })
 
 test('purchase deletion atomically refuses missing or insufficient inventory', () => {
-  assert.ok(block.includes('currentStock: inventoryItem.currentStock'))
+  assert.ok(block.includes('currentStock: { equals: inventoryItem.currentStock, gte: quantity }'))
   assert.ok(block.includes('purchasePrice: inventoryItem.purchasePrice'))
   assert.ok(block.includes('version: inventoryItem.version'))
   assert.ok(block.includes('inventoryItem.version = updatedItem.version'))
@@ -68,5 +68,5 @@ test('purchase deletion refuses to reduce stock below zero after units have been
 test('purchase deletion maps stock concurrency conflicts to HTTP 409', () => {
   const deleteBlock = source.slice(source.indexOf("if (action === 'delete')"))
   assert.ok(deleteBlock.includes("message.includes('PURCHASE_DELETE_STOCK_CONFLICT:')"))
-  assert.ok(deleteBlock.includes('PURCHASE_DELETE_INVENTORY_MISSING|STOCK_CONFLICT'))
+  assert.ok(deleteBlock.includes("message.includes('PURCHASE_DELETE_INVENTORY_MISSING:') ? 'PURCHASE_DELETE_INVENTORY_MISSING' : 'PURCHASE_DELETE_STOCK_CONFLICT'"))
 })
