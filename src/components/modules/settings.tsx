@@ -461,7 +461,7 @@ export function SettingsPage() {
   // v6.28.3: Database Remediation — fix all identified discrepancies
   const handleRunRemediate = async () => {
     if (!tenant) return
-    if (!confirm('This will recalculate and update all mismatched financial records. Continue?')) return
+    if (!confirm('This will recalculate mismatched financial records and post missing debtor/creditor opening balances to Opening Balance Equity. Review the audit first; if you already journaled these balances manually, reconcile them before posting. Continue?')) return
     setRemediateLoading(true)
     setRemediateResult(null)
     try {
