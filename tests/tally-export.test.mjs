@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { buildTallyMastersXml, buildTallyVouchersXml } from '../.test-build/tally-export.js'
 
 const inventory = [{
@@ -125,4 +126,11 @@ test('voucher export fails rather than silently omitting a stock line with no ma
       amountReceived: 0,
     }],
   }), /missing from the BizBook Pro inventory master/)
+})
+
+test('backup export reads records only from the authenticated tenant', () => {
+  const route = readFileSync('src/app/api/backup/route.ts', 'utf8')
+  assert.match(route, /const authorizedTenantId = access\.tenantId/)
+  assert.match(route, /const where = \{ tenantId: authorizedTenantId, isDeleted: false \}/)
+  assert.doesNotMatch(route, /findMany\(\{ where: \{ tenantId, isDeleted: false \} \}\)/)
 })
