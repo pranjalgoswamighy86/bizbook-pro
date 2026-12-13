@@ -286,7 +286,7 @@ export async function POST(req: NextRequest) {
         const amountDue = roundTo2(data.totalAmount - (data.amountPaid || 0))
         if (amountDue > 0) {
           const existingCreditor = await tx.creditor.findFirst({
-            where: { name: data.partyName, tenantId }
+            where: { name: data.partyName, tenantId: access.tenantId, isDeleted: false }
           })
           if (existingCreditor) {
             const creditorUpdate = await tx.creditor.updateMany({
@@ -313,7 +313,7 @@ export async function POST(req: NextRequest) {
             })
           }
           const existingParty = await tx.party.findFirst({
-            where: { name: data.partyName, tenantId }
+            where: { name: data.partyName, tenantId: access.tenantId, isDeleted: false }
           })
           if (existingParty) {
             const partyUpdate = await tx.party.updateMany({
@@ -948,29 +948,40 @@ export async function POST(req: NextRequest) {
           if (!isCash) {
             const due = roundTo2(purchase.totalAmount - (purchase.amountPaid || 0))
             if (due > 0) {
-              const creditor = await tx.creditor.findFirst({
+              const creditors = await tx.creditor.findMany({
                 where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
+                select: { id: true },
+                take: 2,
               })
-              if (creditor) {
-                const creditorUpdate = await tx.creditor.updateMany({
-                  where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false },
-                  data: { currentBalance: { decrement: due } },
-                })
-                if (creditorUpdate.count !== 1) {
-                  throw new Error('PURCHASE_DELETE_LEDGER_CONFLICT: Creditor changed during purchase deletion')
-                }
+              if (creditors.length !== 1) {
+                throw new Error(creditors.length === 0
+                  ? 'PURCHASE_DELETE_LEDGER_CONFLICT: Active supplier creditor is missing; reconcile the supplier ledger before deleting this purchase'
+                  : 'PURCHASE_DELETE_LEDGER_CONFLICT: Multiple active supplier creditor rows exist; reconcile the supplier ledger before deleting this purchase')
               }
-              const party = await tx.party.findFirst({
-                where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
+              const creditorUpdate = await tx.creditor.updateMany({
+                where: { id: creditors[0].id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { decrement: due } },
               })
-              if (party) {
-                const partyUpdate = await tx.party.updateMany({
-                  where: { id: party.id, tenantId: access.tenantId, isDeleted: false },
-                  data: { currentBalance: { decrement: due } },
-                })
-                if (partyUpdate.count !== 1) {
-                  throw new Error('PURCHASE_DELETE_LEDGER_CONFLICT: Party changed during purchase deletion')
-                }
+              if (creditorUpdate.count !== 1) {
+                throw new Error('PURCHASE_DELETE_LEDGER_CONFLICT: Creditor changed during purchase deletion')
+              }
+
+              const parties = await tx.party.findMany({
+                where: { name: purchase.partyName, tenantId: access.tenantId, isDeleted: false },
+                select: { id: true },
+                take: 2,
+              })
+              if (parties.length !== 1) {
+                throw new Error(parties.length === 0
+                  ? 'PURCHASE_DELETE_LEDGER_CONFLICT: Active supplier party is missing; reconcile the supplier ledger before deleting this purchase'
+                  : 'PURCHASE_DELETE_LEDGER_CONFLICT: Multiple active supplier party rows exist; reconcile the supplier ledger before deleting this purchase')
+              }
+              const partyUpdate = await tx.party.updateMany({
+                where: { id: parties[0].id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentBalance: { decrement: due } },
+              })
+              if (partyUpdate.count !== 1) {
+                throw new Error('PURCHASE_DELETE_LEDGER_CONFLICT: Party changed during purchase deletion')
               }
             }
           }

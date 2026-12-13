@@ -77,3 +77,21 @@ test('purchase deletion maps stock concurrency conflicts to HTTP 409', () => {
   assert.ok(deleteBlock.includes("message.includes('PURCHASE_DELETE_STOCK_CONFLICT:')"))
   assert.ok(deleteBlock.includes("message.includes('PURCHASE_DELETE_INVENTORY_MISSING:') ? 'PURCHASE_DELETE_INVENTORY_MISSING' : 'PURCHASE_DELETE_STOCK_CONFLICT'"))
 })
+
+
+test('purchase creation ignores soft-deleted supplier ledger rows and creates active replacements', () => {
+  const createBlock = source.slice(source.indexOf("if (action === 'create')"), source.indexOf("if (action === 'update')"))
+  assert.match(createBlock, /tx\.creditor\.findFirst\([\s\S]*?tenantId: access\.tenantId, isDeleted: false/)
+  assert.match(createBlock, /tx\.party\.findFirst\([\s\S]*?tenantId: access\.tenantId, isDeleted: false/)
+})
+
+test('purchase deletion refuses missing or duplicate active supplier ledgers instead of silently skipping them', () => {
+  assert.ok(block.includes('tx.creditor.findMany'))
+  assert.ok(block.includes('tx.party.findMany'))
+  assert.match(block, /creditors\.length !== 1/)
+  assert.match(block, /parties\.length !== 1/)
+  assert.ok(block.includes('Active supplier creditor is missing'))
+  assert.ok(block.includes('Multiple active supplier creditor rows exist'))
+  assert.ok(block.includes('Active supplier party is missing'))
+  assert.ok(block.includes('Multiple active supplier party rows exist'))
+})
