@@ -34,6 +34,7 @@ interface TaxEntry {
 
 interface PurchaseItem {
   name: string
+  saleItemType: 'GOODS' | 'SERVICE'
   category: string
   hsn: string
   unit: string
@@ -62,7 +63,7 @@ const emptyTax = (name = 'GST', percent = 0): TaxEntry => ({
 })
 
 const emptyItem = (): PurchaseItem => ({
-  name: '', category: '', hsn: '', unit: 'PCS', qty: 1, rate: 0,
+  name: '', saleItemType: 'GOODS', category: '', hsn: '', unit: 'PCS', qty: 1, rate: 0,
   taxes: [emptyTax()], mrp: 0, discount: 0, amount: 0, totalTax: 0, total: 0
 })
 
@@ -560,6 +561,7 @@ export function PurchaseRegister() {
                           // Note: purchase uses purchasePrice (not salePrice) for the rate.
                           const base = emptyItem()
                           base.name = match.name
+                          base.saleItemType = match.itemType === 'SERVICE' ? 'SERVICE' : 'GOODS'
                           base.category = match.category || ''
                           base.hsn = match.hsnCode || ''
                           base.unit = match.unit
@@ -611,6 +613,7 @@ export function PurchaseRegister() {
                                   onChange={(val) => updateItem(idx, 'name', val)}
                                   onItemSelect={(inv) => {
                                     updateItem(idx, 'name', inv.name)
+                                    updateItem(idx, 'saleItemType', inv.itemType === 'SERVICE' ? 'SERVICE' : 'GOODS')
                                     updateItem(idx, 'category', inv.category || '')
                                     updateItem(idx, 'hsn', inv.hsnCode || '')
                                     updateItem(idx, 'unit', inv.unit)
@@ -647,6 +650,7 @@ export function PurchaseRegister() {
                                     if (match) {
                                       // Reuse the same fill logic as ItemSuggest's onItemSelect
                                       updateItem(idx, 'name', match.name)
+                                      updateItem(idx, 'saleItemType', match.itemType === 'SERVICE' ? 'SERVICE' : 'GOODS')
                                       updateItem(idx, 'category', match.category || '')
                                       updateItem(idx, 'hsn', match.hsnCode || '')
                                       updateItem(idx, 'unit', match.unit)
@@ -701,7 +705,16 @@ export function PurchaseRegister() {
                             <Label className="text-sm text-muted-foreground block mb-1.5">HSN Code</Label>
                             <Input placeholder="HSN/SAC" className="h-10 text-base" value={item.hsn} onChange={(e) => updateItem(idx, 'hsn', e.target.value)} />
                           </div>
-                          <div></div>
+                          <div>
+                            <Label className="text-sm text-muted-foreground block mb-1.5">Item Type</Label>
+                            <Select value={item.saleItemType} onValueChange={(v) => updateItem(idx, 'saleItemType', v)}>
+                              <SelectTrigger className="h-10 text-base w-full"><SelectValue /></SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="GOODS">Goods / Stock</SelectItem>
+                                <SelectItem value="SERVICE">Service / Non-stock</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                           <div>
