@@ -22,6 +22,12 @@ export async function POST(req: NextRequest) {
 
       const { entryDate, reference, description, lines, sourceType, sourceId, createdBy } = body
 
+      // Manual-entry clients cannot label arbitrary journals as a source-owned
+      // transaction or opening-balance entry.
+      if ((sourceType && sourceType !== 'MANUAL') || sourceId) {
+        return NextResponse.json({ error: 'Manual journal entries cannot claim a protected source type or source ID.' }, { status: 400 })
+      }
+
       if (!entryDate || !description || !lines || !Array.isArray(lines) || lines.length < 2) {
         return NextResponse.json({ error: 'Entry date, description, and at least 2 lines are required' }, { status: 400 })
       }
@@ -58,8 +64,8 @@ export async function POST(req: NextRequest) {
           entryDate: new Date(entryDate),
           reference: reference || null,
           description,
-          sourceType: sourceType || 'MANUAL',
-          sourceId: sourceId || null,
+          sourceType: 'MANUAL',
+          sourceId: null,
           isPosted: true,
           tenantId,
           createdBy: createdBy || null,
