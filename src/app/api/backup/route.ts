@@ -110,6 +110,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid action. Use: json, tally-masters, tally-vouchers, csv' }, { status: 400 })
   } catch (error) {
     console.error('Backup error:', error)
+    if (error instanceof Error && /Tally export|Export both Tally files/.test(error.message)) {
+      return NextResponse.json({ error: error.message }, { status: 422 })
+    }
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
