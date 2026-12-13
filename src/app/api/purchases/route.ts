@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
 import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
-import { assertJEBalance } from '@/lib/je-balance'
 import { findInvalidStockTrackedLines } from '@/lib/stock-line-validation'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 // v4.155: Auto Excel backup after every purchase create/update/delete
 import { triggerAutoBackup } from '@/lib/auto-backup'
+import { postPurchaseJE } from '@/lib/gl-posting'
+import { assertJEBalance } from '@/lib/je-balance'
 
 export async function POST(req: NextRequest) {
   try {
@@ -345,105 +346,22 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // ===== AUTO-POST JOURNAL ENTRY (Double-Entry) =====
-      {
-        const accounts = await tx.account.findMany({ where: { tenantId } })
-        const findAccount = (code: string) => accounts.find(a => a.accountCode === code)
-
-        // v6.28.6: Removed `if (accounts.length > 0)` guard — always post JE.
-        {
-          let creditorsAccount = findAccount('20100')
-          let cashAccount = findAccount('10100')
-          let purchaseAccount = findAccount('50200')
-
-          // BUG FIX: GST Input Credit should be an ASSET (not Expense)
-          // GST Input Credit is money recoverable from the government, hence an asset
-          // Split into CGST Input, SGST Input, IGST Input for proper GST accounting
-          let cgstInputAccount = findAccount('10601')
-          let sgstInputAccount = findAccount('10602')
-          let igstInputAccount = findAccount('10603')
-          // Keep old single account for backward compatibility
-          let gstInputAccount = findAccount('50600')
-
-          if (!creditorsAccount) creditorsAccount = await tx.account.create({ data: { accountCode: '20100', name: 'Accounts Payable', type: 'Liability', tenantId } })
-          if (!cashAccount) cashAccount = await tx.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId } })
-          if (!purchaseAccount) purchaseAccount = await tx.account.create({ data: { accountCode: '50200', name: 'Purchase Expenses', type: 'Expense', tenantId } })
-
-          // BUG FIX: Create split GST Input accounts as Assets
-          if (!cgstInputAccount) cgstInputAccount = await tx.account.create({ data: { accountCode: '10601', name: 'CGST Input Credit', type: 'Asset', tenantId } })
-          if (!sgstInputAccount) sgstInputAccount = await tx.account.create({ data: { accountCode: '10602', name: 'SGST Input Credit', type: 'Asset', tenantId } })
-          if (!igstInputAccount) igstInputAccount = await tx.account.create({ data: { accountCode: '10603', name: 'IGST Input Credit', type: 'Asset', tenantId } })
-          // Create old single account for fallback (but with correct type: Asset)
-          if (!gstInputAccount) gstInputAccount = await tx.account.create({ data: { accountCode: '50600', name: 'GST Input Credit', type: 'Asset', tenantId } })
-
-          const isCashPurchase = (data.partyName || '').trim().toLowerCase() === 'cash'
-          const jeLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = []
-
-          // Debit: Purchase Expenses (excluding GST)
-          jeLines.push({ accountId: purchaseAccount!.id, debit: purchase.subtotal, credit: 0, description: `Purchase ${purchase.invoiceNumber}` })
-
-          // BUG FIX: Debit GST Input Credit with proper CGST/SGST/IGST split
-          // Determine if purchase is intra-state or inter-state based on GSTINs
-          if (purchase.gstAmount > 0) {
-            const tenant = await tx.tenant.findUnique({ where: { id: tenantId } })
-            const tenantGstin = tenant?.gstNumber || ''
-            const partyGst = purchase.partyGst || ''
-
-            if (tenantGstin && partyGst) {
-              // For purchases, the supplier is the party and the buyer is the tenant
-              const interState = isInterStateSupply(partyGst, tenantGstin)
-              const { cgst, sgst, igst } = splitGSTAmount(purchase.gstAmount, interState)
-
-              if (interState) {
-                // Inter-state: full IGST as Input Credit
-                if (igst > 0) {
-                  jeLines.push({ accountId: igstInputAccount!.id, debit: roundTo2(igst), credit: 0, description: `IGST on purchase ${purchase.invoiceNumber}` })
-                }
-              } else {
-                // Intra-state: CGST Input + SGST Input
-                if (cgst > 0) {
-                  jeLines.push({ accountId: cgstInputAccount!.id, debit: roundTo2(cgst), credit: 0, description: `CGST on purchase ${purchase.invoiceNumber}` })
-                }
-                if (sgst > 0) {
-                  jeLines.push({ accountId: sgstInputAccount!.id, debit: roundTo2(sgst), credit: 0, description: `SGST on purchase ${purchase.invoiceNumber}` })
-                }
-              }
-            } else {
-              // BUG FIX: If GSTINs are not available, cannot determine intra/inter-state
-              // Fall back to single GST Input Credit account
-              jeLines.push({ accountId: gstInputAccount!.id, debit: roundTo2(purchase.gstAmount), credit: 0, description: `GST on purchase ${purchase.invoiceNumber} (unable to determine CGST/SGST/IGST split — GSTINs missing)` })
-            }
-          }
-
-          // Credit: Cash (for amountPaid) + Creditors (for remainder) — v4.159 partial payment split
-          const amountPaid = roundTo2(data.amountPaid || 0)
-          const amountDue = roundTo2(purchase.totalAmount - amountPaid)
-          if (isCashPurchase || amountPaid > 0) {
-            // Cr Cash for the paid portion
-            jeLines.push({ accountId: cashAccount!.id, debit: 0, credit: amountPaid, description: `Cash paid for ${purchase.invoiceNumber}` })
-          }
-          if (!isCashPurchase && amountDue > 0) {
-            // Cr Creditors for the unpaid portion
-            jeLines.push({ accountId: creditorsAccount!.id, debit: 0, credit: amountDue, description: `Payable to ${purchase.partyName} for ${purchase.invoiceNumber}` })
-          }
-
-          assertJEBalance(jeLines, `Purchase CREATE ${purchase.invoiceNumber}`)
-
-          await tx.journalEntry.create({
-            data: {
-              entryDate: purchase.date,
-              reference: purchase.invoiceNumber,
-              description: `Purchase invoice ${purchase.invoiceNumber} from ${purchase.partyName}`,
-              sourceType: 'PURCHASE',
-              sourceId: purchase.id,
-              isPosted: true,
-              tenantId,
-              createdBy: data.createdBy || null,
-              lines: { create: jeLines }
-            }
-          })
-        }
-      }
+      // Shared GL posting keeps manual purchases aligned with AI imports.
+      // Goods are capitalized to Inventory; service/non-stock lines remain expenses.
+      await postPurchaseJE(tx, tenantId, access.userId, {
+        id: purchase.id,
+        invoiceNumber: purchase.invoiceNumber,
+        date: purchase.date,
+        partyName: purchase.partyName,
+        partyGst: purchase.partyGst,
+        subtotal: purchase.subtotal,
+        gstAmount: purchase.gstAmount,
+        totalAmount: purchase.totalAmount,
+        amountPaid: purchase.amountPaid,
+        paymentStatus: purchase.paymentStatus,
+        paymentMode: data.paymentMode,
+        items: purchase.items,
+      })
 
       // v4.159: Create Payment record if amountPaid > 0 (was missing — broke cash flow tracking)
       if (data.amountPaid && data.amountPaid > 0) {
@@ -892,70 +810,21 @@ export async function POST(req: NextRequest) {
           if (claimed.count !== 1) throw new Error('PURCHASE_JOURNAL_ALREADY_REVERSED')
         }
 
-          // Step 2: Post a new JE with the updated purchase amounts (same logic as CREATE)
-          const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId } })
-          const findAccount = (code: string) => accounts.find(a => a.accountCode === code)
-          let creditorsAccount = findAccount('20100')
-          let cashAccount = findAccount('10100')
-          let purchaseAccount = findAccount('50200')
-          let cgstInputAccount = findAccount('10601')
-          let sgstInputAccount = findAccount('10602')
-          let igstInputAccount = findAccount('10603')
-          let gstInputAccount = findAccount('50600')
-
-          if (!creditorsAccount) creditorsAccount = await tx.account.create({ data: { accountCode: '20100', name: 'Accounts Payable', type: 'Liability', tenantId: access.tenantId } })
-          if (!cashAccount) cashAccount = await tx.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId: access.tenantId } })
-          if (!purchaseAccount) purchaseAccount = await tx.account.create({ data: { accountCode: '50200', name: 'Purchase Expenses', type: 'Expense', tenantId: access.tenantId } })
-          if (!cgstInputAccount) cgstInputAccount = await tx.account.create({ data: { accountCode: '10601', name: 'CGST Input Credit', type: 'Asset', tenantId: access.tenantId } })
-          if (!sgstInputAccount) sgstInputAccount = await tx.account.create({ data: { accountCode: '10602', name: 'SGST Input Credit', type: 'Asset', tenantId: access.tenantId } })
-          if (!igstInputAccount) igstInputAccount = await tx.account.create({ data: { accountCode: '10603', name: 'IGST Input Credit', type: 'Asset', tenantId: access.tenantId } })
-          if (!gstInputAccount) gstInputAccount = await tx.account.create({ data: { accountCode: '50600', name: 'GST Input Credit', type: 'Asset', tenantId: access.tenantId } })
-
-          const newJELines: Array<{ accountId: string; debit: number; credit: number; description: string }> = []
-          const isCashPurchaseUpdated = (purchase.partyName || '').trim().toLowerCase() === 'cash'
-          newJELines.push({ accountId: purchaseAccount!.id, debit: purchase.subtotal, credit: 0, description: `Purchase ${purchase.invoiceNumber} (updated)` })
-
-          if (purchase.gstAmount > 0) {
-            const tenant = await tx.tenant.findUnique({ where: { id: access.tenantId } })
-            const tenantGstin = tenant?.gstNumber || ''
-            const partyGst = purchase.partyGst || ''
-            if (tenantGstin && partyGst) {
-              const interState = isInterStateSupply(partyGst, tenantGstin)
-              const { cgst, sgst, igst } = splitGSTAmount(purchase.gstAmount, interState)
-              if (interState) {
-                if (igst > 0) newJELines.push({ accountId: igstInputAccount!.id, debit: roundTo2(igst), credit: 0, description: `IGST on purchase ${purchase.invoiceNumber}` })
-              } else {
-                if (cgst > 0) newJELines.push({ accountId: cgstInputAccount!.id, debit: roundTo2(cgst), credit: 0, description: `CGST on purchase ${purchase.invoiceNumber}` })
-                if (sgst > 0) newJELines.push({ accountId: sgstInputAccount!.id, debit: roundTo2(sgst), credit: 0, description: `SGST on purchase ${purchase.invoiceNumber}` })
-              }
-            } else {
-              newJELines.push({ accountId: gstInputAccount!.id, debit: roundTo2(purchase.gstAmount), credit: 0, description: `GST on purchase ${purchase.invoiceNumber} (GSTINs missing)` })
-            }
-          }
-
-          const amountPaidUpdated = roundTo2(purchase.amountPaid || 0)
-          const amountDueUpdated = roundTo2(purchase.totalAmount - amountPaidUpdated)
-          if (isCashPurchaseUpdated || amountPaidUpdated > 0) {
-            newJELines.push({ accountId: cashAccount!.id, debit: 0, credit: amountPaidUpdated, description: `Cash paid for ${purchase.invoiceNumber}` })
-          }
-          if (!isCashPurchaseUpdated && amountDueUpdated > 0) {
-            newJELines.push({ accountId: creditorsAccount!.id, debit: 0, credit: amountDueUpdated, description: `Payable to ${purchase.partyName} for ${purchase.invoiceNumber}` })
-          }
-
-          assertJEBalance(newJELines, `Purchase UPDATE ${purchase.invoiceNumber}`)
-
-          await tx.journalEntry.create({
-            data: {
-              entryDate: purchase.date,
-              reference: `${purchase.invoiceNumber}-R`,
-              description: `Purchase invoice ${purchase.invoiceNumber} from ${purchase.partyName} (re-posted after edit)`,
-              sourceType: 'PURCHASE',
-              sourceId: purchase.id,
-              isPosted: true,
-              tenantId: access.tenantId,
-              createdBy: access.userId,
-              lines: { create: newJELines },
-            },
+          // Repost through the same shared purchase accounting workflow as CREATE
+          // and AI Import, preserving inventory-vs-expense allocation.
+          await postPurchaseJE(tx, access.tenantId, access.userId, {
+            id: purchase.id,
+            invoiceNumber: purchase.invoiceNumber,
+            date: purchase.date,
+            partyName: purchase.partyName,
+            partyGst: purchase.partyGst,
+            subtotal: purchase.subtotal,
+            gstAmount: purchase.gstAmount,
+            totalAmount: purchase.totalAmount,
+            amountPaid: purchase.amountPaid,
+            paymentStatus: purchase.paymentStatus,
+            paymentMode: purchase.paymentMode,
+            items: purchase.items,
           })
         } catch (jeError) {
           recordWarning('journal-entry', jeError)

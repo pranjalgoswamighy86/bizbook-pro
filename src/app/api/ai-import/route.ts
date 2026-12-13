@@ -1440,6 +1440,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
               amountPaid: created.amountPaid,
               paymentStatus: created.paymentStatus,
               paymentMode: created.paymentMode,
+              items: created.items,
             })
             // v6.30.9: synchronize inventory stock in the same tx (was missing —
             // imported purchases never increased stock or created items).

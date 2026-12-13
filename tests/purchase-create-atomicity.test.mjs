@@ -9,10 +9,11 @@ const createBlock = source.slice(createStart, createEnd)
 
 test('purchase create wraps stock, payables, GL, payment and audit writes in one transaction', () => {
   assert.ok(createBlock.includes('db.$transaction(async (tx) =>'))
-  for (const model of ['purchase', 'inventoryItem', 'creditor', 'party', 'account', 'journalEntry', 'payment', 'auditLog']) {
+  for (const model of ['purchase', 'inventoryItem', 'creditor', 'party', 'payment', 'auditLog']) {
     assert.ok(createBlock.includes('tx.' + model + '.'), 'missing transactional tx.' + model + ' operation')
     assert.ok(!createBlock.includes('db.' + model + '.'), 'unexpected non-transactional db.' + model + ' operation')
   }
+  assert.ok(createBlock.includes('postPurchaseJE(tx, tenantId, access.userId'))
 })
 
 test('create failures propagate for transaction rollback; no partial-success warning response', () => {
