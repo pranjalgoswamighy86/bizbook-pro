@@ -453,7 +453,7 @@ async function runRemediation(tenantId: string, userId: string, userName: string
       }, { isolationLevel: 'Serializable' })
       if (result?.changed) {
         fixed++
-        fixes.push(`${kind === 'DEBTOR' ? 'Debtor' : 'Creditor'} "${d.description.split('"')[1] || d.id}": opening balance GL adjusted by ${result.delta}`)
+        fixes.push(`${kind} opening balance ${d.id}: GL adjusted by ${result.delta}`)
       }
     }
   }
