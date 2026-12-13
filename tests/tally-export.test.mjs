@@ -50,6 +50,7 @@ test('voucher export posts balanced sales, purchase, and expense vouchers with i
       gstAmount: 18,
       totalAmount: 118,
       amountReceived: 18,
+      paymentMode: 'UPI',
       discountPercent: 0,
       notes: null,
     }],
@@ -69,6 +70,7 @@ test('voucher export posts balanced sales, purchase, and expense vouchers with i
       gstAmount: 18,
       totalAmount: 118,
       amountPaid: 18,
+      paymentMode: 'BANK',
       notes: null,
     }],
     expenses: [{
@@ -77,6 +79,7 @@ test('voucher export posts balanced sales, purchase, and expense vouchers with i
       category: 'Electricity',
       description: 'April bill',
       amount: 12,
+      paymentMode: 'UPI',
     }],
   })
 
@@ -86,6 +89,7 @@ test('voucher export posts balanced sales, purchase, and expense vouchers with i
   assert.match(xml, /<ACTUALQTY>2 PCS<\/ACTUALQTY>/)
   assert.match(xml, /<ACTUALQTY>4 PCS<\/ACTUALQTY>/)
   assert.match(xml, /<LEDGERNAME>Customer &amp; Co\.<\/LEDGERNAME>/)
+  assert.match(xml, /<LEDGERNAME>Bank<\/LEDGERNAME>/)
   assert.match(xml, /<LEDGERNAME>CGST<\/LEDGERNAME>/)
   assert.match(xml, /<LEDGERNAME>SGST<\/LEDGERNAME>/)
   assert.match(xml, /<AMOUNT>-12\.00<\/AMOUNT>/)
