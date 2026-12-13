@@ -540,79 +540,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // ── UPDATE-BALANCE ──────────────────────────────────────
+    // Direct balance writes bypass the general ledger and, for BOTH parties,
+    // changed receivable and payable balances together. No client uses this legacy
+    // action, so reject it until an offset account and transaction side are supplied.
     if (action === 'update-balance') {
-      const { tenantId, partyName, amount, direction } = body
       const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      if (
-        typeof amount !== 'number' ||
-        !Number.isFinite(amount) ||
-        amount < 0 ||
-        (direction !== 'increase' && direction !== 'decrease') ||
-        typeof partyName !== 'string' ||
-        !partyName.trim()
-      ) {
-        return NextResponse.json({ error: 'A valid party name, non-negative amount and direction are required' }, { status: 400 })
-      }
 
-      const normalizedPartyName = partyName.trim()
-      const balanceChange = direction === 'increase' ? { increment: amount } : { decrement: amount }
-
-      try {
-        const updated = await db.$transaction(async (tx: any) => {
-          const tenantScope = { tenantId: access.tenantId, isDeleted: false }
-          const party = await tx.party.findFirst({
-            where: { name: normalizedPartyName, ...tenantScope },
-          })
-          if (!party) return null
-
-          const partyWrite = await tx.party.updateMany({
-            where: { id: party.id, ...tenantScope },
-            data: { currentBalance: balanceChange },
-          })
-          if (partyWrite.count !== 1) throw new Error('PARTY_BALANCE_CONFLICT')
-
-          if (party.type === 'CUSTOMER' || party.type === 'BOTH') {
-            const debtor = await tx.debtor.findFirst({
-              where: { name: normalizedPartyName, ...tenantScope },
-            })
-            if (debtor) {
-              const debtorWrite = await tx.debtor.updateMany({
-                where: { id: debtor.id, ...tenantScope },
-                data: { currentBalance: balanceChange },
-              })
-              if (debtorWrite.count !== 1) throw new Error('PARTY_BALANCE_CONFLICT')
-            }
-          }
-
-          if (party.type === 'SUPPLIER' || party.type === 'BOTH') {
-            const creditor = await tx.creditor.findFirst({
-              where: { name: normalizedPartyName, ...tenantScope },
-            })
-            if (creditor) {
-              const creditorWrite = await tx.creditor.updateMany({
-                where: { id: creditor.id, ...tenantScope },
-                data: { currentBalance: balanceChange },
-              })
-              if (creditorWrite.count !== 1) throw new Error('PARTY_BALANCE_CONFLICT')
-            }
-          }
-
-          return tx.party.findFirst({ where: { id: party.id, ...tenantScope } })
-        }, { isolationLevel: 'Serializable' })
-
-        if (!updated) return NextResponse.json({ error: 'Party not found' }, { status: 404 })
-        return NextResponse.json({ party: updated })
-      } catch (error) {
-        if (
-          (error instanceof Error && error.message === 'PARTY_BALANCE_CONFLICT') ||
-          (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034')
-        ) {
-          return NextResponse.json({ error: 'Party balance changed concurrently; please retry' }, { status: 409 })
-        }
-        throw error
-      }
+      return NextResponse.json({
+        error: 'Direct party balance adjustments are disabled. Record the balance through its sale, purchase, payment, receipt, or opening-balance workflow.',
+        code: 'DIRECT_PARTY_BALANCE_ADJUSTMENT_DISABLED',
+      }, { status: 410 })
     }
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
