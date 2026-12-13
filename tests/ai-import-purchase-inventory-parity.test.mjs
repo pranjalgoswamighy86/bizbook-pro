@@ -20,3 +20,18 @@ test('AI-imported new purchase stock uses the same default item classification a
   assert.match(block, /itemType: 'RAW_MATERIAL'/)
   assert.doesNotMatch(block, /itemType: 'FINISHED_PRODUCT'/)
 })
+
+
+const importRoute = source
+
+test('AI-imported purchase payment status is normalized from the settled amount', () => {
+  const purchaseStart = importRoute.indexOf('// PURCHASES — transactional + GL posting + dedup')
+  const expenseStart = importRoute.indexOf('// EXPENSES — transactional + GL posting + dedup', purchaseStart)
+  const purchaseBlock = importRoute.slice(purchaseStart, expenseStart)
+  assert.match(purchaseBlock, /let normalizedPaymentStatus: 'UNPAID' \| 'PARTIAL' \| 'PAID'/)
+  assert.match(purchaseBlock, /isCashPurchase \|\| requestedPaymentStatus === 'PAID'/)
+  assert.match(purchaseBlock, /amountPaid >= totalAmount - 0\.01/)
+  assert.match(purchaseBlock, /else if \(amountPaid <= 0\.01\)/)
+  assert.match(purchaseBlock, /normalizedPaymentStatus = 'PARTIAL'/)
+  assert.match(purchaseBlock, /paymentStatus: normalizedPaymentStatus/)
+})
