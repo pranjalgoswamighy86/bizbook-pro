@@ -25,6 +25,13 @@ test('purchase deletion atomically refuses missing or insufficient inventory', (
   assert.ok(!block.includes('Math.max(0,'))
 })
 
+test('purchase deletion never decrements stock for service purchase lines', () => {
+  const serviceGuard = block.indexOf("if (String(item?.saleItemType || '').trim().toUpperCase() === 'SERVICE') continue")
+  const quantityRead = block.indexOf('const quantity = Number(item?.qty)')
+  assert.ok(serviceGuard >= 0)
+  assert.ok(quantityRead > serviceGuard, 'service lines must be skipped before inventory lookup or decrement')
+})
+
 test('purchase deletion prefers exact names and only uses a unique HSN fallback', () => {
   const nameMatch = block.indexOf('const exactNameMatch = inventoryRows.find((row) => row.name.trim().toLowerCase() === normalizedItemName)')
   const hsnMatch = block.indexOf('const hsnMatches = item.hsn ? inventoryRows.filter((row) => row.hsnCode === item.hsn) : []')
