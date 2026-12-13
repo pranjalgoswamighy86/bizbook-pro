@@ -559,6 +559,7 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
             totalAmount: purchase.totalAmount,
             amountPaid: purchase.amountPaid,
             paymentStatus: purchase.paymentStatus,
+            items: purchase.items,
           })
 
           if (purchase.amountPaid > 0) {
