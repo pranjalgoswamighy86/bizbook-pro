@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
 import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
-import { assertJEBalance } from '@/lib/je-balance'
 import { findInvalidStockTrackedLines } from '@/lib/stock-line-validation'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 // v4.155: Auto Excel backup after every purchase create/update/delete
