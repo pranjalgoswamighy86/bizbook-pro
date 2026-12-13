@@ -316,7 +316,7 @@ export function AIImportChat({
                   size="sm"
                   variant={answer?.value === choice.value ? 'default' : 'outline'}
                   className="h-auto whitespace-normal text-xs"
-                  disabled={!active || sending || status !== 'clarifying'}
+                  disabled={sending || (status !== 'clarifying' && status !== 'error')}
                   onClick={() => void submitAnswer(question, choice.value, choice.label)}
                 >{choice.label}</Button>)}
               </div>
