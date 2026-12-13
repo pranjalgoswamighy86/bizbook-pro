@@ -13,7 +13,7 @@ const deleteBlock = source.slice(deleteStart, listStart)
 
 test('manual purchase create validates total = subtotal + GST and canonicalizes paise', () => {
   const gl = readFileSync('src/lib/gl-posting.ts', 'utf8')
-  assert.match(gl, /import \\{ assertJEBalance \\} from '@\\/lib\\/je-balance'/)
+  assert.ok(gl.includes("import { assertJEBalance } from '@/lib/je-balance'"))
   assert.ok(createBlock.includes('const expectedTotalAmount = roundTo2(data.subtotal + data.gstAmount)'))
   assert.ok(createBlock.includes('if (Math.abs(totalAmountDifference) > 0.01)'))
   assert.ok(createBlock.includes("code: 'PURCHASE_TOTAL_MISMATCH'"))
