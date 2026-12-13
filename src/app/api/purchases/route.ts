@@ -1030,19 +1030,29 @@ export async function POST(req: NextRequest) {
               throw new Error(`PURCHASE_DELETE_INVENTORY_MISSING: ${item.name}`)
             }
 
+            // Guard both the snapshot and the available quantity. Matching only the
+            // snapshot is not enough: a purchase can be deleted after some units
+            // have already been sold, which must never drive stock below zero.
             const decrement = await tx.inventoryItem.updateMany({
               where: {
                 id: inventoryItem.id,
                 tenantId: access.tenantId,
                 isDeleted: false,
-                currentStock: inventoryItem.currentStock,
+                currentStock: { equals: inventoryItem.currentStock, gte: quantity },
                 purchasePrice: inventoryItem.purchasePrice,
                 version: inventoryItem.version,
               },
               data: { currentStock: { decrement: quantity }, version: { increment: 1 } },
             })
             if (decrement.count !== 1) {
-              throw new Error(`PURCHASE_DELETE_INSUFFICIENT_STOCK: ${item.name}; required ${quantity}; available ${inventoryItem.currentStock}`)
+              const latestItem = await tx.inventoryItem.findFirst({
+                where: { id: inventoryItem.id, tenantId: access.tenantId, isDeleted: false },
+                select: { currentStock: true, version: true },
+              })
+              if (!latestItem || latestItem.currentStock < quantity) {
+                throw new Error(`PURCHASE_DELETE_INSUFFICIENT_STOCK: ${item.name}; required ${quantity}; available ${latestItem?.currentStock ?? 0}`)
+              }
+              throw new Error(`PURCHASE_DELETE_STOCK_CONFLICT: ${item.name} changed during purchase deletion; refresh and retry`)
             }
 
             const updatedItem = await tx.inventoryItem.findFirst({
@@ -1162,9 +1172,9 @@ export async function POST(req: NextRequest) {
             code: 'PURCHASE_DELETE_LEDGER_CONFLICT',
           }, { status: 409 })
         }
-        if (message.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK:') || message.includes('PURCHASE_DELETE_INVENTORY_MISSING:')) {
+        if (message.includes('PURCHASE_DELETE_INSUFFICIENT_STOCK:') || message.includes('PURCHASE_DELETE_INVENTORY_MISSING:') || message.includes('PURCHASE_DELETE_STOCK_CONFLICT:')) {
           return NextResponse.json({
-            error: message.replace(/^PURCHASE_DELETE_(?:INSUFFICIENT_STOCK|INVENTORY_MISSING): /, ''),
+            error: message.replace(/^PURCHASE_DELETE_(?:INSUFFICIENT_STOCK|INVENTORY_MISSING|STOCK_CONFLICT): /, ''),
             code: message.includes('PURCHASE_DELETE_INVENTORY_MISSING:') ? 'PURCHASE_DELETE_INVENTORY_MISSING' : 'PURCHASE_DELETE_STOCK_CONFLICT',
           }, { status: 409 })
         }
