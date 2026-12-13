@@ -3,7 +3,7 @@ import { analyzeWithAI } from '@/lib/multi-ai'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndRole } from '@/lib/api-helpers'
 import { checkPersistentRateLimit } from '@/lib/rate-limit-persistent'
-import { normalizeClarificationQuestions, requiresImportClarification } from '@/lib/ai-import-clarification'
+import { collectImportColumnNames, normalizeClarificationQuestions, requiresImportClarification } from '@/lib/ai-import-clarification'
 
 export const runtime = 'nodejs'
 export const maxDuration = 90
@@ -62,30 +62,11 @@ function collectRelevant(value: unknown, terms: string[], output: string[], dept
   }
 }
 
-function collectColumnNames(value: unknown, output = new Set<string>(), depth = 0): string[] {
-  if (depth > 5 || output.size >= 60 || value == null) return Array.from(output)
-  if (Array.isArray(value)) {
-    for (const item of value.slice(0, 15)) {
-      if (item && typeof item === 'object') collectColumnNames(item, output, depth + 1)
-      if (output.size >= 60) break
-    }
-    return Array.from(output)
-  }
-  if (typeof value !== 'object') return Array.from(output)
-  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (['base64', 'dataUrl', 'password', 'token', '_rawResponse'].includes(key)) continue
-    output.add(key.slice(0, 100))
-    if (output.size >= 60) break
-    if (child && typeof child === 'object') collectColumnNames(child, output, depth + 1)
-  }
-  return Array.from(output)
-}
-
 function fileContext(file: ChatFile, terms: string[]): string {
   const sections = [
     'FILE ID: ' + String(file.fileId || '').slice(0, 120),
     'FILE: ' + String(file.fileName || 'Uploaded file').slice(0, 180) + ' (type: ' + String(file.fileType || 'unknown').slice(0, 30) + ')',
-    'SOURCE COLUMN NAMES: ' + JSON.stringify(collectColumnNames(file.parsedData)),
+    'SOURCE COLUMN NAMES: ' + JSON.stringify(collectImportColumnNames(file.parsedData)),
     'AI SUMMARY: ' + String(file.analysis?.summary || 'No summary available').slice(0, 2000),
     'DOCUMENT TYPE: ' + String(file.analysis?.detectedDocumentType || 'unknown') + ' (confidence: ' + String(file.analysis?.confidence ?? 'unknown') + ')',
     'SOURCE RECONCILIATION: ' + JSON.stringify(file.analysis?.sourceReconciliation || {}),
@@ -163,7 +144,7 @@ export async function POST(req: NextRequest) {
         detectedDocumentType: file.analysis?.detectedDocumentType,
         warnings: file.analysis?.warnings,
         ambiguousRows: file.analysis?.sourceReconciliation?.ambiguous,
-        columns: collectColumnNames(file.parsedData),
+        columns: collectImportColumnNames(file.parsedData),
       }))
       const prompt = [
         'You are the proactive, read-only import clarification assistant inside BizBook Pro.',
