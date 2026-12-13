@@ -154,7 +154,8 @@ export function AIImportChat({
       if (!response.ok || !data.success) throw new Error(data.error || 'Local clarification assistant is unavailable.')
       const generated = Array.isArray(data.questions) ? data.questions as ClarificationQuestion[] : []
       const askedIds = new Set(generated.map(question => question.fileId))
-      candidates.filter(file => !askedIds.has(file.fileId)).forEach(file => reviewedFilesRef.current.add(fileKey(file)))
+      const reviewedIds = new Set(Array.isArray(data.reviewedFileIds) ? data.reviewedFileIds.filter((id: unknown) => typeof id === 'string') : [])
+      candidates.filter(file => reviewedIds.has(file.fileId)).forEach(file => reviewedFilesRef.current.add(fileKey(file)))
       pendingQuestionFilesRef.current = Array.from(askedIds)
       setSummary(String(data.summary || 'The analyzed files are ready for mapping review.'))
       setQuestions(generated)
