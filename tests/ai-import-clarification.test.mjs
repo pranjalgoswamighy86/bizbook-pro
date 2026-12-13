@@ -8,6 +8,7 @@ import {
   filterImportDataByAnswers,
   buildMappingInstructions,
   categoryForTargetModule,
+  hasStockMovementSourceFields,
 } from '../.test-build/ai-import-clarification.js'
 
 test('proactive clarification turns local model ambiguity into bounded dynamic questions', () => {
@@ -64,6 +65,17 @@ test('confirmed module and stock choices constrain the import preview', () => {
 
   const movementAnswers = [{ ...answers[0], field: 'stockTreatment', value: 'stock_in_out_movements', label: 'Stock movements' }]
   assert.deepEqual(allowedModulesForAnswers(movementAnswers), ['sales', 'purchases'])
+})
+
+test('stock movement routing requires original source fields before it can post transactions', () => {
+  assert.equal(hasStockMovementSourceFields({
+    Sheet1: [
+      { Date: '2026-01-01', 'Party Name': 'Supplier A', 'Bill No': 'B-1', 'Stock-In': 10 },
+    ],
+  }), true)
+  assert.equal(hasStockMovementSourceFields({
+    Sheet1: [{ Product: 'Tea', 'Stock-In': 10, 'Stock-Out': 2, 'Closing Balance': 8 }],
+  }), false)
 })
 
 test('mapping instructions preserve only user-confirmed values and contain no assistant question text', () => {
