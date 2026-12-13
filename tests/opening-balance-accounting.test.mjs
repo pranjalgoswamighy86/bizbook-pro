@@ -120,7 +120,7 @@ test('reversed opening-balance entries are restored without duplicating the orig
   })
 
   assert.equal(await getPostedOpeningBalance(tx, 'tenant-1', 'DEBTOR', 'debtor-1'), 0)
-  const restored = await syncOpeningBalanceJournal(tx, 'tenant-1', 'user-1', 'DEBTOR', 'debtor-1', 'Acme', 75)
+  const restored = await syncOpeningBalanceJournal(tx, 'tenant-1', 'user-1', 'DEBTOR', 'debtor-1', 'Acme', 75, { allowUntrackedInitialization: false, previousOpeningBalance: 75 })
   assert.equal(original.changed, true)
   assert.equal(restored.delta, 75)
   assert.equal(signedAccountBalance(entries, accountsById, '10300', 'debit'), 75)
@@ -136,6 +136,34 @@ test('reconciliation flags missing opening-balance journal entries', async () =>
   assert.equal(findings[0].computedValue, 125)
 })
 
+test('legacy opening balances stay untouched until explicitly reconciled', async () => {
+  const { tx, entries } = makeFakeTx()
+  entries.push({
+    id: 'manual-existing',
+    tenantId: 'tenant-1',
+    sourceType: 'MANUAL',
+    sourceId: null,
+    isPosted: true,
+    lines: [],
+  })
+
+  const unchanged = await syncOpeningBalanceJournal(
+    tx, 'tenant-1', 'user-1', 'DEBTOR', 'debtor-legacy', 'Legacy Customer', 50,
+    { allowUntrackedInitialization: false, previousOpeningBalance: 50 },
+  )
+  assert.equal(unchanged.changed, false)
+  assert.equal(entries.length, 1)
+
+  await assert.rejects(
+    syncOpeningBalanceJournal(
+      tx, 'tenant-1', 'user-1', 'DEBTOR', 'debtor-legacy', 'Legacy Customer', 75,
+      { allowUntrackedInitialization: false, previousOpeningBalance: 50 },
+    ),
+    { message: 'OPENING_BALANCE_RECONCILIATION_REQUIRED' },
+  )
+  assert.equal(entries.length, 1)
+})
+
 test('opening balance APIs and reconciliation route use the shared journal helper', () => {
   for (const path of [
     'src/app/api/debtors/route.ts',
@@ -144,6 +172,12 @@ test('opening balance APIs and reconciliation route use the shared journal helpe
   ]) {
     const route = readFileSync(path, 'utf8')
     assert.match(route, /syncOpeningBalanceJournal/)
+    if (path !== 'src/app/api/parties/route.ts') {
+      assert.match(route, /allowUntrackedInitialization: false/)
+    } else {
+      assert.match(route, /allowUntrackedInitialization: !existingDebtor/)
+      assert.match(route, /allowUntrackedInitialization: !existingCreditor/)
+    }
   }
   const reconcile = readFileSync('src/app/api/admin/reconcile/route.ts', 'utf8')
   assert.match(reconcile, /auditOpeningBalanceJournals/)
