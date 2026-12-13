@@ -89,6 +89,16 @@ export async function POST(req: NextRequest) {
         if (Number(current.openingBalance) !== Number(data.openingBalance)) {
           return NextResponse.json({ error: 'Opening balance changes require an administrator role.' }, { status: 403 })
         }
+        // Do not write back this unchanged value: an administrator may update it
+        // after our check, and a stale profile form must not overwrite that edit.
+        delete data.openingBalance
+      }
+      if (Object.keys(data).length === 0) {
+        const debtor = await db.debtor.findFirst({
+          where: { id, tenantId: access.tenantId, isDeleted: false },
+        })
+        if (!debtor) return NextResponse.json({ error: 'Debtor not found' }, { status: 404 })
+        return NextResponse.json({ debtor })
       }
       const updateResult = await db.debtor.updateMany({
         where: { id, tenantId: access.tenantId, isDeleted: false },
