@@ -224,8 +224,9 @@ export async function POST(req: NextRequest) {
           })
           if (!product) throw new Error('PRODUCT_NOT_FOUND')
 
-          // Remove BOM rows and soft-delete the product as one atomic operation.
-          await tx.productIngredient.deleteMany({ where: { productId: id } })
+          // Archive the product without deleting its BOM rows. The product is
+          // soft-deleted, so retaining its recipe preserves recoverable setup
+          // data and avoids an irreversible cascade-like loss on archive.
           const deleted = await tx.product.updateMany({
             where: { id, tenantId: access.tenantId, isDeleted: false },
             data: { isDeleted: true, deletedAt: new Date() },
