@@ -1377,18 +1377,28 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
           const gstAmount = requireImportNumber(p.gstAmount ?? 0, 'Purchase GST amount')
           const totalAmount = requireImportNumber(p.totalAmount, 'Purchase total')
           const rawPaymentStatus = String(p.paymentStatus || 'UNPAID').toUpperCase()
-          const paymentStatus = rawPaymentStatus === 'RECEIVED' ? 'PAID' : rawPaymentStatus
-          if (!['UNPAID', 'PARTIAL', 'PAID'].includes(paymentStatus)) throw new Error('Purchase payment status is invalid.')
-          let amountPaid = requireImportNumber(p.amountPaid ?? (paymentStatus === 'PAID' ? totalAmount : 0), 'Purchase amount paid')
+          const requestedPaymentStatus = rawPaymentStatus === 'RECEIVED' ? 'PAID' : rawPaymentStatus
+          if (!['UNPAID', 'PARTIAL', 'PAID'].includes(requestedPaymentStatus)) throw new Error('Purchase payment status is invalid.')
+          let amountPaid = requireImportNumber(p.amountPaid ?? (requestedPaymentStatus === 'PAID' ? totalAmount : 0), 'Purchase amount paid')
           if (amountPaid > totalAmount) {
             throw new Error('Purchase amount paid cannot exceed the purchase total.')
           }
-          // Match regular Purchase creation: cash purchases and PAID purchases
-          // must settle the full invoice. Otherwise the GL can be unbalanced
-          // for cash purchases or AP can be hidden by a misleading PAID status.
+
+          // Normalize status from the actual settled amount, matching the live
+          // purchase API. Imported status labels can be stale or misclassified;
+          // persisting them unchanged makes the register disagree with Cash/AP.
           const isCashPurchase = partyName.trim().toLowerCase() === 'cash'
-          const normalizedPaymentStatus = isCashPurchase ? 'PAID' : paymentStatus
-          if (normalizedPaymentStatus === 'PAID') amountPaid = totalAmount
+          let normalizedPaymentStatus: 'UNPAID' | 'PARTIAL' | 'PAID'
+          if (isCashPurchase || requestedPaymentStatus === 'PAID' ||
+              (totalAmount > 0 && amountPaid >= totalAmount - 0.01)) {
+            normalizedPaymentStatus = 'PAID'
+            amountPaid = totalAmount
+          } else if (amountPaid <= 0.01) {
+            normalizedPaymentStatus = 'UNPAID'
+            amountPaid = 0
+          } else {
+            normalizedPaymentStatus = 'PARTIAL'
+          }
           const existing = await db.purchase.findFirst({
             where: { tenantId: tid, invoiceNumber, isDeleted: false },
             select: { id: true },
