@@ -34,15 +34,16 @@ test('renaming a product updates its linked inventory using the original product
   assert.match(updateBlock, /name !== undefined && \{ name \}/)
 })
 
-test('product deletion commits BOM cleanup and soft deletion atomically', () => {
+test('product deletion soft-archives the product without deleting its BOM', () => {
   const deleteStart = source.indexOf("if (action === 'delete')")
   const listStart = source.indexOf("if (action === 'list')", deleteStart)
   const deleteBlock = source.slice(deleteStart, listStart)
   assert.match(deleteBlock, /db\.\$transaction\(async \(tx\)/)
-  assert.match(deleteBlock, /tx\.productIngredient\.deleteMany\(/)
+  assert.doesNotMatch(deleteBlock, /tx\.productIngredient\.deleteMany\(/)
   assert.match(deleteBlock, /tx\.product\.updateMany\(/)
   assert.match(deleteBlock, /deleted\.count !== 1/)
   assert.match(deleteBlock, /isolationLevel: 'Serializable'/)
   assert.doesNotMatch(deleteBlock, /await db\.(product|productIngredient)\./)
+  assert.match(deleteBlock, /retaining its recipe preserves recoverable setup/)
   assert.match(deleteBlock, /Preserve linked finished-goods inventory and its stock history/)
 })
