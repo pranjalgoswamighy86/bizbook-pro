@@ -63,3 +63,10 @@ test('purchase deletion refuses to reduce stock below zero after units have been
   assert.ok(deleteBlock.includes('latestItem.currentStock < quantity'))
   assert.ok(deleteBlock.includes('PURCHASE_DELETE_STOCK_CONFLICT'))
 })
+
+
+test('purchase deletion maps stock concurrency conflicts to HTTP 409', () => {
+  const deleteBlock = source.slice(source.indexOf("if (action === 'delete')"))
+  assert.ok(deleteBlock.includes("message.includes('PURCHASE_DELETE_STOCK_CONFLICT:')"))
+  assert.ok(deleteBlock.includes('PURCHASE_DELETE_INVENTORY_MISSING|STOCK_CONFLICT'))
+})
