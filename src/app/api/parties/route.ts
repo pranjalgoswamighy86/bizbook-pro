@@ -544,6 +544,7 @@ export async function POST(req: NextRequest) {
     // changed receivable and payable balances together. No client uses this legacy
     // action, so reject it until an offset account and transaction side are supplied.
     if (action === 'update-balance') {
+      const { tenantId } = body
       const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
