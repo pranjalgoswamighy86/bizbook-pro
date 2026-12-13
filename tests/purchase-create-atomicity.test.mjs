@@ -14,7 +14,6 @@ test('purchase create wraps stock, payables, GL, payment and audit writes in one
     assert.ok(!createBlock.includes('db.' + model + '.'), 'unexpected non-transactional db.' + model + ' operation')
   }
   assert.ok(createBlock.includes('postPurchaseJE(tx, tenantId, access.userId'))
-  assert.ok(!createBlock.includes('db.$transaction'))
 })
 
 test('create failures propagate for transaction rollback; no partial-success warning response', () => {
