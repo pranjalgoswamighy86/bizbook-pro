@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 import { roundTo2 } from '@/lib/gst-utils'
+import { auditOpeningBalanceJournals, syncOpeningBalanceJournal } from '@/lib/opening-balance-accounting'
 
 // =====================================================================
 // v6.28.3: Comprehensive Database Reconciliation & Remediation API
@@ -219,6 +220,14 @@ async function runAudit(tenantId: string, userId: string, userName: string) {
     }
   }
 
+  const openingBalanceJournals = await auditOpeningBalanceJournals(db, tenantId)
+  stats.openingBalances = {
+    total: debtors.length + creditors.length,
+    checked: debtors.length + creditors.length,
+    flagged: openingBalanceJournals.length,
+  }
+  discrepancies.push(...openingBalanceJournals)
+
   // ---- 5. GL INTEGRITY: JournalEntry total debits == total credits ----
   const journalEntries = await db.journalEntry.findMany({
     where: { tenantId, isPosted: true },
@@ -426,6 +435,29 @@ async function runRemediation(tenantId: string, userId: string, userName: string
     }
   }
 
+  // Opening balances must also be present in the general ledger control account.
+  // This repair is idempotent: it posts only the difference still missing from
+  // the immutable opening-balance journal history.
+  if (byTable.OpeningBalance) {
+    for (const d of byTable.OpeningBalance) {
+      const kind = d.field === 'DEBTOR' ? 'DEBTOR' : d.field === 'CREDITOR' ? 'CREDITOR' : null
+      if (!kind) continue
+      const model = kind === 'DEBTOR' ? 'debtor' : 'creditor'
+      const result = await db.$transaction(async (tx: any) => {
+        const ledger = await tx[model].findFirst({
+          where: { id: d.id, tenantId, isDeleted: false },
+          select: { id: true, name: true, openingBalance: true },
+        })
+        if (!ledger) return null
+        return syncOpeningBalanceJournal(tx, tenantId, userId, kind, ledger.id, ledger.name, ledger.openingBalance)
+      }, { isolationLevel: 'Serializable' })
+      if (result?.changed) {
+        fixed++
+        fixes.push(`${kind === 'DEBTOR' ? 'Debtor' : 'Creditor'} "${d.description.split('"')[1] || d.id}": opening balance GL adjusted by ${result.delta}`)
+      }
+    }
+  }
+
   // Fix Inventory: recalculate value
   if (byTable.InventoryItem) {
     for (const d of byTable.InventoryItem) {
@@ -553,6 +585,8 @@ async function runAuditInternal(tenantId: string) {
       discrepancies.push({ table: 'Creditor', id: c.id, field: 'currentBalance', storedValue: c.currentBalance || 0, computedValue: expectedBalance, difference: roundTo2((c.currentBalance || 0) - expectedBalance), description: `Creditor "${c.name}": currentBalance mismatch` })
     }
   }
+
+  discrepancies.push(...await auditOpeningBalanceJournals(db, tenantId))
 
   // GL integrity
   const journalEntries = await db.journalEntry.findMany({ where: { tenantId, isPosted: true }, include: { lines: { select: { debit: true, credit: true } } } })
