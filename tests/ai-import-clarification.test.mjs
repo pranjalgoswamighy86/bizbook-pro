@@ -105,6 +105,18 @@ test('mapping instructions preserve only user-confirmed values and contain no as
   assert.doesNotMatch(instructions, /Assistant asks/)
 })
 
+test('mapping instruction payload remains within the API limit', () => {
+  const instructions = buildMappingInstructions([{
+    fileId: 'file-1',
+    fileName: 'items.csv',
+    field: 'rateMeaning',
+    question: 'What does Rate mean?',
+    value: 'free_text:' + 'x'.repeat(5000),
+    label: 'x'.repeat(5000),
+  }])
+  assert.ok(instructions.length <= 2000)
+})
+
 test('clarification endpoint only analyzes and cannot post accounting records', () => {
   const route = readFileSync('src/app/api/ai-import/chat/route.ts', 'utf8')
   assert.match(route, /mode === 'clarify'/)
