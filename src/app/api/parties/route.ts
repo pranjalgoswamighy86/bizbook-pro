@@ -46,7 +46,10 @@ async function syncToDebtorCreditor(
         },
       })
     }
-    await syncOpeningBalanceJournal(client, tenantId, userId, 'DEBTOR', debtor.id, name, debtor.openingBalance)
+    await syncOpeningBalanceJournal(client, tenantId, userId, 'DEBTOR', debtor.id, name, debtor.openingBalance, {
+      allowUntrackedInitialization: !existingDebtor,
+      ...(existingDebtor ? { previousOpeningBalance: Number(existingDebtor.openingBalance) } : {}),
+    })
   }
 
   // If SUPPLIER or BOTH → upsert Creditor
@@ -74,7 +77,10 @@ async function syncToDebtorCreditor(
         },
       })
     }
-    await syncOpeningBalanceJournal(client, tenantId, userId, 'CREDITOR', creditor.id, name, creditor.openingBalance)
+    await syncOpeningBalanceJournal(client, tenantId, userId, 'CREDITOR', creditor.id, name, creditor.openingBalance, {
+      allowUntrackedInitialization: !existingCreditor,
+      ...(existingCreditor ? { previousOpeningBalance: Number(existingCreditor.openingBalance) } : {}),
+    })
   }
 }
 
@@ -349,6 +355,9 @@ export async function POST(req: NextRequest) {
         const prismaError = error as { code?: string }
         if (error instanceof Error && error.message === 'PARTY_UPDATE_NOT_FOUND') {
           return NextResponse.json({ error: 'Party not found' }, { status: 404 })
+        }
+        if (error instanceof Error && error.message === 'OPENING_BALANCE_RECONCILIATION_REQUIRED') {
+          return NextResponse.json({ error: 'Review and reconcile legacy opening-balance journal entries before changing this balance.', code: error.message }, { status: 409 })
         }
         if (error instanceof Error && error.message === 'PARTY_UPDATE_TYPE_BALANCE_CONFLICT') {
           return NextResponse.json({
@@ -635,6 +644,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error) {
+    if (error instanceof Error && error.message === 'OPENING_BALANCE_RECONCILIATION_REQUIRED') {
+      return NextResponse.json({ error: 'Review and reconcile legacy opening-balance journal entries before changing this balance.', code: error.message }, { status: 409 })
+    }
     console.error('Parties error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
