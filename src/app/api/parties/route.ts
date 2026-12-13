@@ -28,8 +28,11 @@ async function syncToDebtorCreditor(
     if (existingDebtor) {
       const updateData: Record<string, unknown> = { ...syncData }
       if (openingBalance !== undefined) updateData.openingBalance = openingBalance
-      if (currentBalanceAdjustment !== undefined) {
-        updateData.currentBalance = existingDebtor.currentBalance + currentBalanceAdjustment
+      const balanceDelta = openingBalance !== undefined
+        ? Number(openingBalance) - Number(existingDebtor.openingBalance)
+        : currentBalanceAdjustment
+      if (balanceDelta !== undefined && balanceDelta !== 0) {
+        updateData.currentBalance = existingDebtor.currentBalance + balanceDelta
       }
       debtor = await client.debtor.update({ where: { id: existingDebtor.id, tenantId, isDeleted: false }, data: updateData })
     } else {
@@ -53,8 +56,11 @@ async function syncToDebtorCreditor(
     if (existingCreditor) {
       const updateData: Record<string, unknown> = { ...syncData }
       if (openingBalance !== undefined) updateData.openingBalance = openingBalance
-      if (currentBalanceAdjustment !== undefined) {
-        updateData.currentBalance = existingCreditor.currentBalance + currentBalanceAdjustment
+      const balanceDelta = openingBalance !== undefined
+        ? Number(openingBalance) - Number(existingCreditor.openingBalance)
+        : currentBalanceAdjustment
+      if (balanceDelta !== undefined && balanceDelta !== 0) {
+        updateData.currentBalance = existingCreditor.currentBalance + balanceDelta
       }
       creditor = await client.creditor.update({ where: { id: existingCreditor.id, tenantId, isDeleted: false }, data: updateData })
     } else {
