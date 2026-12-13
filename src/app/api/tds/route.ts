@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole } from '@/lib/api-helpers'
-import { validateTdsInput, postTdsJournal, reverseOriginalTdsJE, applyTdsSupplierSettlement } from '@/lib/tds-accounting'
+import { validateTdsInput, postTdsJournal, reverseOriginalTdsJE, applyTdsSupplierSettlement, runTdsSerializableTransaction } from '@/lib/tds-accounting'
 
 function toInput(data: any) {
   const date = new Date(data?.date)
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'create') {
       const input = toInput(body.data)
-      const record = await db.$transaction(async (tx) => {
+      const record = await runTdsSerializableTransaction(db, async (tx) => {
         const created = await tx.tDSRecord.create({
           data: { ...input, tenantId: access.tenantId, createdBy: access.userId },
         })
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
           where: { id: created.id },
           data: { currentJournalEntryId: journal.id },
         })
-      }, { isolationLevel: 'Serializable' })
+      })
       return NextResponse.json({ record, journalEntryPosted: true })
     }
 
@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Valid TDS record ID required' }, { status: 400 })
       }
       const input = toInput(body.data)
-      const record = await db.$transaction(async (tx) => {
+      const record = await runTdsSerializableTransaction(db, async (tx) => {
         const existing = await tx.tDSRecord.findFirst({
           where: { id: body.id, tenantId: access.tenantId, isDeleted: false },
         })
@@ -104,7 +104,7 @@ export async function POST(req: NextRequest) {
         const journal = await postTdsJournal(tx, access.tenantId, access.userId, updated)
         await applyTdsSupplierSettlement(tx, access.tenantId, updated.partyName, updated.amount)
         return tx.tDSRecord.update({ where: { id: updated.id }, data: { currentJournalEntryId: journal.id } })
-      }, { isolationLevel: 'Serializable' })
+      })
       return NextResponse.json({ record })
     }
 
@@ -112,7 +112,7 @@ export async function POST(req: NextRequest) {
       if (typeof body.id !== 'string' || !body.id.trim()) {
         return NextResponse.json({ error: 'Valid TDS record ID required' }, { status: 400 })
       }
-      await db.$transaction(async (tx) => {
+      await runTdsSerializableTransaction(db, async (tx) => {
         const existing = await tx.tDSRecord.findFirst({
           where: { id: body.id, tenantId: access.tenantId, isDeleted: false },
         })
@@ -124,7 +124,7 @@ export async function POST(req: NextRequest) {
           data: { isDeleted: true, deletedAt: new Date(), version: { increment: 1 } },
         })
         if (archived.count !== 1) throw new Error('TDS_CONFLICT')
-      }, { isolationLevel: 'Serializable' })
+      })
       return NextResponse.json({ success: true })
     }
 

@@ -6,6 +6,7 @@ import {
   postTdsJournal,
   reverseOriginalTdsJE,
   applyTdsSupplierSettlement,
+  runTdsSerializableTransaction,
 } from '../.test-build/tds-accounting.js'
 
 const validInput = {
@@ -26,6 +27,38 @@ test('TDS input validation rejects invalid deduction, PAN, and inconsistent rate
   assert.throws(() => validateTdsInput({ ...validInput, partyPan: 'INVALID' }), /TDS_INVALID_PAN/)
   assert.throws(() => validateTdsInput({ ...validInput, tdsAmount: 20 }), /TDS_RATE_AMOUNT_MISMATCH/)
   assert.throws(() => validateTdsInput({ ...validInput, tdsRate: 101 }), /TDS_INVALID_RATE/)
+})
+
+
+test('TDS serializable transaction retries only PostgreSQL serialization failures', async () => {
+  let attempts = 0
+  const fakeClient = {
+    async $transaction(work, options) {
+      assert.equal(options.isolationLevel, 'Serializable')
+      attempts += 1
+      if (attempts < 3) {
+        const error = new Error('serialization conflict')
+        error.code = 'P2034'
+        throw error
+      }
+      return work({ attempt: attempts })
+    },
+  }
+  const result = await runTdsSerializableTransaction(fakeClient, async tx => tx.attempt)
+  assert.equal(result, 3)
+  assert.equal(attempts, 3)
+})
+
+test('TDS serializable transaction does not retry domain conflicts', async () => {
+  let attempts = 0
+  const fakeClient = {
+    async $transaction() {
+      attempts += 1
+      throw new Error('TDS_SUBLEDGER_CONFLICT')
+    },
+  }
+  await assert.rejects(runTdsSerializableTransaction(fakeClient, async () => true), /TDS_SUBLEDGER_CONFLICT/)
+  assert.equal(attempts, 1)
 })
 
 const databaseUrl = process.env.BIZBOOK_TEST_DATABASE_URL
@@ -54,7 +87,7 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
     const foreignCreditor = await prisma.creditor.create({ data: { name: 'Acme Supplier', currentBalance: 5000, tenantId: otherTenantId } })
 
     let recordId
-    await prisma.$transaction(async tx => {
+    await runTdsSerializableTransaction(prisma, async tx => {
       const record = await tx.tDSRecord.create({ data: {
         ...validateTdsInput(validInput), tenantId, createdBy: null,
       } })
@@ -62,7 +95,7 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
       const journal = await postTdsJournal(tx, tenantId, null, record)
       await tx.tDSRecord.update({ where: { id: record.id }, data: { currentJournalEntryId: journal.id } })
       await applyTdsSupplierSettlement(tx, tenantId, record.partyName, record.amount)
-    }, { isolationLevel: 'Serializable' })
+    })
 
     assert.equal((await prisma.creditor.findUniqueOrThrow({ where: { id: creditor.id } })).currentBalance, 0)
     assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: party.id } })).currentBalance, 0)
@@ -78,10 +111,10 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
     assert.equal(journal.lines.find(line => line.credit > 0 && line.account.accountCode === '20300').credit, 10)
     assert.equal(journal.lines.find(line => line.credit > 0 && line.account.accountCode === '10200').credit, 990)
 
-    await prisma.$transaction(async tx => {
+    await runTdsSerializableTransaction(prisma, async tx => {
       await reverseOriginalTdsJE(tx, tenantId, null, recordId)
       await applyTdsSupplierSettlement(tx, tenantId, 'Acme Supplier', 1000, true)
-    }, { isolationLevel: 'Serializable' })
+    })
     assert.equal((await prisma.creditor.findUniqueOrThrow({ where: { id: creditor.id } })).currentBalance, 1000)
     assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: party.id } })).currentBalance, 1000)
     const reversalCount = await prisma.journalEntry.count({
