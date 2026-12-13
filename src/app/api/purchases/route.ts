@@ -7,6 +7,7 @@ import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } 
 // v4.155: Auto Excel backup after every purchase create/update/delete
 import { triggerAutoBackup } from '@/lib/auto-backup'
 import { postPurchaseJE } from '@/lib/gl-posting'
+import { assertJEBalance } from '@/lib/je-balance'
 
 export async function POST(req: NextRequest) {
   try {
