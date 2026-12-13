@@ -150,4 +150,6 @@ test('opening balance APIs and reconciliation route use the shared journal helpe
   assert.match(reconcile, /byTable\.OpeningBalance/)
   const journalEntries = readFileSync('src/app/api/journal-entries/route.ts', 'utf8')
   assert.match(journalEntries, /SOURCE_CONTROLLED_OPENING_BALANCE/)
+  assert.match(journalEntries, /sourceType !== 'MANUAL'/)
+  assert.match(journalEntries, /sourceId\)/)
 })
