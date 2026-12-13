@@ -77,3 +77,13 @@ test('legacy direct balance updates cannot write unjournaled sub-ledger balances
   assert.ok(!block.includes('tx.debtor.updateMany('))
   assert.ok(!block.includes('tx.creditor.updateMany('))
 })
+
+
+test('party type downgrades preserve active sub-ledger balances', () => {
+  const route = readFileSync('src/app/api/parties/route.ts', 'utf8')
+  assert.match(route, /PARTY_UPDATE_TYPE_BALANCE_CONFLICT/)
+  assert.match(route, /hasOpenReceivable/)
+  assert.match(route, /hasOpenPayable/)
+  assert.match(route, /PARTY_TYPE_CHANGE_HAS_BALANCE/)
+  assert.match(route, /data: \{ isDeleted: true, deletedAt: new Date\(\) \}/)
+})
