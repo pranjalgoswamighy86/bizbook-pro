@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useRef, useEffect } from 'react'
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useAppStore, canEdit } from '@/store/app-store'
 import { AppHeader } from '@/components/app/header'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -18,6 +18,14 @@ import {
 } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { AIImportChat } from '@/components/modules/ai-import-chat'
+import {
+  allowedModulesForAnswers,
+  buildMappingInstructions,
+  categoryForTargetModule,
+  filterImportDataByAnswers,
+  hasStockMovementSourceFields,
+  type ClarificationAnswer,
+} from '@/lib/ai-import-clarification'
 
 type DetectedDocumentType = 'sale_invoice' | 'purchase_invoice' | 'bank_statement' | 'inventory_data' | 'expense_data' | 'staff_data' | 'party_data' | 'backup_data' | 'mixed_data' | 'manual_select' | 'unknown'
 
@@ -51,6 +59,8 @@ interface FileEntry {
   analysis?: AnalysisResult
   parsedData?: unknown
   category?: string
+  analysisRevision?: number
+  mapping?: ClarificationAnswer[]
   error?: string
 }
 
@@ -245,6 +255,7 @@ export function AIImportPage() {
   const [mergedAnalysis, setMergedAnalysis] = useState<AnalysisResult | null>(null)
   const [exportingExcel, setExportingExcel] = useState(false)
   const [acknowledgePartialExtraction, setAcknowledgePartialExtraction] = useState(false)
+  const [clarificationStatus, setClarificationStatus] = useState<'waiting' | 'checking' | 'clarifying' | 'applying' | 'ready' | 'error'>('waiting')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // v6.19: Preferences dialog — ask user how to categorize each file BEFORE AI analysis
@@ -285,6 +296,7 @@ export function AIImportPage() {
     setMergedAnalysis(null)
     setImportResults(null)
     setAcknowledgePartialExtraction(false)
+    setClarificationStatus('waiting')
     setPendingFiles([])
 
     for (const entry of newEntries) {
@@ -298,7 +310,7 @@ export function AIImportPage() {
         const res = await fetchWithRetry('/api/ai-import', { method: 'POST', body: formData })
         const data = await safeParseJson(res)
         if (res.ok && data.success) {
-          setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'done', analysis: data.analysis, parsedData: data.parsedData } : f))
+          setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'done', analysis: data.analysis, parsedData: data.parsedData, analysisRevision: (f.analysisRevision || 0) + 1 } : f))
         } else {
           setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'error', error: data.error || 'Analysis failed' } : f))
         }
@@ -320,11 +332,14 @@ export function AIImportPage() {
   const removeFile = (id: string) => {
     setFileQueue(prev => prev.filter(f => f.id !== id))
     setMergedAnalysis(null)
+    setClarificationStatus('waiting')
   }
 
   const retryFile = async (entry: FileEntry) => {
     if (!tenant) return
-    setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'analyzing', error: undefined } : f))
+    setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'analyzing', error: undefined, mapping: undefined } : f))
+    setMergedAnalysis(null)
+    setClarificationStatus('waiting')
     try {
       const formData = new FormData()
       formData.append('file', entry.file)
@@ -333,7 +348,7 @@ export function AIImportPage() {
       const res = await fetchWithRetry('/api/ai-import', { method: 'POST', body: formData })
       const data = await safeParseJson(res)
       if (res.ok && data.success) {
-        setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'done', analysis: data.analysis, parsedData: data.parsedData } : f))
+        setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'done', analysis: data.analysis, parsedData: data.parsedData, analysisRevision: (f.analysisRevision || 0) + 1 } : f))
       } else {
         setFileQueue(prev => prev.map(f => f.id === entry.id ? { ...f, status: 'error', error: data.error || 'Analysis failed' } : f))
       }
@@ -342,43 +357,102 @@ export function AIImportPage() {
     }
   }
 
-  /** Re-run local extraction using only the user's own chat clarifications. */
-  const applyChatClarifications = useCallback(async (instructions: string) => {
-    if (!tenant || !instructions.trim()) return
-    const entries = fileQueue.filter(entry => entry.status === 'done' && entry.analysis).slice(0, 5)
-    if (entries.length === 0) return
+  /** Re-run local extraction using the user's structured, confirmed mapping answers. */
+  const applyChatClarifications = useCallback(async (answers: ClarificationAnswer[]) => {
+    if (!tenant || !answers.length) return
+    const entries = fileQueue.filter(entry => entry.status === 'done' && entry.analysis && answers.some(answer => answer.fileId === entry.id))
+    if (entries.length === 0) throw new Error('No analyzed files match the confirmed mapping answers.')
+
+    const plans = entries.map(entry => {
+      const fileAnswers = answers.filter(answer => answer.fileId === entry.id)
+      const allowed = allowedModulesForAnswers(fileAnswers)
+      if (allowed && allowed.length === 0) throw new Error('The confirmed target module conflicts with the stock or accounting treatment.')
+      const target = fileAnswers.find(answer => answer.field === 'targetModule')
+      const stockTreatment = fileAnswers.find(answer => answer.field === 'stockTreatment')?.value
+      if (stockTreatment === 'stock_in_out_movements' && !hasStockMovementSourceFields(entry.parsedData)) {
+        throw new Error('Stock movement entries need source date, party, invoice or bill number, and quantity columns. Choose opening quantity or upload a complete register with those source details.')
+      }
+      const category = target
+        ? categoryForTargetModule(target.value) || entry.category || 'auto'
+        : stockTreatment === 'stock_in_out_movements'
+          ? 'auto'
+          : stockTreatment === 'closing_as_opening_stock' || stockTreatment === 'product_master_only'
+            ? 'inventory_data'
+            : entry.category || 'auto'
+      return { entry, fileAnswers, category }
+    })
 
     setMergedAnalysis(null)
     setAcknowledgePartialExtraction(false)
+    setSelectedModules(new Set())
+    setFileQueue(prev => prev.map(item => plans.some(plan => plan.entry.id === item.id) ? { ...item, status: 'analyzing', error: undefined } : item))
+
     let completed = 0
-    for (const entry of entries) {
-      setFileQueue(prev => prev.map(item => item.id === entry.id ? { ...item, status: 'analyzing', error: undefined } : item))
+    const failures: string[] = []
+    for (const plan of plans) {
+      const { entry, fileAnswers, category } = plan
       try {
         const formData = new FormData()
         formData.append('file', entry.file)
         formData.append('tenantId', tenant.id)
-        formData.append('category', entry.category || 'auto')
-        formData.append('additionalInstructions', instructions.slice(0, 2000))
+        formData.append('category', category)
+        formData.append('additionalInstructions', buildMappingInstructions(fileAnswers))
         const response = await fetchWithRetry('/api/ai-import', { method: 'POST', body: formData })
         const data = await safeParseJson(response)
         if (!response.ok || !data.success) throw new Error(data.error || 'Clarified analysis failed')
-        setFileQueue(prev => prev.map(item => item.id === entry.id ? { ...item, status: 'done', analysis: data.analysis, parsedData: data.parsedData } : item))
+        const originalImportData = data.analysis?.importData || {}
+        const mappedImportData = filterImportDataByAnswers(originalImportData, fileAnswers) as AnalysisResult['importData']
+        const allowed = allowedModulesForAnswers(fileAnswers)
+        const stockTreatment = fileAnswers.find(answer => answer.field === 'stockTreatment')?.value
+        const openingStockWarning = stockTreatment === 'closing_as_opening_stock'
+          ? 'Closing quantity is imported to the product master only. This flow does not post an opening inventory journal to the general ledger.'
+          : ''
+        const originalCount = Object.values(originalImportData).reduce((count: number, value: any) => count + (Array.isArray(value) ? value.length : 0), 0)
+        const mappedCount = Object.values(mappedImportData).reduce((count: number, value: any) => count + (Array.isArray(value) ? value.length : 0), 0)
+        const mappingWarning = originalCount > mappedCount
+          ? 'The confirmed mapping limited this file to ' + (allowed || []).join(', ') + '. Excluded categories remain preview-only source context.'
+          : ''
+        const analysis: AnalysisResult = {
+          ...data.analysis,
+          importData: mappedImportData,
+          warnings: [...(data.analysis?.warnings || []), ...(mappingWarning ? [mappingWarning] : []), ...(openingStockWarning ? [openingStockWarning] : [])],
+        }
+        setFileQueue(prev => prev.map(item => item.id === entry.id ? {
+          ...item,
+          status: 'done',
+          analysis,
+          parsedData: data.parsedData,
+          analysisRevision: (item.analysisRevision || 0) + 1,
+          mapping: fileAnswers,
+        } : item))
         completed++
       } catch (error: any) {
-        setFileQueue(prev => prev.map(item => item.id === entry.id ? { ...item, status: 'error', error: error.message || 'Clarified analysis failed' } : item))
+        const message = error?.message || 'Clarified analysis failed'
+        failures.push(entry.file.name + ': ' + message)
+        setFileQueue(prev => prev.map(item => item.id === entry.id ? { ...item, status: 'error', error: message, mapping: undefined } : item))
       }
     }
+
+    if (failures.length > 0) {
+      toast({
+        title: 'Preview update incomplete',
+        description: failures.join(' '),
+        variant: 'destructive',
+      })
+      throw new Error('One or more files could not be re-analyzed. Retry or remove those files before importing.')
+    }
     toast({
-      title: completed ? 'Clarified analysis complete' : 'Clarified analysis failed',
-      description: completed
-        ? `Re-analyzed ${completed} file(s) using your instructions. Review the updated files and merge them again before importing.`
-        : 'The local model could not re-analyze the selected files. Review the file errors and try again.',
-      variant: completed ? 'default' : 'destructive',
+      title: 'Clarified preview updated',
+      description: 'Re-analyzed ' + completed + ' file(s) using the confirmed mapping. Review the updated preview before importing.',
     })
   }, [tenant, fileQueue, toast])
 
-  /** Merge all analyzed files into a single unified dataset */
-  const mergeAnalyses = useCallback(() => {
+  /** Merge all analyzed files into a single unified dataset after the assistant has cleared them. */
+  const mergeAnalyses = useCallback((automated = false) => {
+    if (!automated && clarificationStatus !== 'ready') {
+      toast({ title: 'Finish the mapping review first', description: 'Answer the Local LLM clarification questions before creating the import preview.', variant: 'destructive' })
+      return
+    }
     const successful = fileQueue.filter(f => f.status === 'done' && f.analysis)
     if (successful.length === 0) return
     setMergingFiles(true)
@@ -422,8 +496,9 @@ export function AIImportPage() {
     const modules = ['sales', 'purchases', 'expenses', 'products', 'parties', 'staff', 'bankTransactions'] as const
     for (const entry of successful) {
       const a = entry.analysis!
+      const allowedByMapping = allowedModulesForAnswers(entry.mapping || [])
       for (const mod of modules) {
-        if (a.importData?.[mod]?.length) (merged.importData[mod] as any[]).push(...a.importData[mod]!)
+        if ((!allowedByMapping || allowedByMapping.includes(mod)) && a.importData?.[mod]?.length) (merged.importData[mod] as any[]).push(...a.importData[mod]!)
       }
       merged.warnings.push(...(a.warnings || []).map(w => `[${a.fileName}] ${w}`))
       merged.suggestions.push(...(a.suggestions || []).map(s => `[${a.fileName}] ${s}`))
@@ -442,30 +517,37 @@ export function AIImportPage() {
       merged.importData.products = Array.from(seen.values())
     }
 
+    if (merged.importData.products?.length) {
+      merged.warnings.push('Product imports update item-master quantities and valuation only; they do not create opening inventory ledger journals.')
+    }
     setMergedAnalysis(merged)
     setAcknowledgePartialExtraction(false)
     const modulesWith = new Set<string>()
     for (const mod of modules) { if ((merged.importData[mod] as any[])?.length > 0) modulesWith.add(mod) }
 
-    // Auto-select modules based on detected document type
+    // A confirmed route controls the default selection for mapped files.
     const detectedType = merged.detectedDocumentType
     const typeConfig = detectedType ? DETECTED_TYPE_CONFIG[detectedType] : undefined
-    if (typeConfig && typeConfig.targetModules.length > 0) {
-      // For specific types (sale_invoice, purchase_invoice, etc.), auto-select the target module(s)
+    const hasExplicitMapping = successful.some(entry => allowedModulesForAnswers(entry.mapping || []) !== null)
+    if (hasExplicitMapping) {
+      const mappedModules = successful.flatMap(entry => allowedModulesForAnswers(entry.mapping || []) || [])
+      setSelectedModules(new Set(mappedModules.filter(mod => modulesWith.has(mod))))
+    } else if (typeConfig && typeConfig.targetModules.length > 0) {
       const autoModules = new Set<string>()
       for (const mod of typeConfig.targetModules) {
         if (modulesWith.has(mod)) autoModules.add(mod)
       }
       setSelectedModules(autoModules)
     } else {
-      // For backup_data, mixed_data, or unknown — auto-select all modules with data
       setSelectedModules(modulesWith)
     }
 
     setMergingFiles(false)
     const typeLabel = typeConfig ? typeConfig.label : 'Unknown'
     toast({ title: 'Analysis Complete', description: `Detected: ${typeLabel} — Merged data from ${successful.length} file(s), found data in ${modulesWith.size} categories` })
-  }, [fileQueue, toast])
+  }, [fileQueue, toast, clarificationStatus])
+
+  const handleReadyForPreview = useCallback(() => mergeAnalyses(true), [mergeAnalyses])
 
   const handleDrop = useCallback((e: React.DragEvent) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files.length > 0) addFiles(e.dataTransfer.files) }, [addFiles])
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => { if (e.target.files && e.target.files.length > 0) addFiles(e.target.files); e.target.value = '' }, [addFiles])
@@ -565,7 +647,20 @@ export function AIImportPage() {
     }
   }
 
-  const resetAll = () => { setFileQueue([]); setMergedAnalysis(null); setImportResults(null); setSelectedModules(new Set()); setExpandedModules(new Set()) }
+  const chatFiles = useMemo(() => fileQueue
+    .filter(entry => entry.status === 'done' && entry.analysis)
+    .map(entry => ({
+      fileId: entry.id,
+      fileName: entry.file.name,
+      fileType: entry.file.name.split('.').pop() || 'unknown',
+      analysisRevision: entry.analysisRevision,
+      parsedData: entry.parsedData,
+      analysis: entry.analysis,
+    })), [fileQueue])
+  const allFilesAnalyzed = fileQueue.length > 0 && fileQueue.every(entry => entry.status === 'done' && !!entry.analysis)
+  const hasFileErrors = fileQueue.some(entry => entry.status === 'error')
+
+  const resetAll = () => { setFileQueue([]); setMergedAnalysis(null); setImportResults(null); setSelectedModules(new Set()); setExpandedModules(new Set()); setClarificationStatus('waiting') }
 
   return (
     <div>
@@ -722,9 +817,9 @@ export function AIImportPage() {
 
               {fileQueue.length > 0 && (
                 <div className="pt-4 flex justify-end">
-                  <Button className="bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 px-8" onClick={mergeAnalyses} disabled={analyzingCount > 0 || doneCount === 0 || mergingFiles}>
+                  <Button className="bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 px-8" onClick={() => mergeAnalyses(false)} disabled={analyzingCount > 0 || doneCount === 0 || mergingFiles || clarificationStatus !== 'ready'}>
                     {mergingFiles ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Sparkles className="h-4 w-4 mr-2" />}
-                    {mergingFiles ? 'Merging...' : analyzingCount > 0 ? `Wait for ${analyzingCount} file(s)...` : `Merge & Analyze ${doneCount} File(s)`}
+                    {mergingFiles ? 'Merging...' : analyzingCount > 0 ? `Wait for ${analyzingCount} file(s)...` : clarificationStatus === 'checking' ? 'Checking mappings…' : clarificationStatus === 'clarifying' ? 'Answer mapping questions…' : clarificationStatus === 'applying' ? 'Updating preview…' : clarificationStatus !== 'ready' ? 'Waiting for mapping review…' : `Merge & Analyze ${doneCount} File(s)`}
                   </Button>
                 </div>
               )}
@@ -1008,14 +1103,13 @@ export function AIImportPage() {
         {!importResults && tenant && (
           <AIImportChat
             tenantId={tenant.id}
-            files={fileQueue.filter(entry => entry.status === 'done' && entry.analysis).map(entry => ({
-              fileName: entry.file.name,
-              fileType: entry.file.name.split('.').pop() || 'unknown',
-              parsedData: entry.parsedData,
-              analysis: entry.analysis,
-            }))}
+            files={chatFiles}
+            analysisReady={allFilesAnalyzed}
+            hasFileErrors={hasFileErrors}
             onAddFiles={addFiles}
             onApplyInstructions={applyChatClarifications}
+            onStatusChange={setClarificationStatus}
+            onReadyForPreview={handleReadyForPreview}
           />
         )}
 
