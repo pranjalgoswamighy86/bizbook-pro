@@ -12,9 +12,11 @@ test('rejects IRP success responses missing or containing malformed acknowledgem
   assert.equal(isValidIrpSuccessResult(null), false)
 })
 
-test('accepts only 12-digit EWB numbers', () => {
+test('accepts current 12-digit and transition 14-digit EWB numbers', () => {
   assert.equal(isValidEwbNumber('123456789012'), true)
   assert.equal(isValidEwbNumber(' 123456789012 '), true)
+  assert.equal(isValidEwbNumber('12345678901234'), true)
+  assert.equal(isValidEwbNumber(' 12345678901234 '), true)
   assert.equal(isValidEwbNumber('12345'), false)
   assert.equal(isValidEwbNumber('12345678901A'), false)
 })
