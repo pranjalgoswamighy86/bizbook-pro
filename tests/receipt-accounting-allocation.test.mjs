@@ -76,3 +76,11 @@ test('party ledger write rechecks tenant ownership and active-record state', () 
   assert.ok(accounting.includes('where: { id: party.id, tenantId, isDeleted: false }'))
   assert.ok(accounting.includes("if (partyUpdate.count !== 1) throw new Error('RECEIPT_ALLOCATION_CONFLICT')"))
 })
+
+test('receipt create and update round amounts to two decimal places before allocation', () => {
+  assert.match(route, /data\.amount = roundTo2\(Number\(data\.amount\)\)/)
+  assert.match(accounting, /const normalizedAmount = roundTo2\(Number\(amount\)\)/)
+  assert.match(accounting, /RECEIPT_AMOUNT_INVALID/)
+  assert.match(accounting, /if \(normalizedAmount > outstanding\)/)
+  assert.doesNotMatch(accounting, /outstanding \+ 0\.009/)
+})

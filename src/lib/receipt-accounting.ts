@@ -36,6 +36,8 @@ export async function ensureAccount(tx: any, tenantId: string, code: string, nam
 export async function resolveReceiptSale(
   tx: any, tenantId: string, partyName: string, amount: number, invoiceRef?: string | null,
 ) {
+  const normalizedAmount = roundTo2(Number(amount))
+  if (!Number.isFinite(normalizedAmount) || normalizedAmount <= 0) throw new Error('RECEIPT_AMOUNT_INVALID')
   const ref = String(invoiceRef || '').trim()
   if (!ref) return null
   const matchingSales = await tx.sale.findMany({
@@ -50,7 +52,7 @@ export async function resolveReceiptSale(
   }
   if (sale.invoiceStatus === 'QUOTATION') throw new Error('RECEIPT_INVOICE_NOT_CONFIRMED')
   const outstanding = roundTo2(sale.totalAmount - getSaleSettledAmount(sale))
-  if (amount > outstanding + 0.009) throw new Error('RECEIPT_EXCEEDS_OUTSTANDING')
+  if (normalizedAmount > outstanding) throw new Error('RECEIPT_EXCEEDS_OUTSTANDING')
   return sale
 }
 
@@ -60,6 +62,8 @@ export async function postReceiptJE(
   tx: any, tenantId: string, userId: string | null, receipt: any,
   amount: number, paymentMode: string | undefined, receiptDate: Date,
 ) {
+  const normalizedAmount = roundTo2(Number(amount))
+  if (!Number.isFinite(normalizedAmount) || normalizedAmount <= 0) throw new Error('RECEIPT_AMOUNT_INVALID')
   const debitAccCode = paymentModeToDebitAccountCode(paymentMode)
   const debitAccount = await ensureAccount(tx, tenantId, debitAccCode, debitAccCode === '10100' ? 'Cash' : 'Bank Account', 'Asset')
   const linked = Boolean(String(receipt.invoiceRef || '').trim())
@@ -69,8 +73,8 @@ export async function postReceiptJE(
   if (linked && creditAccount.type !== 'Asset') throw new Error('RECEIPT_ACCOUNT_CONFIGURATION_INVALID')
   if (!linked && creditAccount.type !== 'Liability') throw new Error('RECEIPT_ACCOUNT_CONFIGURATION_INVALID')
   const journalLines = [
-    { accountId: debitAccount.id, debit: amount, credit: 0, description: `Received via ${paymentMode || 'CASH'}` },
-    { accountId: creditAccount.id, debit: 0, credit: amount, description: linked ? `Against invoice ${receipt.invoiceRef}` : 'Customer advance liability' },
+    { accountId: debitAccount.id, debit: normalizedAmount, credit: 0, description: `Received via ${paymentMode || 'CASH'}` },
+    { accountId: creditAccount.id, debit: 0, credit: normalizedAmount, description: linked ? `Against invoice ${receipt.invoiceRef}` : 'Customer advance liability' },
   ]
   assertJEBalance(journalLines, `Receipt ${receipt.id}`)
   await tx.journalEntry.create({
@@ -182,6 +186,8 @@ export async function applyReceiptToDebtorAndSale(
   tx: any, tenantId: string, partyName: string, amount: number,
   invoiceRef: string | null | undefined, isReversal = false,
 ) {
+  const normalizedAmount = roundTo2(Number(amount))
+  if (!Number.isFinite(normalizedAmount) || normalizedAmount <= 0) throw new Error('RECEIPT_AMOUNT_INVALID')
   const ref = String(invoiceRef || '').trim()
   if (!ref) return
   const matchingSales = await tx.sale.findMany({
@@ -193,9 +199,9 @@ export async function applyReceiptToDebtorAndSale(
   if (!sale || String(sale.partyName || '').trim().toLowerCase() !== String(partyName || '').trim().toLowerCase()) {
     throw new Error('RECEIPT_INVOICE_ALLOCATION_MISSING')
   }
-  const delta = isReversal ? -amount : amount
+  const delta = isReversal ? -normalizedAmount : normalizedAmount
   const nextReceived = roundTo2(getSaleSettledAmount(sale) + delta)
-  if (nextReceived < -0.009 || nextReceived > sale.totalAmount + 0.009) throw new Error('RECEIPT_ALLOCATION_CONFLICT')
+  if (nextReceived < 0 || nextReceived > roundTo2(sale.totalAmount)) throw new Error('RECEIPT_ALLOCATION_CONFLICT')
   const next = Math.max(0, nextReceived)
   const status = next >= sale.totalAmount - 0.009 ? 'RECEIVED' : (next > 0 ? 'PARTIAL' : 'PENDING')
   const saleUpdate = await tx.sale.updateMany({

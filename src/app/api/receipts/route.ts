@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
+import { roundTo2 } from '@/lib/gst-utils'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 import { resolveReceiptSale, postReceiptJE, guardLegacyUnlinkedReceiptEdit, reverseOriginalReceiptJE, applyReceiptToDebtorAndSale } from '@/lib/receipt-accounting'
 
@@ -16,7 +17,7 @@ export async function POST(req: NextRequest) {
       const allowedFields = ['date', 'partyName', 'amount', 'paymentMode', 'reference', 'purpose', 'invoiceRef', 'notes']
       if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return NextResponse.json({ error: 'Invalid receipt data' }, { status: 400 })
       const data: Record<string, any> = Object.fromEntries(allowedFields.filter(field => rawData[field] !== undefined).map(field => [field, rawData[field]]))
-      if (data.amount !== undefined) { data.amount = Number(data.amount); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
+      if (data.amount !== undefined) { data.amount = roundTo2(Number(data.amount)); if (!Number.isFinite(data.amount) || data.amount <= 0) return NextResponse.json({ error: 'Amount must be a positive number' }, { status: 400 }) }
       if (data.date !== undefined) { data.date = new Date(data.date); if (Number.isNaN(data.date.getTime())) return NextResponse.json({ error: 'Invalid date' }, { status: 400 }) }
       if (data.partyName !== undefined && !String(data.partyName).trim()) return NextResponse.json({ error: 'partyName is required' }, { status: 400 })
       if (data.partyName !== undefined) data.partyName = String(data.partyName).trim()
@@ -147,6 +148,7 @@ export async function POST(req: NextRequest) {
     if (error?.message === 'RECEIPT_INVOICE_NOT_FOUND') return NextResponse.json({ error: 'The selected invoice was not found in this company.' , code: 'RECEIPT_INVOICE_NOT_FOUND' }, { status: 400 })
     if (error?.message === 'RECEIPT_INVOICE_PARTY_MISMATCH') return NextResponse.json({ error: 'The invoice belongs to a different customer. Select the correct customer or invoice.', code: 'RECEIPT_INVOICE_PARTY_MISMATCH' }, { status: 400 })
     if (error?.message === 'RECEIPT_INVOICE_NOT_CONFIRMED') return NextResponse.json({ error: 'Receipts cannot be allocated to quotations. Confirm the invoice first.', code: 'RECEIPT_INVOICE_NOT_CONFIRMED' }, { status: 400 })
+    if (error?.message === 'RECEIPT_AMOUNT_INVALID') return NextResponse.json({ error: 'Receipt amount must be greater than zero after rounding to two decimal places.', code: 'RECEIPT_AMOUNT_INVALID' }, { status: 400 })
     if (error?.message === 'RECEIPT_EXCEEDS_OUTSTANDING') return NextResponse.json({ error: 'Receipt amount exceeds the invoice outstanding balance.', code: 'RECEIPT_EXCEEDS_OUTSTANDING' }, { status: 400 })
     if (error?.message === 'RECEIPT_ALLOCATION_CONFLICT' || error?.code === 'P2034') return NextResponse.json({ error: 'The invoice balance changed during this receipt operation. Reload and try again.', code: 'RECEIPT_ALLOCATION_CONFLICT' }, { status: 409 })
     if (error?.message === 'RECEIPT_ACCOUNT_CONFIGURATION_INVALID') return NextResponse.json({ error: 'The Customer Advances or Accounts Receivable account has an invalid account type. Contact support before posting.', code: 'RECEIPT_ACCOUNT_CONFIGURATION_INVALID' }, { status: 409 })
