@@ -154,12 +154,31 @@ export function Inventory() {
   }
 
   const handleAdjustStock = async () => {
-    if (!adjustId || adjustQty <= 0) return
-    const res = await authFetch('/api/inventory', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'adjust-stock', id: adjustId, quantity: adjustQty, type: adjustType, tenantId: tenant?.id }),
-    })
-    if (res.ok) { toast({ title: 'Stock adjusted' }); setShowAdjust(false); fetchItems() }
+    if (!adjustId || !Number.isFinite(adjustQty) || adjustQty <= 0) {
+      toast({ title: 'Invalid quantity', description: 'Enter a quantity greater than zero.', variant: 'destructive' })
+      return
+    }
+    try {
+      const res = await authFetch('/api/inventory', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'adjust-stock', id: adjustId, quantity: adjustQty, type: adjustType, tenantId: tenant?.id }),
+      })
+      const payload = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast({
+          title: 'Stock adjustment failed',
+          description: typeof payload.error === 'string' ? payload.error : 'The stock quantity was not changed. Refresh inventory and try again.',
+          variant: 'destructive',
+        })
+        return
+      }
+      toast({ title: 'Stock adjusted', description: 'Inventory quantity and valuation have been updated.' })
+      setShowAdjust(false)
+      setAdjustQty(0)
+      await fetchItems()
+    } catch {
+      toast({ title: 'Stock adjustment failed', description: 'Could not reach the server. No successful adjustment was confirmed.', variant: 'destructive' })
+    }
   }
 
   // Product/BOM handlers
