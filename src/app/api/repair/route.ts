@@ -33,13 +33,12 @@ export async function POST(req: NextRequest) {
         })
         if (membershipUpdate.count !== 1) continue
 
-        const userUpdate = await tx.user.updateMany({
+        // Keep the tenant predicate in the unique update itself: a stale or
+        // cross-tenant identity must fail the transaction rather than be changed.
+        await tx.user.update({
           where: { id: owner.userId, tenantId: access.tenantId },
           data: { role: 'MAIN_ADMIN' },
         })
-        if (userUpdate.count !== 1) {
-          throw new Error(`OWNER_USER_SCOPE_MISMATCH:${owner.userId}`)
-        }
         count += 1
         names.push(`${owner.user.email} in ${owner.tenant.name}`)
       }
