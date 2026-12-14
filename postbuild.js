@@ -357,15 +357,35 @@ console.log("[POSTBUILD] ========================================");
 
 function getDirSize(dir) {
   let total = 0;
-  const walk = (d) => {
-    for (const entry of fs.readdirSync(d)) {
-      const full = path.join(d, entry);
-      const stat = fs.statSync(full);
-      if (stat.isDirectory()) walk(full);
-      else total += stat.size;
+  const walk = (currentDir) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch (error) {
+      console.warn(`[POSTBUILD] Could not inspect size for ${currentDir}: ${error.message}`);
+      return;
+    }
+
+    for (const entry of entries) {
+      const full = path.join(currentDir, entry.name);
+      try {
+        // Do not follow symlinks: Prisma's compatibility symlink points back
+        // into @prisma/client and following it can recurse indefinitely. Count
+        // the link itself, not the target (which is already counted elsewhere).
+        const stat = fs.lstatSync(full);
+        if (stat.isSymbolicLink()) {
+          total += stat.size;
+        } else if (stat.isDirectory()) {
+          walk(full);
+        } else if (stat.isFile()) {
+          total += stat.size;
+        }
+      } catch (error) {
+        console.warn(`[POSTBUILD] Could not inspect ${full}: ${error.message}`);
+      }
     }
   };
-  try { walk(dir); } catch {}
+  walk(dir);
   return formatBytes(total);
 }
 
@@ -607,4 +627,25 @@ if (!fs.existsSync(finalPrismaBinaryRuntime)) {
 console.log(`[POSTBUILD] ✅ Verified ${finalPrismaEngines.length} retained native Prisma engine(s) and binary runtime`);
 
 // Final size
+// Re-check runtime-critical assets after every cleanup pass. Earlier checks
+// run before size optimization and cannot detect an accidental deletion here.
+const finalCriticalFiles = [
+  path.join(STANDALONE_DIR, "server.js"),
+  path.join(STANDALONE_DIR, ".next", "server"),
+  path.join(STANDALONE_DIR, ".next", "required-server-files.json"),
+  path.join(STANDALONE_DIR, ".next", "routes-manifest.json"),
+  path.join(STANDALONE_DIR, ".next", "static"),
+  path.join(STANDALONE_DIR, "public"),
+  path.join(STANDALONE_DIR, "src", "lib", "bizbook-source-index.json"),
+  path.join(nmDest, "@prisma", "client", "runtime", "binary.js"),
+  path.join(nmDest, "xlsx", "xlsx.js"),
+  path.join(nmDest, "pdfjs-dist", "legacy", "build", "pdf.mjs"),
+];
+for (const file of finalCriticalFiles) {
+  if (!fs.existsSync(file)) {
+    console.error(`[POSTBUILD] FATAL: Runtime-critical asset missing after cleanup: ${path.relative(STANDALONE_DIR, file)}`);
+    process.exit(1);
+  }
+}
+console.log(`[POSTBUILD] ✅ Verified ${finalCriticalFiles.length} runtime-critical assets after cleanup`);
 console.log(`[POSTBUILD] Final standalone size: ${getDirSize(STANDALONE_DIR)}`);
