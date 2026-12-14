@@ -102,7 +102,13 @@ export async function POST(req: NextRequest) {
         const updated = await tx.tDSRecord.findFirst({ where: { id: existing.id, tenantId: access.tenantId, isDeleted: false } })
         if (!updated) throw new Error('TDS_NOT_FOUND')
         const journal = await postTdsJournal(tx, access.tenantId, access.userId, updated)
-        const creditorId = await applyTdsSupplierSettlement(tx, access.tenantId, updated.partyName, updated.amount)
+        // Keep the original creditor identity when only the creditor master display
+        // name changed; resolve a new supplier only when the TDS party actually changes.
+        const sameSupplier = updated.partyName.trim().toLocaleLowerCase() === existing.partyName.trim().toLocaleLowerCase()
+        const creditorId = await applyTdsSupplierSettlement(
+          tx, access.tenantId, updated.partyName, updated.amount, false,
+          sameSupplier ? existing.creditorId : null,
+        )
         return tx.tDSRecord.update({ where: { id: updated.id }, data: { currentJournalEntryId: journal.id, creditorId } })
       })
       return NextResponse.json({ record })
