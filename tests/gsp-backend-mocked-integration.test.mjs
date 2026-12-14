@@ -159,7 +159,7 @@ test('EWB rejects malformed success responses and reports provider HTTP errors',
   try {
     const malformed = await generateEwbDirect(sale, noTransport, config('mock-ewb-invalid-success'))
     assert.equal(malformed.success, false)
-    assert.match(malformed.errorMessage, /valid 12-digit EWB number/)
+    assert.match(malformed.errorMessage, /valid 12- or 14-digit EWB number/)
     const httpFailure = await generateEwbDirect(sale, noTransport, config('mock-ewb-http-failure'))
     assert.equal(httpFailure.success, false)
     assert.match(httpFailure.errorMessage, /HTTP 502/)
