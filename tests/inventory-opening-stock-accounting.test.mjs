@@ -12,6 +12,7 @@ test('manual inventory creation posts opening stock in the same serializable tra
   assert.ok(createBlock.includes('await db.$transaction(async (tx) => {'))
   assert.ok(createBlock.includes('await tx.inventoryItem.create({ data: data as any })'))
   assert.ok(createBlock.includes('await postInventoryOpeningStockJE(tx, access.tenantId, access.userId'))
+  assert.ok(createBlock.includes('data.value = roundTo2(currentStock * (Number(data.purchasePrice) || 0))'))
   assert.ok(createBlock.indexOf('await tx.inventoryItem.create') < createBlock.indexOf('await postInventoryOpeningStockJE'))
   assert.ok(createBlock.includes("}, { isolationLevel: 'Serializable' })"))
 })
