@@ -6,6 +6,7 @@ import {
   postReceiptJE,
   reverseOriginalReceiptJE,
   applyReceiptToDebtorAndSale,
+  runReceiptSerializableTransaction,
 } from '../.test-build/receipt-accounting.js'
 
 const databaseUrl = process.env.BIZBOOK_TEST_DATABASE_URL
@@ -39,7 +40,7 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
     const debtor = await prisma.debtor.create({ data: { name: 'Acme Customer', currentBalance: 100, tenantId } })
     const party = await prisma.party.create({ data: { name: 'Acme Customer', currentBalance: 100, tenantId } })
 
-    await prisma.$transaction(async tx => {
+    await runReceiptSerializableTransaction(prisma, async tx => {
       const resolved = await resolveReceiptSale(tx, tenantId, 'Acme Customer', 40, sale.invoiceNumber)
       assert.equal(resolved.id, sale.id)
       const receipt = await tx.receipt.create({ data: {
@@ -48,7 +49,7 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
       } })
       await postReceiptJE(tx, tenantId, null, receipt, 40, 'BANK', receipt.date)
       await applyReceiptToDebtorAndSale(tx, tenantId, receipt.partyName, 40, receipt.invoiceRef)
-    }, { isolationLevel: 'Serializable' })
+    })
 
     const settledSale = await prisma.sale.findUniqueOrThrow({ where: { id: sale.id } })
     assert.equal(settledSale.amountReceived, 40)
@@ -69,20 +70,20 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
       items: '[]', subtotal: 10, totalAmount: 10, tenantId: otherTenant.id,
     } })
     await assert.rejects(
-      prisma.$transaction(tx => resolveReceiptSale(tx, tenantId, 'Acme Customer', 1, foreignSale.invoiceNumber)),
+      runReceiptSerializableTransaction(prisma, tx => resolveReceiptSale(tx, tenantId, 'Acme Customer', 1, foreignSale.invoiceNumber)),
       /RECEIPT_INVOICE_NOT_FOUND/,
     )
 
     // An unlinked receipt posts to the customer-advance liability and leaves receivables unchanged.
     let advanceId
-    await prisma.$transaction(async tx => {
+    await runReceiptSerializableTransaction(prisma, async tx => {
       const advance = await tx.receipt.create({ data: {
         date: new Date(), partyName: 'Acme Customer', amount: 25,
         paymentMode: 'CASH', tenantId,
       } })
       advanceId = advance.id
       await postReceiptJE(tx, tenantId, null, advance, 25, 'CASH', advance.date)
-    }, { isolationLevel: 'Serializable' })
+    })
     const advanceJournal = await prisma.journalEntry.findFirstOrThrow({
       where: { tenantId, sourceType: 'RECEIPT', sourceId: advanceId },
       include: { lines: { include: { account: true } } },
@@ -92,15 +93,15 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
     assert.equal((await prisma.debtor.findUniqueOrThrow({ where: { id: debtor.id } })).currentBalance, 60)
 
     // Reversal restores the linked invoice and customer sub-ledgers exactly once.
-    await prisma.$transaction(async tx => {
+    await runReceiptSerializableTransaction(prisma, async tx => {
       await reverseOriginalReceiptJE(tx, tenantId, null, linkedJournal.sourceId)
       await applyReceiptToDebtorAndSale(tx, tenantId, 'Acme Customer', 40, sale.invoiceNumber, true)
-    }, { isolationLevel: 'Serializable' })
+    })
     assert.equal((await prisma.sale.findUniqueOrThrow({ where: { id: sale.id } })).amountReceived, 0)
     assert.equal((await prisma.debtor.findUniqueOrThrow({ where: { id: debtor.id } })).currentBalance, 100)
     assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: party.id } })).currentBalance, 100)
     const reversalCountBeforeRetry = await prisma.journalEntry.count({ where: { tenantId, sourceType: 'MANUAL', reference: `REVERSAL-${linkedJournal.reference}` } })
-    await prisma.$transaction(tx => reverseOriginalReceiptJE(tx, tenantId, null, linkedJournal.sourceId))
+    await runReceiptSerializableTransaction(prisma, tx => reverseOriginalReceiptJE(tx, tenantId, null, linkedJournal.sourceId))
     const reversalCountAfterRetry = await prisma.journalEntry.count({ where: { tenantId, sourceType: 'MANUAL', reference: `REVERSAL-${linkedJournal.reference}` } })
     assert.equal(reversalCountAfterRetry, reversalCountBeforeRetry)
 
@@ -113,11 +114,11 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
     } })
     const legacyDebtor = await prisma.debtor.create({ data: { name: 'Legacy Customer', currentBalance: 70, tenantId } })
     const legacyParty = await prisma.party.create({ data: { name: 'Legacy Customer', currentBalance: 70, tenantId } })
-    await prisma.$transaction(async tx => {
+    await runReceiptSerializableTransaction(prisma, async tx => {
       const resolvedLegacy = await resolveReceiptSale(tx, tenantId, 'Legacy Customer', 70, legacySale.invoiceNumber)
       assert.equal(resolvedLegacy.id, legacySale.id)
       await applyReceiptToDebtorAndSale(tx, tenantId, 'Legacy Customer', 20, legacySale.invoiceNumber)
-    }, { isolationLevel: 'Serializable' })
+    })
     const legacyAfterReceipt = await prisma.sale.findUniqueOrThrow({ where: { id: legacySale.id } })
     assert.equal(legacyAfterReceipt.amountReceived, 50)
     assert.equal(legacyAfterReceipt.amountPaid, 50)
@@ -125,12 +126,12 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
     assert.equal((await prisma.debtor.findUniqueOrThrow({ where: { id: legacyDebtor.id } })).currentBalance, 50)
     assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: legacyParty.id } })).currentBalance, 50)
     await assert.rejects(
-      prisma.$transaction(tx => resolveReceiptSale(tx, tenantId, 'Legacy Customer', 51, legacySale.invoiceNumber)),
+      runReceiptSerializableTransaction(prisma, tx => resolveReceiptSale(tx, tenantId, 'Legacy Customer', 51, legacySale.invoiceNumber)),
       /RECEIPT_EXCEEDS_OUTSTANDING/,
     )
-    await prisma.$transaction(async tx => {
+    await runReceiptSerializableTransaction(prisma, async tx => {
       await applyReceiptToDebtorAndSale(tx, tenantId, 'Legacy Customer', 20, legacySale.invoiceNumber, true)
-    }, { isolationLevel: 'Serializable' })
+    })
     const legacyAfterReversal = await prisma.sale.findUniqueOrThrow({ where: { id: legacySale.id } })
     assert.equal(legacyAfterReversal.amountReceived, 30)
     assert.equal(legacyAfterReversal.amountPaid, 30)
@@ -139,11 +140,11 @@ test('receipt accounting helpers preserve linked settlement and unlinked advance
 
     // Overpayment and wrong-party allocations are rejected before posting.
     await assert.rejects(
-      prisma.$transaction(tx => resolveReceiptSale(tx, tenantId, 'Acme Customer', 101, sale.invoiceNumber)),
+      runReceiptSerializableTransaction(prisma, tx => resolveReceiptSale(tx, tenantId, 'Acme Customer', 101, sale.invoiceNumber)),
       /RECEIPT_EXCEEDS_OUTSTANDING/,
     )
     await assert.rejects(
-      prisma.$transaction(tx => resolveReceiptSale(tx, tenantId, 'Different Customer', 1, sale.invoiceNumber)),
+      runReceiptSerializableTransaction(prisma, tx => resolveReceiptSale(tx, tenantId, 'Different Customer', 1, sale.invoiceNumber)),
       /RECEIPT_INVOICE_PARTY_MISMATCH/,
     )
   } finally {

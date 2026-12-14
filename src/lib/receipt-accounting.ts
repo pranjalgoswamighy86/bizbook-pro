@@ -240,3 +240,21 @@ export async function applyReceiptToDebtorAndSale(
   }
 }
 
+
+// Retry the entire receipt transaction after PostgreSQL serialization aborts.
+// Prisma rolls back each failed attempt before the callback is retried. Domain
+// validation errors and all non-P2034 failures are deliberately not retried.
+export async function runReceiptSerializableTransaction<T>(
+  client: { $transaction: (work: (tx: any) => Promise<T>, options: { isolationLevel: 'Serializable' }) => Promise<T> },
+  work: (tx: any) => Promise<T>,
+  maxAttempts = 3,
+): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await client.$transaction(work, { isolationLevel: 'Serializable' })
+    } catch (error: any) {
+      if (error?.code !== 'P2034' || attempt >= maxAttempts) throw error
+      await new Promise(resolve => setTimeout(resolve, 20 * attempt))
+    }
+  }
+}
