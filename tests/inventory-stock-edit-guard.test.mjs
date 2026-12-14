@@ -23,3 +23,12 @@ test('inventory edit UI makes stock read-only and omits stock balances from upda
   assert.match(ui, /value=\{form\.currentStock \|\| ''\} disabled=\{!!editingId\}/)
   assert.ok(ui.includes('Use Stock In / Stock Out'))
 })
+
+test('inventory table labels the opening-to-closing difference as net change, not stock-in/out movement', () => {
+  assert.ok(ui.includes('Net change</TableHead>'))
+  assert.ok(ui.includes('const netStockChange = i.currentStock - i.openingStock'))
+  assert.ok(!ui.includes('Stock in</TableHead>'))
+  assert.ok(!ui.includes('Stock out</TableHead>'))
+  assert.ok(!ui.includes('const stockIn = Math.max(0, i.currentStock - i.openingStock)'))
+  assert.ok(!ui.includes('const stockOut = Math.max(0, i.openingStock - i.currentStock)'))
+})
