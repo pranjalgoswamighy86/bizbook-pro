@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
+import { postInventoryOpeningStockJE } from '@/lib/inventory-opening-stock-accounting'
 
 const INVENTORY_NON_NEGATIVE_FIELDS = ['purchasePrice', 'salePrice', 'mrp', 'openingStock', 'currentStock', 'minStock', 'gstRate', 'value'] as const
 
@@ -76,7 +77,17 @@ export async function POST(req: NextRequest) {
             Object.assign(error, { existingItemId: duplicate.id, existingItemName: duplicate.name })
             throw error
           }
-          return tx.inventoryItem.create({ data: data as any })
+          const item = await tx.inventoryItem.create({ data: data as any })
+          // Keep the opening inventory asset and its equity offset atomic with
+          // the new item. This manual-create path is distinct from quantity-only
+          // opening-stock imports, which intentionally do not post a GL entry.
+          await postInventoryOpeningStockJE(tx, access.tenantId, access.userId, {
+            id: item.id,
+            name: item.name,
+            openingStock: item.openingStock,
+            purchasePrice: item.purchasePrice,
+          })
+          return item
         }, { isolationLevel: 'Serializable' })
         return NextResponse.json({ item })
       } catch (error: unknown) {
