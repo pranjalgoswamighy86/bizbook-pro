@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
+import { roundTo2 } from '@/lib/gst-utils'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 import { postInventoryOpeningStockJE } from '@/lib/inventory-opening-stock-accounting'
 
@@ -59,7 +60,7 @@ export async function POST(req: NextRequest) {
       }
       data.openingStock = openingStock
       data.currentStock = currentStock
-      data.value = currentStock * (Number(data.purchasePrice) || 0)
+      data.value = roundTo2(currentStock * (Number(data.purchasePrice) || 0))
 
       // Keep the case-insensitive duplicate check and insert in one Serializable
       // transaction. The previous read-then-create sequence allowed two concurrent
