@@ -149,6 +149,30 @@ for (const entry of fs.readdirSync(STANDALONE_DIR)) {
   }
 }
 
+// ------------------------------------------------------------
+// Step 4a: Copy and verify the generated BizBook knowledge index
+// The build script regenerates this file before Next.js compilation.
+// Keep the source artifact beside the standalone server for runtime
+// readers and diagnostics; the compiled JSON import is also bundled.
+// ------------------------------------------------------------
+console.log("[POSTBUILD] Copying generated BizBook knowledge index...");
+const knowledgeSrc = path.join(PROJECT_ROOT, "src", "lib", "bizbook-source-index.json");
+const knowledgeDest = path.join(STANDALONE_DIR, "src", "lib", "bizbook-source-index.json");
+if (!fs.existsSync(knowledgeSrc)) {
+  console.error("[POSTBUILD] FATAL: generated knowledge index is missing. Run scripts/build-bizbook-knowledge.js before next build.");
+  process.exit(1);
+}
+let knowledgeChunks;
+try { knowledgeChunks = JSON.parse(fs.readFileSync(knowledgeSrc, "utf8")); }
+catch (error) { console.error("[POSTBUILD] FATAL: generated knowledge index is not valid JSON:", error.message); process.exit(1); }
+if (!Array.isArray(knowledgeChunks) || knowledgeChunks.length === 0) {
+  console.error("[POSTBUILD] FATAL: generated knowledge index contains no chunks.");
+  process.exit(1);
+}
+copyRecursive(knowledgeSrc, knowledgeDest);
+console.log("[POSTBUILD] Knowledge index copied and verified (" + knowledgeChunks.length + " chunks)");
+
+
 // Step 4b: Copy .z-ai-config (v4.127 — AI Smart Import needs this!)
 // ------------------------------------------------------------
 console.log("[POSTBUILD] Syncing .z-ai-config...");
@@ -299,6 +323,7 @@ const criticalFiles = [
   path.join(STANDALONE_DIR, "server.js"),
   path.join(STANDALONE_DIR, ".next", "static"),
   path.join(STANDALONE_DIR, "public"),
+  path.join(STANDALONE_DIR, "src", "lib", "bizbook-source-index.json"),
 ];
 
 // These are checked but NOT required (won't fail the build if missing)

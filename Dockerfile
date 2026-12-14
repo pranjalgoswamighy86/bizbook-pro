@@ -12,6 +12,9 @@ RUN apt-get update && apt-get install -y openssl libssl-dev postgresql-client &&
 
 WORKDIR /app
 
+# Keep Prisma CLI output free of update-notifier banners.
+ENV PRISMA_HIDE_UPDATE_MESSAGE=1
+
 # Copy package files
 COPY package.json package-lock.json* ./
 

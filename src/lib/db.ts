@@ -19,18 +19,22 @@ const globalForPrisma = globalThis as unknown as {
 // ============================================================
 
 const databaseUrl = process.env.DATABASE_URL || ''
-if (!databaseUrl) {
-  console.error('[DB] FATAL: DATABASE_URL is not set!')
-  console.error('[DB] Set DATABASE_URL to a PostgreSQL connection string:')
-  console.error('[DB]   postgresql://user:password@host:port/dbname')
+const isProductionBuild = process.env.NEXT_PHASE === 'phase-production-build'
+if (!databaseUrl && !isProductionBuild) {
+  // Fail fast at runtime, but avoid misleading fatal logs during Next.js
+  // static analysis.
+  throw new Error('[DB] FATAL: DATABASE_URL is not set. Configure PostgreSQL before starting BizBook Pro.')
 }
+// Used only while Next.js statically analyzes modules; no DB query is made
+// during this phase. Runtime startup never receives this placeholder.
+const prismaDatabaseUrl = databaseUrl || 'postgresql://build:build@127.0.0.1:5432/build?schema=public'
 
 // v4.57: Connection pool settings for PM2 cluster mode + PostgreSQL
 // Each PM2 worker gets 10 connections. With 2 workers = 20 total.
 // PostgreSQL on Railway supports 500 connections — well within limits.
 const connectionUrl = databaseUrl
-  ? databaseUrl + (databaseUrl.includes('?') ? '&' : '?') + 'connection_limit=10&pool_timeout=30'
-  : databaseUrl
+  ? prismaDatabaseUrl + (prismaDatabaseUrl.includes('?') ? '&' : '?') + 'connection_limit=10&pool_timeout=30'
+  : prismaDatabaseUrl
 
 export const db =
   globalForPrisma.prisma ??
