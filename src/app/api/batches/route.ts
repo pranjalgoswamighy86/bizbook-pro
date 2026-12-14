@@ -288,8 +288,17 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ error: 'Invalid action. Use: list, create, update, delete, inventory-items' }, { status: 400 })
-  } catch (error) {
+  } catch (error: any) {
     console.error('Batch error:', error)
+    if (error?.message === 'BATCH_NOT_FOUND') {
+      return NextResponse.json({ error: 'Batch not found or already changed.' }, { status: 404 })
+    }
+    if (error?.message === 'BATCH_EXPIRY_BEFORE_MANUFACTURE') {
+      return NextResponse.json({ error: 'Expiry date cannot be before the manufacturing date.' }, { status: 422 })
+    }
+    if (error?.code === 'P2034') {
+      return NextResponse.json({ error: 'The batch changed during this operation. Reload and try again.' }, { status: 409 })
+    }
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
