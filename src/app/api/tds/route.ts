@@ -23,7 +23,7 @@ function toInput(data: any) {
 function legacyRecord(je: any) {
   const ap = je.lines.find((line: any) => line.debit > 0 && line.account?.accountCode === '20100')
   const tds = je.lines.find((line: any) => line.credit > 0 && line.account?.accountCode === '20300')
-  const match = String(je.description || '').match(/TDS u\/s (\\S+): (.+?) -/)
+  const match = String(je.description || '').match(/TDS u\/s (\S+): (.+?) -/)
   return {
     id: je.id, date: je.entryDate, partyName: match?.[2] || je.description,
     partyPan: null, section: match?.[1] || 'LEGACY',
