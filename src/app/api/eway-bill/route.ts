@@ -167,7 +167,7 @@ export async function POST(req: NextRequest) {
         const result = await generateEwbByIrn(sale.einvoiceIrn, transporter, await getEffectiveGspConfig(tenantId))
         if (result.mode === 'MANUAL') {
           await db.sale.update({
-            where: { id: saleId },
+            where: { id: saleId, tenantId },
             data: {
               transporterId: transporter.transporterId || null,
               transporterName: transporter.transporterName || null,
@@ -191,7 +191,7 @@ export async function POST(req: NextRequest) {
         if (result.success) {
           // Persist EWB number on the sale
           const updated = await db.sale.update({
-            where: { id: saleId },
+            where: { id: saleId, tenantId },
             data: {
               ewayBillNo: result.ewbNo,
               ewayBillDate: result.ewbDate,
@@ -300,7 +300,7 @@ export async function POST(req: NextRequest) {
 
       if (result.mode === 'MANUAL') {
         await db.sale.update({
-          where: { id: saleId },
+          where: { id: saleId, tenantId },
           data: {
             transporterId: transporter.transporterId || null,
             transporterName: transporter.transporterName || null,
@@ -323,7 +323,7 @@ export async function POST(req: NextRequest) {
 
       if (result.success) {
         const updated = await db.sale.update({
-          where: { id: saleId },
+          where: { id: saleId, tenantId },
           data: {
             ewayBillNo: result.ewbNo,
             ewayBillDate: result.ewbDate,
@@ -407,7 +407,7 @@ export async function POST(req: NextRequest) {
       }
 
       const updated = await db.sale.update({
-        where: { id: saleId },
+        where: { id: saleId, tenantId },
         data: {
           ewayBillNo: ewbNo.trim(),
           ewayBillDate: ewbDate,
@@ -487,7 +487,7 @@ export async function POST(req: NextRequest) {
       }
 
       const updated = await db.sale.update({
-        where: { id: saleId },
+        where: { id: saleId, tenantId },
         data: {
           ewayBillStatus: 'CANCELLED',
           ewayBillCanceledAt: new Date(),
@@ -568,7 +568,7 @@ export async function POST(req: NextRequest) {
       }
 
       const updated = await db.sale.update({
-        where: { id: saleId },
+        where: { id: saleId, tenantId },
         data: {
           ewayBillValidUpto: result.ewbValidUpto || sale.ewayBillValidUpto,
           ewayBillStatus: 'EXTENDED',
