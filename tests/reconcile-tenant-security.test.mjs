@@ -12,7 +12,14 @@ test('reconciliation remediation fetches and updates records tenant-scoped and a
   const compactRoute = route.replace(/\s+/g, ' ')
   assert.ok(compactRoute.includes('db.journalEntry.findFirst({ where: { id: d.id, tenantId, isPosted: true }'), 'journal-entry manual-review lookup must be tenant scoped and posted-only')
   assert.ok(route.includes('db.sale.findFirst({ where: { id: je.sourceId, tenantId }'), 'orphan audit must inspect tenant-owned soft-deleted sales')
-  assert.ok(route.includes('where: { id: je.sourceId, tenantId, isDeleted: false }'), 'sale JE repair must exclude soft-deleted sales')
+})
+
+test('unsafe direct posted sale journal repair is disabled until full-journal validation exists', () => {
+  const route = readFileSync('src/app/api/admin/reconcile/route.ts', 'utf8')
+  assert.ok(route.includes("if (action === 'repair-sale-jes')"), 'legacy action must be explicitly intercepted')
+  assert.ok(route.includes('UNSAFE_JOURNAL_REPAIR_DISABLED'), 'legacy action must return a stable safety error')
+  assert.ok(route.includes('status: 409'), 'legacy action must reject the unsafe write')
+  assert.ok(!route.includes('runRepairSaleJEs'), 'direct journal mutation helper must not remain reachable')
 })
 
 
