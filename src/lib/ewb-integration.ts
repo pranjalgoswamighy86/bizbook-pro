@@ -20,7 +20,7 @@
  *
  * If GSP credentials are not configured, all functions return MANUAL mode —
  * the caller generates the EWB JSON payload, submits it manually on
- * the selected E-Way Bill portal, then pastes back the 12-digit EWB number.
+ * the selected E-Way Bill portal, then pastes back the 12- or 14-digit EWB number.
  *
  * References:
  *   - EWB portal: use the portal or service selected by the tenant
@@ -28,7 +28,7 @@
  *   - Validity: 1 day per 200 km (min 1 day, max 30 days)
  *   - Cancellation: within validity period (not extendable after expiry)
  *   - Extension: can extend before expiry with new vehicle + distance
- *   - EWB number format: 12-digit numeric
+ *   - EWB number formats: 12-digit live and 14-digit EWB 2 transition numeric
  */
 
 import crypto from 'crypto'
@@ -94,7 +94,7 @@ export interface TransporterDetails {
 export interface EwbResult {
   success: boolean
   mode: 'LIVE' | 'MANUAL'
-  ewbNo?: string              // 12-digit EWB number
+  ewbNo?: string              // 12- or 14-digit EWB number
   ewbDate?: string            // ISO date string
   ewbValidUpto?: string       // ISO date string
   errorMessage?: string
@@ -118,7 +118,7 @@ export async function generateEwbByIrn(
     return {
       success: false,
       mode: 'MANUAL',
-      errorMessage: 'GSP not configured. Submit the EWB payload manually on the selected E-Way Bill portal, then record the 12-digit EWB number.',
+      errorMessage: 'GSP not configured. Submit the EWB payload manually on the selected E-Way Bill portal, then record the 12- or 14-digit EWB number.',
       ewbPayload: buildEwbByIrnPayload(irn, transporter),
     }
   }
@@ -155,7 +155,7 @@ export async function generateEwbByIrn(
     if (data.Status === 1 || data.Status === '1') {
       const ewbNo = String(data.Result?.EwbNo || '')
       if (!isValidEwbNumber(ewbNo)) {
-        return { success: false, mode: 'LIVE', errorMessage: 'E-Way Bill service returned success without a valid 12-digit EWB number.' }
+        return { success: false, mode: 'LIVE', errorMessage: 'E-Way Bill service returned success without a valid 12- or 14-digit EWB number.' }
       }
       return {
         success: true,
@@ -219,7 +219,7 @@ export async function generateEwbDirect(
     return {
       success: false,
       mode: 'MANUAL',
-      errorMessage: 'GSP not configured. Submit the EWB payload manually on the selected E-Way Bill portal, then record the 12-digit EWB number.',
+      errorMessage: 'GSP not configured. Submit the EWB payload manually on the selected E-Way Bill portal, then record the 12- or 14-digit EWB number.',
       ewbPayload: buildEwbDirectPayload(saleData, transporter),
     }
   }
@@ -255,7 +255,7 @@ export async function generateEwbDirect(
     if (data.Status === 1 || data.Status === '1') {
       const ewbNo = String(data.Result?.EwbNo || '')
       if (!isValidEwbNumber(ewbNo)) {
-        return { success: false, mode: 'LIVE', errorMessage: 'E-Way Bill service returned success without a valid 12-digit EWB number.' }
+        return { success: false, mode: 'LIVE', errorMessage: 'E-Way Bill service returned success without a valid 12- or 14-digit EWB number.' }
       }
       return {
         success: true,
@@ -561,10 +561,10 @@ async function getEwbAuthToken(config: TenantGspConfig): Promise<string> {
 }
 
 /**
- * Validate a 12-digit EWB number.
+ * Validate a 12- or 14-digit EWB number.
  */
 export function isValidEwbNo(ewbNo: string): boolean {
-  return /^\d{12}$/.test(ewbNo.trim())
+  return /^(?:\d{12}|\d{14})$/.test(ewbNo.trim())
 }
 
 /**
