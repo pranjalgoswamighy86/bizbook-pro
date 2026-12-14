@@ -20,7 +20,7 @@ test('general inventory edits reject direct opening/current stock and valuation 
 test('inventory edit UI makes stock read-only and omits stock balances from update payload', () => {
   assert.match(ui, /Object\.entries\(form\)\.filter\(\(\[key\]\) => key !== 'openingStock' && key !== 'currentStock'\)/)
   assert.match(ui, /value=\{form\.openingStock \|\| ''\} disabled=\{!!editingId\}/)
-  assert.match(ui, /value=\{form\.currentStock \|\| ''\} disabled=\{!!editingId\}/)
+  assert.ok(!/value=\{form\.currentStock \|\| ''\}/.test(ui), 'current stock is derived from opening stock at creation and is not independently editable')
   assert.ok(ui.includes('Use Stock In / Stock Out'))
 })
 
