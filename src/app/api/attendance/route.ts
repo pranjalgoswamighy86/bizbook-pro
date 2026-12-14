@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
           checkIn,
           checkInMethod: method || 'MANUAL',
           status: 'PRESENT',
-          tenantId,
+          tenantId: access.tenantId,
         },
       })
       triggerAutoBackup(tenantId, 'attendance:check-in')
@@ -282,8 +282,20 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
-  } catch (error) {
+  } catch (error: any) {
     console.error('Attendance error:', error)
+    if (error?.message === 'ATTENDANCE_NOT_FOUND') {
+      return NextResponse.json({ error: 'Attendance record not found or already changed.' }, { status: 404 })
+    }
+    if (error?.message === 'ATTENDANCE_INVALID_TIME_ORDER') {
+      return NextResponse.json({ error: 'Check-out time cannot be earlier than check-in time.' }, { status: 422 })
+    }
+    if (error?.message === 'ATTENDANCE_EMPTY_UPDATE') {
+      return NextResponse.json({ error: 'No editable attendance fields were provided.' }, { status: 400 })
+    }
+    if (error?.code === 'P2034') {
+      return NextResponse.json({ error: 'Attendance changed during this operation. Reload and try again.' }, { status: 409 })
+    }
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }
