@@ -86,6 +86,12 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
     const party = await prisma.party.create({ data: { name: 'Acme Supplier', type: 'SUPPLIER', currentBalance: 1000, tenantId } })
     const foreignCreditor = await prisma.creditor.create({ data: { name: 'Acme Supplier', currentBalance: 5000, tenantId: otherTenantId } })
 
+    // A TDS journal must not post against an unresolved supplier identity.
+    await assert.rejects(
+      prisma.$transaction(tx => applyTdsSupplierSettlement(tx, tenantId, 'Missing Supplier', 1000)),
+      /TDS_SUPPLIER_NOT_FOUND/,
+    )
+
     let recordId
     await runTdsSerializableTransaction(prisma, async tx => {
       const record = await tx.tDSRecord.create({ data: {

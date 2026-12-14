@@ -138,6 +138,7 @@ export async function applyTdsSupplierSettlement(tx: any, tenantId: string, part
     where: { tenantId, isDeleted: false, type: { in: ['BOTH', 'SUPPLIER'] }, name: { equals: partyName, mode: 'insensitive' } },
   })
   if (parties.length > 1) throw new Error('TDS_PARTY_LEDGER_AMBIGUOUS')
+  if (!creditors[0] && !parties[0]) throw new Error('TDS_SUPPLIER_NOT_FOUND')
   if (parties[0]) {
     const party = parties[0]
     const next = roundTo2(party.currentBalance + delta)
