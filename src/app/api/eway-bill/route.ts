@@ -43,7 +43,16 @@ function getItemGstRate(item: Record<string, any>): number {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json()
+    let body: Record<string, any>
+    try {
+      const parsed: unknown = await req.json()
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return NextResponse.json({ error: 'Request body must be a JSON object.' }, { status: 400 })
+      }
+      body = parsed as Record<string, any>
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 })
+    }
     const { action } = body
     const requestedTenantId = typeof body?.tenantId === 'string' ? body.tenantId : ''
     if (!requestedTenantId) {
@@ -100,8 +109,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Sale ID required' }, { status: 400 })
       }
 
-      const sale = await db.sale.findUnique({ where: { id: saleId } })
-      if (!sale || sale.tenantId !== tenantId) {
+      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId } })
+      if (!sale) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
       }
 
@@ -366,14 +375,14 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Sale ID required' }, { status: 400 })
       }
 
-      const sale = await db.sale.findUnique({ where: { id: saleId } })
-      if (!sale || sale.tenantId !== access.tenantId) {
+      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId } })
+      if (!sale) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
       }
 
       if (typeof ewbNo !== 'string' || !isValidEwbNo(ewbNo)) {
         return NextResponse.json({
-          error: 'Enter the 12-digit numeric EWB number returned by the E-Way Bill service.',
+          error: 'Enter the 12- or 14-digit numeric EWB number returned by the E-Way Bill service.',
         }, { status: 400 })
       }
 
@@ -441,8 +450,8 @@ export async function POST(req: NextRequest) {
         }, { status: 400 })
       }
 
-      const sale = await db.sale.findUnique({ where: { id: saleId } })
-      if (!sale || sale.tenantId !== tenantId) {
+      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId } })
+      if (!sale) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
       }
 
@@ -508,8 +517,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Sale ID required' }, { status: 400 })
       }
 
-      const sale = await db.sale.findUnique({ where: { id: saleId } })
-      if (!sale || sale.tenantId !== tenantId) {
+      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId } })
+      if (!sale) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
       }
 
@@ -593,8 +602,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Sale ID required' }, { status: 400 })
       }
 
-      const sale = await db.sale.findUnique({
-        where: { id: saleId },
+      const sale = await db.sale.findFirst({
+        where: { id: saleId, tenantId },
         select: {
           tenantId: true,
           ewayBillNo: true,
@@ -614,7 +623,7 @@ export async function POST(req: NextRequest) {
         },
       })
 
-      if (!sale || sale.tenantId !== tenantId) {
+      if (!sale) {
         return NextResponse.json({ error: 'Not found' }, { status: 404 })
       }
 

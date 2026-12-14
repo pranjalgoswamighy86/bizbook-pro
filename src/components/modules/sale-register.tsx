@@ -1806,8 +1806,8 @@ export function SaleRegister() {
                   </Button>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1">
-                      <Label htmlFor="manual-ewb-no">EWB number (12 digits)</Label>
-                      <Input id="manual-ewb-no" inputMode="numeric" maxLength={12} value={manualEwbNo} onChange={e => setManualEwbNo(e.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="12-digit EWB number" />
+                      <Label htmlFor="manual-ewb-no">EWB number (12 or 14 digits)</Label>
+                      <Input id="manual-ewb-no" inputMode="numeric" maxLength={14} value={manualEwbNo} onChange={e => setManualEwbNo(e.target.value.replace(/\D/g, '').slice(0, 14))} placeholder="12- or 14-digit EWB number" />
                     </div>
                     <div className="space-y-1">
                       <Label htmlFor="manual-ewb-date">EWB generation date/time</Label>
