@@ -23,6 +23,7 @@ import {
 } from '@/lib/auth'
 import { requireAuth, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 import { createFreeTierGrant } from '@/lib/free-tier-policy'
+import { normalizeRegistrationEmail } from '@/lib/registration-policy'
 // -----------------------------------
 
 // =====================================================================
@@ -118,6 +119,11 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { action } = body
 
+    // Canonicalize registration identities before rate limits, OTP storage, and account lookup.
+    if ((action === 'register-send-otp' || action === 'register-verify') && typeof body.email === 'string') {
+      body.email = normalizeRegistrationEmail(body.email)
+    }
+
     // ============================================================
     // STEP 1 of Registration: Validate + Send OTP to email
     // ============================================================
@@ -142,7 +148,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Password must be at least 6 characters.' }, { status: 400 })
       }
 
-      const existingUser = await db.user.findFirst({ where: { email, isDeleted: false } })
+      const existingUser = await db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, isDeleted: false } })
       if (existingUser) {
         // v4.10: Spec Section 10 Rule 2.1 — must return 409 Conflict
         return NextResponse.json({
@@ -269,7 +275,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'OTP is required to complete registration.' }, { status: 400 })
       }
 
-      const existingUser = await db.user.findFirst({ where: { email, isDeleted: false } })
+      const existingUser = await db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, isDeleted: false } })
       if (existingUser) {
         // v4.10: Spec Section 10 Rule 2.1 — 409 Conflict
         return NextResponse.json({
@@ -296,11 +302,6 @@ export async function POST(req: NextRequest) {
       if (!otpRecord) {
         return NextResponse.json({ error: 'Invalid or expired OTP. Please request a new one.' }, { status: 400 })
       }
-      await db.passwordReset.update({
-        where: { id: otpRecord.id },
-        data: { used: true },
-      })
-
       // ---- SECURITY PATCH v1: hash password before storing ----
       const passwordHash = hashPassword(password)
       // --------------------------------------------------------
@@ -310,6 +311,18 @@ export async function POST(req: NextRequest) {
       // simultaneous signups receive distinct, deterministic registration numbers.
       const { tenant, user } = await db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
+
+        // Recheck under the registration lock to prevent concurrent case-variant duplicates.
+        const existingEmail = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE LOWER("email") = LOWER(${email}) AND "isDeleted" = false LIMIT 1`
+        if (existingEmail.length > 0) throw new Error('REGISTRATION_DUPLICATE_EMAIL')
+
+        // Consume OTP in the same transaction as account creation; failures roll it back.
+        const consumedOtp = await tx.passwordReset.updateMany({
+          where: { id: otpRecord.id, email, otp, used: false, expiresAt: { gt: new Date() } },
+          data: { used: true },
+        })
+        if (consumedOtp.count !== 1) throw new Error('REGISTRATION_OTP_INVALID')
+
         const registrationNumber = (await tx.user.count()) + 1
         const grant = createFreeTierGrant(registrationNumber, new Date())
 
@@ -965,7 +978,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Password must be at least 6 characters' }, { status: 400 })
       }
 
-      const existing = await db.user.findFirst({ where: { email, isDeleted: false } })
+      const existing = await db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, isDeleted: false } })
       if (existing) {
         return NextResponse.json({ error: 'Email already exists' }, { status: 400 })
       }
@@ -1536,6 +1549,12 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error) {
+    if (error instanceof Error && error.message === 'REGISTRATION_DUPLICATE_EMAIL') {
+      return NextResponse.json({ error: 'This account credentials already exist. Registration blocked.', field: 'email', code: 'DUPLICATE_REGISTRATION' }, { status: 409 })
+    }
+    if (error instanceof Error && error.message === 'REGISTRATION_OTP_INVALID') {
+      return NextResponse.json({ error: 'Invalid or expired OTP. Please request a new one.' }, { status: 400 })
+    }
     console.error('Auth error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
