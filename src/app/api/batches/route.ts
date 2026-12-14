@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { search, expiryStatus, productId } = body
-      const where: Record<string, unknown> = { tenantId, isActive: true }
+      const where: Record<string, unknown> = { tenantId: access.tenantId, isActive: true }
 
       if (productId) where.inventoryItemId = productId
       if (search) {
@@ -159,7 +159,7 @@ export async function POST(req: NextRequest) {
       }
       const parseOptionalDate = (value: unknown, field: string): Date | null => {
         if (value === null || value === '') return null
-        const parsed = new Date(value as string | number | Date)
+        const parsed = new Date(value as string | number)
         if (Number.isNaN(parsed.getTime())) throw new Error(`BATCH_INVALID_${field.toUpperCase()}`)
         return parsed
       }
