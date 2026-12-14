@@ -1,32 +1,56 @@
-import { roundTo2 } from './gst-utils'
-
-// =====================================================================
-// v6.28.6: Journal Entry Balance Assertion Helper
-// =====================================================================
-// Ensures that every JE posted to the GL has total debits === total credits
-// BEFORE the Prisma create call. This catches calculation bugs at the point
-// of posting rather than discovering them later in the Trial Balance.
-//
-// Usage:
-//   assertJEBalance(jeLines)  // throws if unbalanced
-//   await tx.journalEntry.create({ data: { ... } })
-// =====================================================================
+// Journal-entry validation uses integer paise after applying the application's
+// documented two-decimal rounding policy. A one-paise difference is not a
+// tolerance: it is an imbalance and must prevent posting.
 
 export interface JELineInput {
   accountId: string
   debit: number
   credit: number
-  // Persisted journal lines allow a nullable description; balance validation
-  // does not depend on this display-only field.
   description?: string | null
 }
 
+function toPaise(value: number, field: string, lineIndex: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`[JE BALANCE ERROR] Invalid ${field} on journal line ${lineIndex + 1}: expected a finite non-negative amount.`)
+  }
+  // roundTo2's decimal-shift policy is applied before conversion to integer paise.
+  const [coefficient, exponent = '0'] = Math.abs(value).toString().split('e')
+  const shifted = Number(`${coefficient}e${Number(exponent) + 2}`)
+  if (!Number.isFinite(shifted) || shifted > Number.MAX_SAFE_INTEGER) {
+    throw new Error(`[JE BALANCE ERROR] ${field} on journal line ${lineIndex + 1} exceeds safe paise precision.`)
+  }
+  return Math.floor(shifted + 0.5)
+}
+
 export function assertJEBalance(lines: JELineInput[], context?: string): void {
-  const totalDebits = roundTo2(lines.reduce((s, l) => s + (l.debit || 0), 0))
-  const totalCredits = roundTo2(lines.reduce((s, l) => s + (l.credit || 0), 0))
-  const diff = roundTo2(totalDebits - totalCredits)
-  if (Math.abs(diff) > 0.01) {
-    const msg = `[JE BALANCE ERROR] ${context || 'Journal Entry'}: debits=${totalDebits}, credits=${totalCredits}, diff=${diff}. Lines: ${JSON.stringify(lines.map(l => ({ d: l.debit, c: l.credit })))}`
+  const label = context || 'Journal Entry'
+  if (!Array.isArray(lines) || lines.length < 2) {
+    throw new Error(`[JE BALANCE ERROR] ${label}: at least two journal lines are required.`)
+  }
+
+  let debitPaise = 0
+  let creditPaise = 0
+  for (const [index, line] of lines.entries()) {
+    if (!line || typeof line.accountId !== 'string' || !line.accountId.trim()) {
+      throw new Error(`[JE BALANCE ERROR] ${label}: journal line ${index + 1} has no account.`)
+    }
+    const debit = toPaise(line.debit, 'debit', index)
+    const credit = toPaise(line.credit, 'credit', index)
+    if ((debit > 0 && credit > 0) || (debit === 0 && credit === 0)) {
+      throw new Error(`[JE BALANCE ERROR] ${label}: each line must contain a positive debit OR credit, never both or neither (line ${index + 1}).`)
+    }
+    debitPaise += debit
+    creditPaise += credit
+    if (!Number.isSafeInteger(debitPaise) || !Number.isSafeInteger(creditPaise)) {
+      throw new Error(`[JE BALANCE ERROR] ${label}: journal total exceeds safe paise precision.`)
+    }
+  }
+
+  if (debitPaise !== creditPaise) {
+    const totalDebits = (debitPaise / 100).toFixed(2)
+    const totalCredits = (creditPaise / 100).toFixed(2)
+    const diff = ((debitPaise - creditPaise) / 100).toFixed(2)
+    const msg = `[JE BALANCE ERROR] ${label}: debits=${totalDebits}, credits=${totalCredits}, diff=${diff}. Lines: ${JSON.stringify(lines.map(l => ({ d: l.debit, c: l.credit }))) }`
     console.error(msg)
     throw new Error(msg)
   }
