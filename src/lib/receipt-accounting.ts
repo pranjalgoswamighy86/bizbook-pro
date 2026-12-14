@@ -62,6 +62,8 @@ export async function postReceiptJE(
   tx: any, tenantId: string, userId: string | null, receipt: any,
   amount: number, paymentMode: string | undefined, receiptDate: Date,
 ) {
+  const normalizedAmount = roundTo2(Number(amount))
+  if (!Number.isFinite(normalizedAmount) || normalizedAmount <= 0) throw new Error('RECEIPT_AMOUNT_INVALID')
   const debitAccCode = paymentModeToDebitAccountCode(paymentMode)
   const debitAccount = await ensureAccount(tx, tenantId, debitAccCode, debitAccCode === '10100' ? 'Cash' : 'Bank Account', 'Asset')
   const linked = Boolean(String(receipt.invoiceRef || '').trim())
@@ -71,8 +73,8 @@ export async function postReceiptJE(
   if (linked && creditAccount.type !== 'Asset') throw new Error('RECEIPT_ACCOUNT_CONFIGURATION_INVALID')
   if (!linked && creditAccount.type !== 'Liability') throw new Error('RECEIPT_ACCOUNT_CONFIGURATION_INVALID')
   const journalLines = [
-    { accountId: debitAccount.id, debit: amount, credit: 0, description: `Received via ${paymentMode || 'CASH'}` },
-    { accountId: creditAccount.id, debit: 0, credit: amount, description: linked ? `Against invoice ${receipt.invoiceRef}` : 'Customer advance liability' },
+    { accountId: debitAccount.id, debit: normalizedAmount, credit: 0, description: `Received via ${paymentMode || 'CASH'}` },
+    { accountId: creditAccount.id, debit: 0, credit: normalizedAmount, description: linked ? `Against invoice ${receipt.invoiceRef}` : 'Customer advance liability' },
   ]
   assertJEBalance(journalLines, `Receipt ${receipt.id}`)
   await tx.journalEntry.create({
