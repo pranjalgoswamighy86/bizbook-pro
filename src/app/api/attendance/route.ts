@@ -38,14 +38,14 @@ export async function POST(req: NextRequest) {
 
       // Check if attendance record already exists for this staff+date
       const existing = await db.staffAttendance.findFirst({
-        where: { staffId, date: attendanceDate, isDeleted: false },
+        where: { staffId, tenantId: access.tenantId, date: attendanceDate, isDeleted: false },
       })
 
       if (existing) {
         // Update check-in time if not already set
         if (!existing.checkIn) {
           const updated = await db.staffAttendance.update({
-            where: { id: existing.id },
+            where: { id: existing.id, tenantId: access.tenantId, isDeleted: false },
             data: { checkIn, checkInMethod: method || 'MANUAL', status: 'PRESENT' },
           })
           triggerAutoBackup(tenantId, 'attendance:check-in')
@@ -97,7 +97,7 @@ export async function POST(req: NextRequest) {
       }
 
       const updated = await db.staffAttendance.update({
-        where: { id: existing.id },
+        where: { id: existing.id, tenantId: access.tenantId, isDeleted: false },
         data: {
           checkOut,
           checkOutMethod: method || 'MANUAL',
@@ -116,7 +116,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { date, staffId, month } = body
-      const where: Record<string, unknown> = { tenantId, isDeleted: false }
+      const where: Record<string, unknown> = { tenantId: access.tenantId, isDeleted: false }
 
       if (date) {
         const start = new Date(date)
@@ -145,30 +145,91 @@ export async function POST(req: NextRequest) {
 
     // Update an attendance record (manual correction)
     if (action === 'update') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
       const { id, data } = body
-      // v6.30.3: SECURITY FIX — verify the attendance record belongs to this
-      // tenant before updating. Was: db.staffAttendance.update({ where: { id } })
-      // with no tenant check → cross-tenant mutation hole.
-      const existing = await db.staffAttendance.findFirst({
-        where: { id, tenantId: access.tenantId, isDeleted: false },
-        select: { id: true },
-      })
-      if (!existing) {
-        return NextResponse.json({ error: 'Attendance record not found' }, { status: 404 })
+      if (typeof id !== 'string' || !id.trim() || !data || typeof data !== 'object' || Array.isArray(data)) {
+        return NextResponse.json({ error: 'Valid attendance ID and update data are required.' }, { status: 400 })
       }
-      // Recalculate working hours if check-in/check-out changed
-      if (data.checkIn && data.checkOut) {
-        const diffMs = new Date(data.checkOut).getTime() - new Date(data.checkIn).getTime()
-        data.workingHours = Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100
-        data.workingHours = Math.max(0, data.workingHours)
+
+      // Explicit allowlist prevents callers from changing staffId, tenantId,
+      // soft-delete state, or other server-managed ownership fields.
+      const updateData: Record<string, unknown> = {}
+      const allowedTextFields = ['status', 'checkInMethod', 'checkOutMethod', 'notes'] as const
+      for (const field of allowedTextFields) {
+        if (data[field] !== undefined) {
+          if (data[field] !== null && typeof data[field] !== 'string') {
+            return NextResponse.json({ error: `${field} must be text.` }, { status: 422 })
+          }
+          updateData[field] = data[field]
+        }
       }
-      const updated = await db.staffAttendance.update({ where: { id }, data })
-      triggerAutoBackup(tenantId, 'attendance:update')
+
+      const parseAttendanceDate = (value: unknown, field: string): Date | null => {
+        if (value === null || value === '') return null
+        if (typeof value !== 'string' && typeof value !== 'number') throw new Error('INVALID_DATE')
+        const parsed = new Date(value)
+        if (Number.isNaN(parsed.getTime())) throw new Error('INVALID_DATE')
+        return parsed
+      }
+      try {
+        if (data.checkIn !== undefined) updateData.checkIn = parseAttendanceDate(data.checkIn, 'checkIn')
+        if (data.checkOut !== undefined) updateData.checkOut = parseAttendanceDate(data.checkOut, 'checkOut')
+      } catch {
+        return NextResponse.json({ error: 'Check-in and check-out values must be valid dates.' }, { status: 422 })
+      }
+
+      const updated = await db.$transaction(async (tx) => {
+        const existing = await tx.staffAttendance.findFirst({
+          where: { id, tenantId: access.tenantId, isDeleted: false },
+          select: { id: true, checkIn: true, checkOut: true },
+        })
+        if (!existing) throw new Error('ATTENDANCE_NOT_FOUND')
+
+        const nextCheckIn = Object.prototype.hasOwnProperty.call(updateData, 'checkIn')
+          ? updateData.checkIn as Date | null
+          : existing.checkIn
+        const nextCheckOut = Object.prototype.hasOwnProperty.call(updateData, 'checkOut')
+          ? updateData.checkOut as Date | null
+          : existing.checkOut
+        if (nextCheckIn && nextCheckOut && nextCheckOut < nextCheckIn) {
+          throw new Error('ATTENDANCE_INVALID_TIME_ORDER')
+        }
+        if (nextCheckIn && nextCheckOut) {
+          updateData.workingHours = Math.round(((nextCheckOut.getTime() - nextCheckIn.getTime()) / 3600000) * 100) / 100
+        } else if (Object.prototype.hasOwnProperty.call(updateData, 'checkIn') || Object.prototype.hasOwnProperty.call(updateData, 'checkOut')) {
+          updateData.workingHours = 0
+        }
+        if (Object.keys(updateData).length === 0) throw new Error('ATTENDANCE_EMPTY_UPDATE')
+
+        const changed = await tx.staffAttendance.updateMany({
+          where: { id, tenantId: access.tenantId, isDeleted: false },
+          data: updateData,
+        })
+        if (changed.count !== 1) throw new Error('ATTENDANCE_NOT_FOUND')
+
+        const record = await tx.staffAttendance.findFirst({
+          where: { id, tenantId: access.tenantId, isDeleted: false },
+        })
+        if (!record) throw new Error('ATTENDANCE_NOT_FOUND')
+
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user.name,
+            action: 'UPDATE',
+            entityType: 'StaffAttendance',
+            entityId: id,
+            entityName: record.staffName,
+            changes: JSON.stringify(updateData),
+          },
+        })
+        return record
+      }, { isolationLevel: 'Serializable' })
+
+      triggerAutoBackup(access.tenantId, 'attendance:update')
       return NextResponse.json({ attendance: updated })
     }
 
@@ -186,13 +247,13 @@ export async function POST(req: NextRequest) {
 
       // Get all active staff
       const staffList = await db.staff.findMany({
-        where: { tenantId, isDeleted: false, isActive: true },
+        where: { tenantId: access.tenantId, isDeleted: false, isActive: true },
         select: { id: true, name: true, department: true },
       })
 
       // Get attendance records for the month
       const records = await db.staffAttendance.findMany({
-        where: { tenantId, isDeleted: false, date: { gte: start, lte: end } },
+        where: { tenantId: access.tenantId, isDeleted: false, date: { gte: start, lte: end } },
       })
 
       // Build summary per staff member
