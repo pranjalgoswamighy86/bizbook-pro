@@ -31,7 +31,12 @@ function walk(rel) {
   })
 }
 
-const files = [...new Set(sources.flatMap(walk))].filter(rel => !excluded.test(rel) && !sensitiveSource.test(rel)).sort()
+const generatedKnowledgePath = 'src/lib/bizbook-source-index.json'
+// Never ingest the previous generated index into its own next build. Doing so
+// creates self-referential chunks and can preserve stale knowledge indefinitely.
+const files = [...new Set(sources.flatMap(walk))].filter(rel =>
+  rel !== generatedKnowledgePath && !excluded.test(rel) && !sensitiveSource.test(rel)
+).sort()
 const chunks = []
 for (const rel of files) {
   const full = path.join(root, rel)
