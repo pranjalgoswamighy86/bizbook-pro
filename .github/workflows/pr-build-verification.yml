@@ -70,6 +70,12 @@ jobs:
         env:
           DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
 
+      - name: Full TypeScript project check
+        run: npx tsc --noEmit
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+          NODE_ENV: production
+
       - name: Run unit tests
         run: npm test
 
