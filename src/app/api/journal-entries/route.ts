@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
-      const { entryDate, reference, description, lines, sourceType, sourceId, createdBy } = body
+      const { entryDate, reference, description, lines, sourceType, sourceId } = body
 
       // Manual-entry clients cannot label arbitrary journals as a source-owned
       // transaction or opening-balance entry.
