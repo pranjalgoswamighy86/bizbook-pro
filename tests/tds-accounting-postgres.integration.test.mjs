@@ -131,6 +131,16 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
     })
     assert.equal((await prisma.creditor.findUniqueOrThrow({ where: { id: creditor.id } })).currentBalance, 1000)
     assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: party.id } })).currentBalance, 1000)
+
+    // Editing the same TDS supplier after a creditor rename must reuse the
+    // persisted creditor ID instead of silently skipping the creditor ledger.
+    await runTdsSerializableTransaction(prisma, async tx => {
+      const resolvedId = await applyTdsSupplierSettlement(tx, tenantId, 'Acme Supplier', 1000, false, persistedRecord.creditorId)
+      assert.equal(resolvedId, creditor.id)
+    })
+    assert.equal((await prisma.creditor.findUniqueOrThrow({ where: { id: creditor.id } })).currentBalance, 0)
+    assert.equal((await prisma.party.findUniqueOrThrow({ where: { id: party.id } })).currentBalance, 0)
+
     const reversalCount = await prisma.journalEntry.count({
       where: { tenantId, sourceType: 'MANUAL', reference: `REVERSAL-${journal.reference}` },
     })
