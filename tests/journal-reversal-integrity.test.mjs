@@ -9,7 +9,7 @@ const block = route.slice(start, end)
 
 test('journal reversal reads the original entry inside the tenant-scoped transaction', () => {
   assert.match(block, /db\.\$transaction\(async \(tx\)/)
-  assert.match(block, /where: \{ id, tenantId \}/)
+  assert.match(block, /where: \\{ id, tenantId: access\\.tenantId \\}/)
   assert.doesNotMatch(block, /db\.journalEntry\.findUnique/)
 })
 
