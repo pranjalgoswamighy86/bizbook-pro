@@ -118,7 +118,7 @@ export async function POST(req: NextRequest) {
         })
         if (!existing) throw new Error('TDS_NOT_FOUND')
         await reverseOriginalTdsJE(tx, access.tenantId, access.userId, existing.id)
-        await applyTdsSupplierSettlement(tx, access.tenantId, existing.partyName, existing.amount, true)
+        await applyTdsSupplierSettlement(tx, access.tenantId, existing.partyName, existing.amount, true, existing.creditorId)
         const archived = await tx.tDSRecord.updateMany({
           where: { id: existing.id, tenantId: access.tenantId, isDeleted: false, version: existing.version },
           data: { isDeleted: true, deletedAt: new Date(), version: { increment: 1 } },
