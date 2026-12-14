@@ -118,14 +118,29 @@ export async function reverseOriginalTdsJE(tx: any, tenantId: string, userId: st
 
 // Update the same supplier sub-ledgers as the normal payment workflow.
 // Ambiguous same-tenant name matches are blocked rather than updated arbitrarily.
-export async function applyTdsSupplierSettlement(tx: any, tenantId: string, partyName: string, grossAmount: number, isReversal = false) {
+export async function applyTdsSupplierSettlement(
+  tx: any,
+  tenantId: string,
+  partyName: string,
+  grossAmount: number,
+  isReversal = false,
+  creditorId?: string | null,
+): Promise<string | null> {
   const delta = isReversal ? grossAmount : -grossAmount
-  const creditors = await tx.creditor.findMany({
-    where: { tenantId, isDeleted: false, name: { equals: partyName, mode: 'insensitive' } },
-  })
-  if (creditors.length > 1) throw new Error('TDS_CREDITOR_AMBIGUOUS')
-  if (creditors[0]) {
-    const creditor = creditors[0]
+  let creditor: any = null
+  if (creditorId) {
+    // The durable TDS reference wins over mutable supplier display names.
+    // Never fall back to a name match if a previously linked creditor vanished.
+    creditor = await tx.creditor.findFirst({ where: { id: creditorId, tenantId, isDeleted: false } })
+    if (!creditor) throw new Error('TDS_CREDITOR_NOT_FOUND')
+  } else {
+    const creditors = await tx.creditor.findMany({
+      where: { tenantId, isDeleted: false, name: { equals: partyName, mode: 'insensitive' } },
+    })
+    if (creditors.length > 1) throw new Error('TDS_CREDITOR_AMBIGUOUS')
+    creditor = creditors[0] || null
+  }
+  if (creditor) {
     const next = roundTo2(creditor.currentBalance + delta)
     if (next < -0.009) throw new Error('TDS_CREDITOR_BALANCE_CONFLICT')
     const changed = await tx.creditor.updateMany({
@@ -138,7 +153,7 @@ export async function applyTdsSupplierSettlement(tx: any, tenantId: string, part
     where: { tenantId, isDeleted: false, type: { in: ['BOTH', 'SUPPLIER'] }, name: { equals: partyName, mode: 'insensitive' } },
   })
   if (parties.length > 1) throw new Error('TDS_PARTY_LEDGER_AMBIGUOUS')
-  if (!creditors[0] && !parties[0]) throw new Error('TDS_SUPPLIER_NOT_FOUND')
+  if (!creditor && !parties[0]) throw new Error('TDS_SUPPLIER_NOT_FOUND')
   if (parties[0]) {
     const party = parties[0]
     const next = roundTo2(party.currentBalance + delta)
@@ -149,6 +164,7 @@ export async function applyTdsSupplierSettlement(tx: any, tenantId: string, part
     })
     if (changed.count !== 1) throw new Error('TDS_SUBLEDGER_CONFLICT')
   }
+  return creditor?.id ?? null
 }
 
 // PostgreSQL can abort Serializable transactions under concurrent ledger activity
