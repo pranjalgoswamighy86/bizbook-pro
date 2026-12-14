@@ -70,3 +70,32 @@ test('legacy journal auto-post writes are disabled', () => {
   assert.match(journal, /LEGACY_AUTO_POST_DISABLED/)
   assert.match(journal, /status: 410/)
 })
+
+test('attendance manual corrections whitelist editable fields and enforce tenant scope', () => {
+  const attendance = read('src/app/api/attendance/route.ts');
+  const start = attendance.indexOf("if (action === 'update')");
+  const end = attendance.indexOf('// Monthly summary', start);
+  const block = attendance.slice(start, end);
+
+  assert.match(block, /const allowedTextFields = \['status', 'checkInMethod', 'checkOutMethod', 'notes'\]/);
+  assert.match(block, /where: \{ id, tenantId: access\.tenantId, isDeleted: false \}/);
+  assert.match(block, /tx\.staffAttendance\.updateMany/);
+  assert.match(block, /isolationLevel: 'Serializable'/);
+  assert.match(block, /tx\.auditLog\.create/);
+  assert.doesNotMatch(block, /staffAttendance\.update\(\{\s*where: \{ id \},\s*data\s*\}/);
+  assert.doesNotMatch(block, /updateData\.tenantId|updateData\.staffId/);
+});
+
+test('attendance check-in and check-out lookups and writes are tenant-scoped', () => {
+  const attendance = read('src/app/api/attendance/route.ts');
+  const checkInStart = attendance.indexOf("if (action === 'check-in')");
+  const checkOutStart = attendance.indexOf("if (action === 'check-out')", checkInStart);
+  const listStart = attendance.indexOf("if (action === 'list')", checkOutStart);
+  const checkIn = attendance.slice(checkInStart, checkOutStart);
+  const checkOut = attendance.slice(checkOutStart, listStart);
+  assert.match(checkIn, /where: \{ staffId, tenantId: access\.tenantId, date: attendanceDate, isDeleted: false \}/);
+  assert.match(checkIn, /where: \{ id: existing\.id, tenantId: access\.tenantId, isDeleted: false \}/);
+  assert.match(checkIn, /tenantId: access\.tenantId/);
+  assert.match(checkOut, /where: \{ staffId, tenantId: access\.tenantId, date: attendanceDate, isDeleted: false \}/);
+  assert.match(checkOut, /where: \{ id: existing\.id, tenantId: access\.tenantId, isDeleted: false \}/);
+});
