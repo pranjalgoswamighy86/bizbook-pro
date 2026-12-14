@@ -29,6 +29,7 @@ jobs:
 
       - name: Validate startup and seed script syntax
         run: |
+          node --check postbuild.js
           node --check scripts/railway-start.js
           node --check scripts/startup-backup.js
           node --check scripts/seed-admin.js
@@ -43,6 +44,11 @@ jobs:
           node --check scripts/build-gstr-enhancements.js
           python3 -m py_compile scripts/stress-test.py scripts/generate-chat-log.py
 
+      - name: Validate Prisma schema
+        run: npx prisma validate
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+
       - name: Generate Prisma client
         run: npx prisma generate
         env:
@@ -55,6 +61,17 @@ jobs:
 
       - name: TypeScript type check
         run: npx tsc --noEmit -p tsconfig.ci.json
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+          NODE_ENV: production
+
+      - name: Verify standalone post-build is repeatable
+        run: node postbuild.js
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+
+      - name: Full TypeScript project check
+        run: npx tsc --noEmit
         env:
           DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
           NODE_ENV: production
