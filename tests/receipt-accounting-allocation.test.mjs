@@ -21,7 +21,7 @@ test('invoice-linked receipts require a tenant-owned confirmed invoice and match
 })
 
 test('invoice balance updates use optimistic version checks and serializable transactions', () => {
-  assert.match(accounting, /where: \{ id: sale.id, tenantId, version: sale.version \}/)
+  assert.match(accounting, /where: \{ id: sale.id, tenantId, isDeleted: false, version: sale.version \}/)
   assert.match(accounting, /version: \{ increment: 1 \}/)
   assert.equal((route.match(/runReceiptSerializableTransaction\(/g) || []).length, 3)
   assert.match(accounting, /client\.\$transaction\(work, \{ isolationLevel: 'Serializable' \}\)/)
