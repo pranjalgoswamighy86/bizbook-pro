@@ -564,7 +564,7 @@ async function getEwbAuthToken(config: TenantGspConfig): Promise<string> {
  * Validate a 12- or 14-digit EWB number.
  */
 export function isValidEwbNo(ewbNo: string): boolean {
-  return /^\d{12}$/.test(ewbNo.trim())
+  return /^(?:\d{12}|\d{14})$/.test(ewbNo.trim())
 }
 
 /**
