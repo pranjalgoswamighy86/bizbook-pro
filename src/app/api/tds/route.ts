@@ -52,10 +52,10 @@ export async function POST(req: NextRequest) {
           data: { ...input, tenantId: access.tenantId, createdBy: access.userId },
         })
         const journal = await postTdsJournal(tx, access.tenantId, access.userId, created)
-        await applyTdsSupplierSettlement(tx, access.tenantId, created.partyName, created.amount)
+        const creditorId = await applyTdsSupplierSettlement(tx, access.tenantId, created.partyName, created.amount)
         return tx.tDSRecord.update({
           where: { id: created.id },
-          data: { currentJournalEntryId: journal.id },
+          data: { currentJournalEntryId: journal.id, creditorId },
         })
       })
       return NextResponse.json({ record, journalEntryPosted: true })
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
         })
         if (!existing) throw new Error('TDS_NOT_FOUND')
         await reverseOriginalTdsJE(tx, access.tenantId, access.userId, existing.id)
-        await applyTdsSupplierSettlement(tx, access.tenantId, existing.partyName, existing.amount, true)
+        await applyTdsSupplierSettlement(tx, access.tenantId, existing.partyName, existing.amount, true, existing.creditorId)
         const changed = await tx.tDSRecord.updateMany({
           where: { id: existing.id, tenantId: access.tenantId, isDeleted: false, version: existing.version },
           data: { ...input, version: { increment: 1 } },
@@ -102,8 +102,8 @@ export async function POST(req: NextRequest) {
         const updated = await tx.tDSRecord.findFirst({ where: { id: existing.id, tenantId: access.tenantId, isDeleted: false } })
         if (!updated) throw new Error('TDS_NOT_FOUND')
         const journal = await postTdsJournal(tx, access.tenantId, access.userId, updated)
-        await applyTdsSupplierSettlement(tx, access.tenantId, updated.partyName, updated.amount)
-        return tx.tDSRecord.update({ where: { id: updated.id }, data: { currentJournalEntryId: journal.id } })
+        const creditorId = await applyTdsSupplierSettlement(tx, access.tenantId, updated.partyName, updated.amount)
+        return tx.tDSRecord.update({ where: { id: updated.id }, data: { currentJournalEntryId: journal.id, creditorId } })
       })
       return NextResponse.json({ record })
     }
@@ -134,7 +134,7 @@ export async function POST(req: NextRequest) {
     const conflicts = [
       'TDS_NOT_FOUND', 'TDS_CONFLICT', 'TDS_JOURNAL_AMBIGUOUS',
       'TDS_JOURNAL_MISSING', 'TDS_JOURNAL_ALREADY_REVERSED',
-      'TDS_CREDITOR_AMBIGUOUS', 'TDS_PARTY_LEDGER_AMBIGUOUS',
+      'TDS_CREDITOR_AMBIGUOUS', 'TDS_CREDITOR_NOT_FOUND', 'TDS_PARTY_LEDGER_AMBIGUOUS',
       'TDS_CREDITOR_BALANCE_CONFLICT', 'TDS_PARTY_BALANCE_CONFLICT', 'TDS_SUPPLIER_NOT_FOUND',
       'TDS_SUBLEDGER_CONFLICT', 'TDS_ACCOUNT_CONFIGURATION_INVALID',
     ]
