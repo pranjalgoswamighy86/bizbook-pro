@@ -28,7 +28,7 @@
  *   - Validity: 1 day per 200 km (min 1 day, max 30 days)
  *   - Cancellation: within validity period (not extendable after expiry)
  *   - Extension: can extend before expiry with new vehicle + distance
- *   - EWB number format: 12-digit numeric
+ *   - EWB number formats: 12-digit live and 14-digit EWB 2 transition numeric
  */
 
 import crypto from 'crypto'
