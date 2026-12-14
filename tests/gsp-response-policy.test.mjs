@@ -19,4 +19,6 @@ test('accepts current 12-digit and transition 14-digit EWB numbers', () => {
   assert.equal(isValidEwbNumber(' 12345678901234 '), true)
   assert.equal(isValidEwbNumber('12345'), false)
   assert.equal(isValidEwbNumber('12345678901A'), false)
+  assert.equal(isValidEwbNumber('1234567890123'), false)
+  assert.equal(isValidEwbNumber('123456789012345'), false)
 })
