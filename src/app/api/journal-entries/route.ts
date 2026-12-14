@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { startDate, endDate, search, sourceType, accountId } = body
-      const where: Record<string, unknown> = { tenantId }
+      const where: Record<string, unknown> = { tenantId: access.tenantId }
 
       if (startDate && endDate) {
         where.entryDate = { gte: new Date(startDate), lt: new Date(endDate) }
@@ -147,7 +147,7 @@ export async function POST(req: NextRequest) {
         include: { lines: { include: { account: true }, orderBy: { id: 'asc' as const } } }
       })
 
-      if (!entry || entry.tenantId !== tenantId) {
+      if (!entry || entry.tenantId !== access.tenantId) {
         return NextResponse.json({ error: 'Entry not found' }, { status: 404 })
       }
 
@@ -167,7 +167,7 @@ export async function POST(req: NextRequest) {
 
       const reversalResult = await db.$transaction(async (tx) => {
         const originalEntry = await tx.journalEntry.findFirst({
-          where: { id, tenantId },
+          where: { id, tenantId: access.tenantId },
           include: { lines: true },
         })
 
@@ -216,7 +216,7 @@ export async function POST(req: NextRequest) {
         // New reversals carry sourceId=original.id. Also recognize legacy
         // reversals (which had no sourceId) by matching their swapped lines.
         const existingBySource = await tx.journalEntry.findFirst({
-          where: { tenantId, sourceType: 'MANUAL', sourceId: originalEntry.id },
+          where: { tenantId: access.tenantId, sourceType: 'MANUAL', sourceId: originalEntry.id },
           include: { lines: true },
         })
         if (existingBySource) return { entry: existingBySource, alreadyReversed: true as const }
@@ -224,7 +224,7 @@ export async function POST(req: NextRequest) {
         const legacyReference = `REVERSAL-${originalEntry.reference || originalEntry.id.slice(0, 8)}`
         const possibleLegacyReversals = await tx.journalEntry.findMany({
           where: {
-            tenantId,
+            tenantId: access.tenantId,
             sourceType: 'MANUAL',
             reference: { in: [legacyReference, `REVERSAL-${originalEntry.id}`] },
           },
@@ -260,7 +260,7 @@ export async function POST(req: NextRequest) {
             sourceType: 'MANUAL',
             sourceId: originalEntry.id,
             isPosted: true,
-            tenantId,
+            tenantId: access.tenantId,
             createdBy: access.userId,
             lines: { create: reversalLines },
           },
