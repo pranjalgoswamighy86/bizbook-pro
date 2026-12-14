@@ -100,7 +100,8 @@ test('TDS posts balanced supplier settlement, scopes balances by tenant, and rev
       recordId = record.id
       const journal = await postTdsJournal(tx, tenantId, null, record)
       await tx.tDSRecord.update({ where: { id: record.id }, data: { currentJournalEntryId: journal.id } })
-      await applyTdsSupplierSettlement(tx, tenantId, record.partyName, record.amount)
+      const creditorId = await applyTdsSupplierSettlement(tx, tenantId, record.partyName, record.amount)
+      await tx.tDSRecord.update({ where: { id: record.id }, data: { creditorId } })
     })
 
     const persistedRecord = await prisma.tDSRecord.findUniqueOrThrow({ where: { id: recordId } })
