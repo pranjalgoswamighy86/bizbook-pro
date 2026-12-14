@@ -13,7 +13,7 @@ test('new inventory items initialize on-hand stock from opening stock', () => {
   assert.ok(createBlock.includes('const currentStock = hasCurrentStock ? Number(rawData.currentStock) : openingStock'))
   assert.ok(createBlock.includes('data.openingStock = openingStock'))
   assert.ok(createBlock.includes('data.currentStock = currentStock'))
-  assert.ok(createBlock.includes('data.value = currentStock *'))
+  assert.ok(createBlock.includes('data.value = roundTo2(currentStock * (Number(data.purchasePrice) || 0))'))
 })
 
 test('inventory API rejects contradictory opening and initial stock quantities', () => {
