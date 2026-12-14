@@ -136,21 +136,19 @@ if (fs.existsSync(prismaSrc)) {
 }
 
 // ------------------------------------------------------------
-// Step 4: Sync .env file
+// Step 4: Keep secrets out of the standalone build artifact
 // ------------------------------------------------------------
-console.log("[POSTBUILD] Syncing .env file...");
-const envSrc = path.join(PROJECT_ROOT, ".env");
-const envDest = path.join(STANDALONE_DIR, ".env");
-if (fs.existsSync(envSrc)) {
-  fs.copyFileSync(envSrc, envDest);
-  console.log("[POSTBUILD] ✅ .env file copied");
-} else {
-  // Create a minimal .env so server.js doesn't crash
-  fs.writeFileSync(envDest, `DATABASE_URL=file:${path.join(STANDALONE_DIR, "db/custom.db")}\n`);
-  console.log("[POSTBUILD] ⚠️  No .env found — created minimal .env");
+// Runtime configuration (DATABASE_URL, encryption keys, API credentials,
+// etc.) must be injected by the deployment platform. Never copy a developer
+// .env file into the distributable build or invent a SQLite fallback.
+console.log("[POSTBUILD] Removing environment files from standalone output...");
+for (const entry of fs.readdirSync(STANDALONE_DIR)) {
+  if (/^\.env(?:\.|$)/i.test(entry)) {
+    rmRecursive(path.join(STANDALONE_DIR, entry));
+    console.log(`[POSTBUILD] Removed environment file: ${entry}`);
+  }
 }
 
-// ------------------------------------------------------------
 // Step 4b: Copy .z-ai-config (v4.127 — AI Smart Import needs this!)
 // ------------------------------------------------------------
 console.log("[POSTBUILD] Syncing .z-ai-config...");
@@ -164,18 +162,17 @@ if (fs.existsSync(zaiConfigSrc)) {
 }
 
 // ------------------------------------------------------------
-// Step 5: Copy database
+// Step 5: Exclude local database files from the standalone artifact
 // ------------------------------------------------------------
-console.log("[POSTBUILD] Copying database...");
-const dbSrc = path.join(PROJECT_ROOT, "db", "custom.db");
-const dbDestDir = path.join(STANDALONE_DIR, "db");
-if (fs.existsSync(dbSrc)) {
-  ensureDir(dbDestDir);
-  fs.copyFileSync(dbSrc, path.join(dbDestDir, "custom.db"));
-  console.log("[POSTBUILD] ✅ Database copied");
+// Production uses PostgreSQL through the runtime DATABASE_URL. A developer
+// SQLite file must never be packaged or shipped as a stale/alternate database.
+console.log("[POSTBUILD] Excluding local database files...");
+const localDbArtifact = path.join(STANDALONE_DIR, "db", "custom.db");
+if (fs.existsSync(localDbArtifact)) {
+  fs.rmSync(localDbArtifact, { force: true });
+  console.log("[POSTBUILD] Removed local SQLite database from standalone output");
 }
 
-// ------------------------------------------------------------
 // Step 6: Create runtime directories
 // ------------------------------------------------------------
 console.log("[POSTBUILD] Creating runtime directories...");
@@ -306,8 +303,6 @@ const criticalFiles = [
 
 // These are checked but NOT required (won't fail the build if missing)
 const optionalFiles = [
-  path.join(STANDALONE_DIR, ".env"),
-  path.join(STANDALONE_DIR, "db", "custom.db"),
   path.join(STANDALONE_DIR, "node_modules", ".prisma", "client"),
 ];
 
