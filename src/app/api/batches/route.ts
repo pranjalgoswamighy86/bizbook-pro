@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { search, expiryStatus, productId } = body
-      const where: Record<string, unknown> = { tenantId, isActive: true }
+      const where: Record<string, unknown> = { tenantId: access.tenantId, isActive: true }
 
       if (productId) where.inventoryItemId = productId
       if (search) {
@@ -142,27 +142,33 @@ export async function POST(req: NextRequest) {
 
 
     if (action === 'update') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
       const { id, data } = body
-      // v6.30.3: SECURITY FIX — verify the batch belongs to this tenant
-      // before updating. Was: db.batch.update({ where: { id } }) with no
-      // tenant check → cross-tenant mutation hole. Also fixes the
-      // audit-log actor: was taken from body (forgeable) now from auth.
-      const existing = await db.batch.findFirst({
-        where: { id, tenantId: access.tenantId, isActive: true },
-        select: { id: true },
-      })
-      if (!existing) {
-        return NextResponse.json({ error: 'Batch not found' }, { status: 404 })
+      if (typeof id !== 'string' || !id.trim() || !data || typeof data !== 'object' || Array.isArray(data)) {
+        return NextResponse.json({ error: 'Valid batch ID and update data are required.' }, { status: 400 })
       }
+
       const updateData: Record<string, unknown> = {}
-      if (data.batchNumber !== undefined) updateData.batchNumber = data.batchNumber
-      if (data.manufacturingDate !== undefined) updateData.manufacturingDate = data.manufacturingDate ? new Date(data.manufacturingDate) : null
-      if (data.expiryDate !== undefined) updateData.expiryDate = data.expiryDate ? new Date(data.expiryDate) : null
+      if (data.batchNumber !== undefined) {
+        if (typeof data.batchNumber !== 'string' || !data.batchNumber.trim()) {
+          return NextResponse.json({ error: 'Batch number is required.' }, { status: 422 })
+        }
+        updateData.batchNumber = data.batchNumber.trim()
+      }
+      const parseOptionalDate = (value: unknown, field: string): Date | null => {
+        if (value === null || value === '') return null
+        const parsed = new Date(value as string | number)
+        if (Number.isNaN(parsed.getTime())) throw new Error(`BATCH_INVALID_${field.toUpperCase()}`)
+        return parsed
+      }
+      try {
+        if (data.manufacturingDate !== undefined) updateData.manufacturingDate = parseOptionalDate(data.manufacturingDate, 'manufacturingDate')
+        if (data.expiryDate !== undefined) updateData.expiryDate = parseOptionalDate(data.expiryDate, 'expiryDate')
+      } catch {
+        return NextResponse.json({ error: 'Batch dates must be valid dates.' }, { status: 422 })
+      }
       if (data.quantity !== undefined) {
         const quantity = Number(data.quantity)
         if (!Number.isFinite(quantity) || quantity < 0) {
@@ -170,66 +176,100 @@ export async function POST(req: NextRequest) {
         }
         updateData.quantity = quantity
       }
-      if (data.supplier !== undefined) updateData.supplier = data.supplier
-      if (data.notes !== undefined) updateData.notes = data.notes
-      if (data.isActive !== undefined) updateData.isActive = data.isActive
+      if (data.supplier !== undefined) {
+        if (data.supplier !== null && typeof data.supplier !== 'string') return NextResponse.json({ error: 'Supplier must be text.' }, { status: 422 })
+        updateData.supplier = typeof data.supplier === 'string' ? data.supplier.trim() || null : null
+      }
+      if (data.notes !== undefined) {
+        if (data.notes !== null && typeof data.notes !== 'string') return NextResponse.json({ error: 'Notes must be text.' }, { status: 422 })
+        updateData.notes = typeof data.notes === 'string' ? data.notes.trim() || null : null
+      }
+      if (data.isActive !== undefined) {
+        if (typeof data.isActive !== 'boolean') return NextResponse.json({ error: 'Active status must be boolean.' }, { status: 422 })
+        updateData.isActive = data.isActive
+      }
+      if (Object.keys(updateData).length === 0) return NextResponse.json({ error: 'No valid batch fields were provided.' }, { status: 400 })
 
-      const batch = await db.batch.update({
-        where: { id },
-        data: updateData,
-        include: { inventoryItem: { select: { name: true } } },
-      })
+      const batch = await db.$transaction(async (tx) => {
+        const existing = await tx.batch.findFirst({
+          where: { id, tenantId: access.tenantId, isActive: true },
+          select: { id: true, manufacturingDate: true, expiryDate: true },
+        })
+        if (!existing) throw new Error('BATCH_NOT_FOUND')
 
-      // Audit log
-      await db.auditLog.create({
-        data: {
-          tenantId: access.tenantId, // v6.30.3: use access.tenantId (auth-verified)
-          userId: access.userId, // v6.30.3: from auth context, not body (forgeable)
-          userName: access.user.name,
-          action: 'UPDATE',
-          entityType: 'Batch',
-          entityId: id,
-          entityName: `${batch.inventoryItem.name} - ${batch.batchNumber}`,
-          changes: JSON.stringify(data),
-        },
-      })
+        const manufacturingDate = Object.prototype.hasOwnProperty.call(updateData, 'manufacturingDate')
+          ? updateData.manufacturingDate as Date | null
+          : existing.manufacturingDate
+        const expiryDate = Object.prototype.hasOwnProperty.call(updateData, 'expiryDate')
+          ? updateData.expiryDate as Date | null
+          : existing.expiryDate
+        if (manufacturingDate && expiryDate && expiryDate < manufacturingDate) throw new Error('BATCH_EXPIRY_BEFORE_MANUFACTURE')
+
+        // Conditional tenant-scoped mutation closes the lookup/update TOCTOU gap.
+        const changed = await tx.batch.updateMany({
+          where: { id, tenantId: access.tenantId, isActive: true },
+          data: updateData,
+        })
+        if (changed.count !== 1) throw new Error('BATCH_NOT_FOUND')
+
+        const updated = await tx.batch.findFirst({
+          where: { id, tenantId: access.tenantId },
+          include: { inventoryItem: { select: { name: true } } },
+        })
+        if (!updated) throw new Error('BATCH_NOT_FOUND')
+
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user.name,
+            action: 'UPDATE',
+            entityType: 'Batch',
+            entityId: id,
+            entityName: `${updated.inventoryItem.name} - ${updated.batchNumber}`,
+            changes: JSON.stringify(updateData),
+          },
+        })
+        return updated
+      }, { isolationLevel: 'Serializable' })
 
       return NextResponse.json({ batch })
     }
 
     if (action === 'delete') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
       const { id } = body
-      // v6.30.3: SECURITY FIX — same tenant-ownership check as update.
-      const existing = await db.batch.findFirst({
-        where: { id, tenantId: access.tenantId, isActive: true },
-        select: { id: true },
-      })
-      if (!existing) {
-        return NextResponse.json({ error: 'Batch not found' }, { status: 404 })
+      if (typeof id !== 'string' || !id.trim()) {
+        return NextResponse.json({ error: 'Valid batch ID is required.' }, { status: 400 })
       }
-      const batch = await db.batch.update({
-        where: { id },
-        data: { isActive: false },
-        include: { inventoryItem: { select: { name: true } } },
-      })
 
-      // Audit log
-      await db.auditLog.create({
-        data: {
-          tenantId: access.tenantId,
-          userId: access.userId,
-          userName: access.user.name,
-          action: 'DELETE',
-          entityType: 'Batch',
-          entityId: id,
-          entityName: `${batch.inventoryItem.name} - ${batch.batchNumber}`,
-        },
-      })
+      await db.$transaction(async (tx) => {
+        const archived = await tx.batch.updateMany({
+          where: { id, tenantId: access.tenantId, isActive: true },
+          data: { isActive: false },
+        })
+        if (archived.count !== 1) throw new Error('BATCH_NOT_FOUND')
+
+        const batch = await tx.batch.findFirst({
+          where: { id, tenantId: access.tenantId },
+          include: { inventoryItem: { select: { name: true } } },
+        })
+        if (!batch) throw new Error('BATCH_NOT_FOUND')
+
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user.name,
+            action: 'DELETE',
+            entityType: 'Batch',
+            entityId: id,
+            entityName: `${batch.inventoryItem.name} - ${batch.batchNumber}`,
+          },
+        })
+      }, { isolationLevel: 'Serializable' })
 
       return NextResponse.json({ success: true })
     }
@@ -248,8 +288,17 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ error: 'Invalid action. Use: list, create, update, delete, inventory-items' }, { status: 400 })
-  } catch (error) {
+  } catch (error: any) {
     console.error('Batch error:', error)
+    if (error?.message === 'BATCH_NOT_FOUND') {
+      return NextResponse.json({ error: 'Batch not found or already changed.' }, { status: 404 })
+    }
+    if (error?.message === 'BATCH_EXPIRY_BEFORE_MANUFACTURE') {
+      return NextResponse.json({ error: 'Expiry date cannot be before the manufacturing date.' }, { status: 422 })
+    }
+    if (error?.code === 'P2034') {
+      return NextResponse.json({ error: 'The batch changed during this operation. Reload and try again.' }, { status: 409 })
+    }
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

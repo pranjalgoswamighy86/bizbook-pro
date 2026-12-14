@@ -70,3 +70,22 @@ test('legacy journal auto-post writes are disabled', () => {
   assert.match(journal, /LEGACY_AUTO_POST_DISABLED/)
   assert.match(journal, /status: 410/)
 })
+
+test('batch update and delete mutations remain tenant-scoped and atomic with audit logs', () => {
+  const updateStart = batches.indexOf("if (action === 'update')");
+  const deleteStart = batches.indexOf("if (action === 'delete')", updateStart);
+  const dropdownStart = batches.indexOf("if (action === 'inventory-items')", deleteStart);
+  const updateBlock = batches.slice(updateStart, deleteStart);
+  const deleteBlock = batches.slice(deleteStart, dropdownStart);
+
+  assert.match(updateBlock, /tx\.batch\.updateMany\([\s\S]*?where: \{ id, tenantId: access\.tenantId, isActive: true \}/);
+  assert.match(updateBlock, /isolationLevel: 'Serializable'/);
+  assert.match(updateBlock, /tx\.auditLog\.create/);
+  assert.match(updateBlock, /BATCH_EXPIRY_BEFORE_MANUFACTURE/);
+  assert.doesNotMatch(updateBlock, /db\.batch\.update\(\{\s*where: \{ id \}/);
+
+  assert.match(deleteBlock, /tx\.batch\.updateMany\([\s\S]*?where: \{ id, tenantId: access\.tenantId, isActive: true \}/);
+  assert.match(deleteBlock, /isolationLevel: 'Serializable'/);
+  assert.match(deleteBlock, /tx\.auditLog\.create/);
+  assert.doesNotMatch(deleteBlock, /db\.batch\.update\(\{\s*where: \{ id \}/);
+});
