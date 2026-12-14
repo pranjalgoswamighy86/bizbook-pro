@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
-      const { entryDate, reference, description, lines, sourceType, sourceId, createdBy } = body
+      const { entryDate, reference, description, lines, sourceType, sourceId } = body
 
       // Manual-entry clients cannot label arbitrary journals as a source-owned
       // transaction or opening-balance entry.
@@ -32,19 +32,29 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Entry date, description, and at least 2 lines are required' }, { status: 400 })
       }
 
-      // Validate double-entry: sum of debits must equal sum of credits
-      const totalDebits = lines.reduce((s: number, l: { debit?: number }) => s + (l.debit || 0), 0)
-      const totalCredits = lines.reduce((s: number, l: { credit?: number }) => s + (l.credit || 0), 0)
-      const tolerance = 0.01
-      if (Math.abs(totalDebits - totalCredits) > tolerance) {
+      const normalizedLines = lines.map((line: any) => ({
+        accountId: typeof line?.accountId === 'string' ? line.accountId.trim() : '',
+        debit: line?.debit === undefined || line?.debit === null || line?.debit === '' ? 0 : Number(line.debit),
+        credit: line?.credit === undefined || line?.credit === null || line?.credit === '' ? 0 : Number(line.credit),
+        description: typeof line?.description === 'string' ? line.description.trim() : null,
+      }))
+      try {
+        assertJEBalance(normalizedLines, 'Manual journal entry')
+      } catch (error) {
         return NextResponse.json({
-          error: `Double-entry violation: Debits (${totalDebits.toFixed(2)}) must equal Credits (${totalCredits.toFixed(2)})`
+          error: error instanceof Error ? error.message : 'Journal entry must have exactly balanced debit and credit amounts.',
+          code: 'JOURNAL_ENTRY_INVALID_BALANCE',
         }, { status: 400 })
       }
 
+      const parsedEntryDate = new Date(entryDate)
+      if (Number.isNaN(parsedEntryDate.getTime())) {
+        return NextResponse.json({ error: 'Entry date must be a valid date.' }, { status: 400 })
+      }
+
       // Validate all account IDs exist
-      const accountIds = lines.map((l: { accountId: string }) => l.accountId)
-      const accounts = await db.account.findMany({ where: { id: { in: accountIds }, tenantId } })
+      const accountIds = [...new Set(normalizedLines.map((l: { accountId: string }) => l.accountId))]
+      const accounts = await db.account.findMany({ where: { id: { in: accountIds }, tenantId: access.tenantId } })
       if (accounts.length !== accountIds.length) {
         const foundIds = new Set(accounts.map(a => a.id))
         const missing = accountIds.filter((id: string) => !foundIds.has(id))
@@ -61,19 +71,19 @@ export async function POST(req: NextRequest) {
 
       const entry = await db.journalEntry.create({
         data: {
-          entryDate: new Date(entryDate),
+          entryDate: parsedEntryDate,
           reference: reference || null,
           description,
           sourceType: 'MANUAL',
           sourceId: null,
           isPosted: true,
-          tenantId,
-          createdBy: createdBy || null,
+          tenantId: access.tenantId,
+          createdBy: access.userId,
           lines: {
-            create: lines.map((l: { accountId: string; debit?: number; credit?: number; description?: string }) => ({
+            create: normalizedLines.map((l: { accountId: string; debit: number; credit: number; description?: string | null }) => ({
               accountId: l.accountId,
-              debit: l.debit || 0,
-              credit: l.credit || 0,
+              debit: l.debit,
+              credit: l.credit,
               description: l.description || null,
             }))
           }
@@ -91,7 +101,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { startDate, endDate, search, sourceType, accountId } = body
-      const where: Record<string, unknown> = { tenantId }
+      const where: Record<string, unknown> = { tenantId: access.tenantId }
 
       if (startDate && endDate) {
         where.entryDate = { gte: new Date(startDate), lt: new Date(endDate) }
@@ -137,7 +147,7 @@ export async function POST(req: NextRequest) {
         include: { lines: { include: { account: true }, orderBy: { id: 'asc' as const } } }
       })
 
-      if (!entry || entry.tenantId !== tenantId) {
+      if (!entry || entry.tenantId !== access.tenantId) {
         return NextResponse.json({ error: 'Entry not found' }, { status: 404 })
       }
 
@@ -157,7 +167,7 @@ export async function POST(req: NextRequest) {
 
       const reversalResult = await db.$transaction(async (tx) => {
         const originalEntry = await tx.journalEntry.findFirst({
-          where: { id, tenantId },
+          where: { id, tenantId: access.tenantId },
           include: { lines: true },
         })
 
@@ -172,7 +182,7 @@ export async function POST(req: NextRequest) {
         }
         if (originalEntry.sourceType === 'MANUAL' && originalEntry.sourceId) {
           const reversedSource = await tx.journalEntry.findFirst({
-            where: { id: originalEntry.sourceId, tenantId },
+            where: { id: originalEntry.sourceId, tenantId: access.tenantId },
             select: { sourceType: true },
           })
           if (reversedSource?.sourceType === 'OPENING_BALANCE') {
@@ -206,7 +216,7 @@ export async function POST(req: NextRequest) {
         // New reversals carry sourceId=original.id. Also recognize legacy
         // reversals (which had no sourceId) by matching their swapped lines.
         const existingBySource = await tx.journalEntry.findFirst({
-          where: { tenantId, sourceType: 'MANUAL', sourceId: originalEntry.id },
+          where: { tenantId: access.tenantId, sourceType: 'MANUAL', sourceId: originalEntry.id },
           include: { lines: true },
         })
         if (existingBySource) return { entry: existingBySource, alreadyReversed: true as const }
@@ -214,7 +224,7 @@ export async function POST(req: NextRequest) {
         const legacyReference = `REVERSAL-${originalEntry.reference || originalEntry.id.slice(0, 8)}`
         const possibleLegacyReversals = await tx.journalEntry.findMany({
           where: {
-            tenantId,
+            tenantId: access.tenantId,
             sourceType: 'MANUAL',
             reference: { in: [legacyReference, `REVERSAL-${originalEntry.id}`] },
           },
@@ -250,7 +260,7 @@ export async function POST(req: NextRequest) {
             sourceType: 'MANUAL',
             sourceId: originalEntry.id,
             isPosted: true,
-            tenantId,
+            tenantId: access.tenantId,
             createdBy: access.userId,
             lines: { create: reversalLines },
           },
