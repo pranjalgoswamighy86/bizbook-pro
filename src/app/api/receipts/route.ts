@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2 } from '@/lib/gst-utils'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
-import { resolveReceiptSale, postReceiptJE, guardLegacyUnlinkedReceiptEdit, reverseOriginalReceiptJE, applyReceiptToDebtorAndSale } from '@/lib/receipt-accounting'
+import { resolveReceiptSale, postReceiptJE, guardLegacyUnlinkedReceiptEdit, reverseOriginalReceiptJE, applyReceiptToDebtorAndSale, runReceiptSerializableTransaction } from '@/lib/receipt-accounting'
 
 export async function POST(req: NextRequest) {
   try {
@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Date, customer, and a positive receipt amount are required.' }, { status: 400 })
       }
 
-      const receipt = await db.$transaction(async (tx) => {
+      const receipt = await runReceiptSerializableTransaction(db, async (tx) => {
         await resolveReceiptSale(tx, access.tenantId, data.partyName, data.amount, data.invoiceRef)
         const created = await tx.receipt.create({ data: {
           date: data.date, partyName: String(data.partyName).trim(), amount: data.amount,
@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
         await postReceiptJE(tx, access.tenantId, access.userId, created, created.amount, created.paymentMode, created.date)
         await applyReceiptToDebtorAndSale(tx, access.tenantId, created.partyName, created.amount, created.invoiceRef, false)
         return created
-      }, { isolationLevel: 'Serializable' })
+      })
       return NextResponse.json({ receipt })
     }
 
@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
       if (data.partyName !== undefined) data.partyName = String(data.partyName).trim()
       if (data.invoiceRef !== undefined) data.invoiceRef = String(data.invoiceRef || '').trim() || null
 
-      const receipt = await db.$transaction(async (tx) => {
+      const receipt = await runReceiptSerializableTransaction(db, async (tx) => {
         const existing = await tx.receipt.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
         if (!existing) throw new Error('RECEIPT_NOT_FOUND')
         await guardLegacyUnlinkedReceiptEdit(tx, access.tenantId, existing)
@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
         await postReceiptJE(tx, access.tenantId, access.userId, updated, updated.amount, updated.paymentMode, updated.date)
         await applyReceiptToDebtorAndSale(tx, access.tenantId, updated.partyName, updated.amount, updated.invoiceRef, false)
         return updated
-      }, { isolationLevel: 'Serializable' })
+      })
       return NextResponse.json({ receipt })
     }
 
@@ -83,7 +83,7 @@ export async function POST(req: NextRequest) {
 
       const { id } = body
       if (typeof id !== 'string' || !id.trim()) return NextResponse.json({ error: 'Valid record ID required' }, { status: 400 })
-      await db.$transaction(async (tx) => {
+      await runReceiptSerializableTransaction(db, async (tx) => {
         const existing = await tx.receipt.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
         if (!existing) throw new Error('RECEIPT_NOT_FOUND')
         await guardLegacyUnlinkedReceiptEdit(tx, access.tenantId, existing)
@@ -94,7 +94,7 @@ export async function POST(req: NextRequest) {
           data: { isDeleted: true, deletedAt: new Date(), version: { increment: 1 } },
         })
         if (archived.count !== 1) throw new Error('RECEIPT_NOT_FOUND')
-      }, { isolationLevel: 'Serializable' })
+      })
       return NextResponse.json({ success: true })
     }
 
