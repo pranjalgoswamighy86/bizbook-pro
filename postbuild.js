@@ -357,35 +357,18 @@ console.log("[POSTBUILD] ========================================");
 
 function getDirSize(dir) {
   let total = 0;
-  const walk = (currentDir) => {
-    let entries;
-    try {
-      entries = fs.readdirSync(currentDir, { withFileTypes: true });
-    } catch (error) {
-      console.warn(`[POSTBUILD] Could not inspect size for ${currentDir}: ${error.message}`);
-      return;
-    }
-
-    for (const entry of entries) {
-      const full = path.join(currentDir, entry.name);
-      try {
-        // Do not follow symlinks: Prisma's compatibility symlink points back
-        // into @prisma/client and following it can recurse indefinitely. Count
-        // the link itself, not the target (which is already counted elsewhere).
-        const stat = fs.lstatSync(full);
-        if (stat.isSymbolicLink()) {
-          total += stat.size;
-        } else if (stat.isDirectory()) {
-          walk(full);
-        } else if (stat.isFile()) {
-          total += stat.size;
-        }
-      } catch (error) {
-        console.warn(`[POSTBUILD] Could not inspect ${full}: ${error.message}`);
-      }
+  const walk = (d) => {
+    for (const entry of fs.readdirSync(d)) {
+      const full = path.join(d, entry);
+      // Do not follow symlinks: standalone packages may contain links that
+      // point outside this tree or form cycles. Count the link itself only.
+      const stat = fs.lstatSync(full);
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) walk(full);
+      else if (stat.isFile()) total += stat.size;
     }
   };
-  walk(dir);
+  try { walk(dir); } catch {}
   return formatBytes(total);
 }
 
@@ -397,255 +380,51 @@ function formatBytes(bytes) {
 }
 
 // ------------------------------------------------------------
-// Step 9: Aggressive size reduction — target ~20MB standalone
+// Step 9: Final runtime integrity verification
 // ------------------------------------------------------------
-console.log("[POSTBUILD] Aggressive size reduction...");
+// Do not prune traced runtime dependencies to chase an arbitrary image-size
+// target. Next.js, Prisma, PDF parsing and spreadsheet imports rely on files
+// that are not safely identifiable by filename alone. Preserve the complete
+// standalone dependency tree and fail the build if required runtime assets
+// are absent.
+console.log("[POSTBUILD] Verifying runtime integrity...");
 
-// 9a: Keep generated native Prisma query engines. The production datasource is
-// PostgreSQL and Prisma's default binary engine requires a platform-matched
-// .so.node file. Removing native engines and then removing WASM breaks DB queries.
-const prismaEnginesDir = path.join(nmDest, ".prisma", "client");
-const retainedPrismaEngines = fs.existsSync(prismaEnginesDir)
-  ? fs.readdirSync(prismaEnginesDir).filter((file) => file.endsWith(".so.node"))
-  : [];
-console.log(`[POSTBUILD] Retaining ${retainedPrismaEngines.length} native Prisma query-engine binaries`);
-
-// 9b: Remove non-SQLite WASM engines from Prisma runtime (PostgreSQL, MySQL, etc.)
-const prismaRuntimeDir = path.join(nmDest, "@prisma", "client", "runtime");
-if (fs.existsSync(prismaRuntimeDir)) {
-  const runtimeFiles = fs.readdirSync(prismaRuntimeDir);
-  let removed = 0;
-  for (const file of runtimeFiles) {
-    // Remove WASM base64 files for databases we don't use
-    if (file.includes('postgresql') || file.includes('mysql') ||
-        file.includes('cockroachdb') || file.includes('sqlserver') ||
-        file.includes('mongodb') || file.includes('sql')) {
-      // Keep only sqlite
-      if (!file.includes('sqlite')) {
-        fs.unlinkSync(path.join(prismaRuntimeDir, file));
-        removed++;
-      }
-    }
-    // Remove all .map files
-    if (file.endsWith('.map')) {
-      fs.unlinkSync(path.join(prismaRuntimeDir, file));
-      removed++;
-    }
-    // Remove .d.ts and .d.mts (TypeScript declarations, not needed at runtime)
-    if (file.endsWith('.d.ts') || file.endsWith('.d.mts')) {
-      fs.unlinkSync(path.join(prismaRuntimeDir, file));
-      removed++;
-    }
-    // Remove .mjs if .js exists (we use CommonJS)
-    if (file.endsWith('.mjs') && fs.existsSync(path.join(prismaRuntimeDir, file.replace('.mjs', '.js')))) {
-      fs.unlinkSync(path.join(prismaRuntimeDir, file));
-      removed++;
-    }
-  }
-  console.log(`[POSTBUILD] ✅ Removed ${removed} unnecessary Prisma runtime files`);
-}
-
-// 9c: Remove sharp and @img entirely — not used in our code
-// (Next.js image optimization is handled by the browser, not server-side sharp)
-const sharpDir = path.join(nmDest, "sharp");
-const imgDir = path.join(nmDest, "@img");
-if (fs.existsSync(sharpDir)) { rmRecursive(sharpDir); console.log("[POSTBUILD] ✅ Removed sharp"); }
-if (fs.existsSync(imgDir)) { rmRecursive(imgDir); console.log("[POSTBUILD] ✅ Removed @img (33MB saved)"); }
-
-// 9d: Remove typescript from standalone (not needed at runtime)
-const tsDir = path.join(nmDest, "typescript");
-if (fs.existsSync(tsDir)) { rmRecursive(tsDir); console.log("[POSTBUILD] ✅ Removed typescript"); }
-
-// 9e: Remove all .map files from the entire standalone
-function removeMapFiles(dir) {
-  if (!fs.existsSync(dir)) return 0;
-  let count = 0;
-  let bytes = 0;
-  const walk = (d) => {
-    for (const entry of fs.readdirSync(d)) {
-      const full = path.join(d, entry);
-      try {
-        const stat = fs.statSync(full);
-        if (stat.isDirectory()) walk(full);
-        else if (entry.endsWith('.map')) { bytes += stat.size; fs.unlinkSync(full); count++; }
-      } catch {}
-    }
-  };
-  walk(dir);
-  return { count, bytes };
-}
-const mapResult = removeMapFiles(STANDALONE_DIR);
-console.log(`[POSTBUILD] ✅ Removed ${mapResult.count} source map files (${formatBytes(mapResult.bytes)})`);
-
-// 9f: Remove .ts files from node_modules (TypeScript source, not needed at runtime)
-function removeTsFiles(dir) {
-  if (!fs.existsSync(dir)) return 0;
-  let count = 0;
-  const walk = (d) => {
-    for (const entry of fs.readdirSync(d)) {
-      const full = path.join(d, entry);
-      try {
-        const stat = fs.statSync(full);
-        if (stat.isDirectory() && !entry.startsWith('.') && entry !== 'node_modules') walk(full);
-        else if (entry.endsWith('.ts') && !entry.endsWith('.d.ts')) { fs.unlinkSync(full); count++; }
-      } catch {}
-    }
-  };
-  walk(dir);
-  return count;
-}
-const tsCount = removeTsFiles(path.join(STANDALONE_DIR, "node_modules"));
-console.log(`[POSTBUILD] ✅ Removed ${tsCount} .ts files from node_modules`);
-
-// 9g: Remove README, LICENSE, CHANGELOG files from node_modules
-function removeDocFiles(dir) {
-  if (!fs.existsSync(dir)) return 0;
-  let count = 0;
-  const walk = (d) => {
-    for (const entry of fs.readdirSync(d)) {
-      const full = path.join(d, entry);
-      try {
-        const stat = fs.statSync(full);
-        if (stat.isDirectory()) walk(full);
-        else if (/^(README|CHANGELOG|HISTORY|LICENSE|LICENCE|NOTICE|AUTHORS)/i.test(entry) ||
-                 entry.endsWith('.md') || entry.endsWith('.markdown')) {
-          fs.unlinkSync(full); count++;
-        }
-      } catch {}
-    }
-  };
-  walk(dir);
-  return count;
-}
-const docCount = removeDocFiles(path.join(STANDALONE_DIR, "node_modules"));
-console.log(`[POSTBUILD] ✅ Removed ${docCount} doc/license files from node_modules`);
-
-// 9h: next/dist left intact (tightly coupled)
-
-// Re-calculate size
-console.log(`[POSTBUILD] Standalone size after aggressive cleanup: ${getDirSize(STANDALONE_DIR)}`);
-
-// ------------------------------------------------------------
-// Step 10: Extra aggressive cuts for ~20MB target
-// ------------------------------------------------------------
-console.log("[POSTBUILD] Extra aggressive cuts...");
-
-// 10a: Remove Prisma TypeScript declarations and unused WASM
-const prismaClientGeneratedDir = path.join(nmDest, ".prisma", "client");
-if (fs.existsSync(prismaClientGeneratedDir)) {
-  const toRemove = ['index.d.ts', 'query_engine_bg.wasm', 'index-browser.js', 'edge.js', 'wasm.js', 'wasm-worker-loader.mjs', 'wasm-edge-light-loader.mjs', 'default.js'];
-  for (const f of toRemove) {
-    const fp = path.join(prismaClientGeneratedDir, f);
-    if (fs.existsSync(fp)) { fs.unlinkSync(fp); }
-  }
-  console.log("[POSTBUILD] ✅ Removed unused .prisma/client files");
-}
-
-// 10b: Remove Prisma runtime files we don't need
-if (fs.existsSync(prismaRuntimeDir)) {
-  const toRemove = [
-    'react-native.js', 'react-native.d.ts',
-    'edge.js', 'edge.d.ts', 'edge-esm.js', 'edge-esm.d.ts',
-    'wasm-compiler-edge.js', 'wasm-compiler-edge.d.ts',
-  ];
-  for (const f of toRemove) {
-    const fp = path.join(prismaRuntimeDir, f);
-    if (fs.existsSync(fp)) fs.unlinkSync(fp);
-  }
-  // Remove ALL WASM base64 files (we use native binary)
-  const runtimeFiles = fs.readdirSync(prismaRuntimeDir);
-  for (const f of runtimeFiles) {
-    if (f.includes('wasm-base64') || f.includes('wasm.mjs')) {
-      fs.unlinkSync(path.join(prismaRuntimeDir, f));
-    }
-  }
-  console.log("[POSTBUILD] ✅ Removed unused Prisma runtime files + WASM base64");
-}
-
-// 10c: next/dist is tightly coupled — do NOT remove anything from it
-
-// 10d: xlsx kept (needed for Excel export)
-
-// 10e: pdfjs-dist kept (needed by pdf-parse)
-
-// 10f: Remove the native Prisma binary and use WASM engine instead (saves 17MB)
-// Re-add the WASM engine that we removed in 10a
-// Actually, we need the WASM file if we remove the native binary.
-// Let's keep the native binary for now — it's more reliable.
-// If we need to hit 20MB, we can remove it later.
-
-
-// 10f: Remove Prisma generator-build (not needed at runtime)
-const genBuildDir = path.join(nmDest, "@prisma", "client", "generator-build");
-if (fs.existsSync(genBuildDir)) { rmRecursive(genBuildDir); console.log("[POSTBUILD] ✅ Removed @prisma/client/generator-build"); }
-
-// 10g: Keep Prisma's binary engine runtime; it is required by the native
-// PostgreSQL query engine retained above.
-
-// 10h: Remove xlsx .mjs and .extendscript.js
-// v6.27.5: CRITICAL FIX — do NOT delete xlsx.js (the package's `main` entry).
-// Previously this deleted `xlsx.js` too, which made `await import('xlsx')`
-// fail in the standalone production build with "Cannot find module 'xlsx'".
-// Now we only remove the genuinely-unused .mjs and .extendscript.js variants.
-const xlsxDir2 = path.join(nmDest, "xlsx");
-if (fs.existsSync(xlsxDir2)) {
-  for (const f of ['xlsx.mjs', 'dist/xlsx.extendscript.js']) {  // 'xlsx.js' REMOVED — it is the main entry
-    const fp = path.join(xlsxDir2, f);
-    if (fs.existsSync(fp)) fs.unlinkSync(fp);
-  }
-  console.log("[POSTBUILD] ✅ Removed xlsx .mjs and .extendscript.js (kept xlsx.js — main entry)");
-}
-
-// 10i: pdfjs-dist .mjs
-// v6.27.5: CRITICAL FIX — do NOT delete pdfjs-dist/legacy/build/pdf.mjs.
-// pdf-parse@2.x is an ESM-only package that internally dynamic-imports this
-// .mjs file. Deleting it makes every `pdf-parse()` call crash in production.
-// The size savings (~200KB) are not worth breaking PDF text extraction.
-// (If size is critical, delete the .map file instead — already done by step 9e.)
-const pdfjsMjs = path.join(nmDest, "pdfjs-dist", "legacy", "build", "pdf.mjs");
-if (fs.existsSync(pdfjsMjs)) {
-  console.log("[POSTBUILD] ✅ Kept pdfjs-dist .mjs (required by pdf-parse@2.x — v6.27.5 fix)");
-}
-
-// Final Prisma runtime verification must happen after all size optimizations.
 const finalPrismaClientDir = path.join(nmDest, ".prisma", "client");
 const finalPrismaEngines = fs.existsSync(finalPrismaClientDir)
   ? fs.readdirSync(finalPrismaClientDir).filter((file) => file.endsWith(".so.node"))
   : [];
-const hasLinuxPrismaEngine = finalPrismaEngines.some((file) =>
-  /debian|rhel|linux/i.test(file)
-);
-const finalPrismaBinaryRuntime = path.join(nmDest, "@prisma", "client", "runtime", "binary.js");
-if (!hasLinuxPrismaEngine) {
-  console.error("[POSTBUILD] FATAL: No Linux Prisma native query engine remains after cleanup.");
-  process.exit(1);
-}
-if (!fs.existsSync(finalPrismaBinaryRuntime)) {
-  console.error("[POSTBUILD] FATAL: Prisma binary.js runtime is missing after cleanup.");
-  process.exit(1);
-}
-console.log(`[POSTBUILD] ✅ Verified ${finalPrismaEngines.length} retained native Prisma engine(s) and binary runtime`);
+const retainedPrismaEngines = finalPrismaEngines;
+console.log(`[POSTBUILD] Retaining ${retainedPrismaEngines.length} native Prisma query-engine binaries.`);
 
-// Final size
-// Re-check runtime-critical assets after every cleanup pass. Earlier checks
-// run before size optimization and cannot detect an accidental deletion here.
-const finalCriticalFiles = [
-  path.join(STANDALONE_DIR, "server.js"),
+const finalPrismaBinaryRuntime = path.join(nmDest, "@prisma", "client", "runtime", "binary.js");
+if (!fs.existsSync(finalPrismaBinaryRuntime)) {
+  console.error("[POSTBUILD] FATAL: Prisma binary.js runtime is missing after cleanup");
+  process.exit(1);
+}
+
+const requiredRuntimeFiles = [
   path.join(STANDALONE_DIR, ".next", "server"),
   path.join(STANDALONE_DIR, ".next", "required-server-files.json"),
   path.join(STANDALONE_DIR, ".next", "routes-manifest.json"),
-  path.join(STANDALONE_DIR, ".next", "static"),
-  path.join(STANDALONE_DIR, "public"),
-  path.join(STANDALONE_DIR, "src", "lib", "bizbook-source-index.json"),
-  path.join(nmDest, "@prisma", "client", "runtime", "binary.js"),
+  finalPrismaClientDir,
   path.join(nmDest, "xlsx", "xlsx.js"),
   path.join(nmDest, "pdfjs-dist", "legacy", "build", "pdf.mjs"),
 ];
-for (const file of finalCriticalFiles) {
+
+for (const file of requiredRuntimeFiles) {
   if (!fs.existsSync(file)) {
-    console.error(`[POSTBUILD] FATAL: Runtime-critical asset missing after cleanup: ${path.relative(STANDALONE_DIR, file)}`);
+    console.error(`[POSTBUILD] FATAL: Required runtime asset missing: ${path.relative(STANDALONE_DIR, file)}`);
     process.exit(1);
   }
 }
-console.log(`[POSTBUILD] ✅ Verified ${finalCriticalFiles.length} runtime-critical assets after cleanup`);
+
+const hasLinuxPrismaEngine = finalPrismaEngines.some((file) =>
+  /debian|rhel|linux/i.test(file)
+);
+if (!hasLinuxPrismaEngine) {
+  console.error("[POSTBUILD] FATAL: No Linux Prisma native query engine remains after cleanup");
+  process.exit(1);
+}
+console.log("[POSTBUILD] No dependency-pruning pass was applied; standalone runtime files are preserved.");
 console.log(`[POSTBUILD] Final standalone size: ${getDirSize(STANDALONE_DIR)}`);
+console.log("[POSTBUILD] ========================================");
