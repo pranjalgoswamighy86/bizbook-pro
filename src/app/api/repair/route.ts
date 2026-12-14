@@ -33,10 +33,13 @@ export async function POST(req: NextRequest) {
         })
         if (membershipUpdate.count !== 1) continue
 
-        await tx.user.updateMany({
+        const userUpdate = await tx.user.updateMany({
           where: { id: owner.userId, tenantId: access.tenantId },
           data: { role: 'MAIN_ADMIN' },
         })
+        if (userUpdate.count !== 1) {
+          throw new Error(`OWNER_USER_SCOPE_MISMATCH:${owner.userId}`)
+        }
         count += 1
         names.push(`${owner.user.email} in ${owner.tenant.name}`)
       }
