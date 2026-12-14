@@ -389,12 +389,24 @@ function formatBytes(bytes) {
 // are absent.
 console.log("[POSTBUILD] Verifying runtime integrity...");
 
+const finalPrismaClientDir = path.join(nmDest, ".prisma", "client");
+const finalPrismaEngines = fs.existsSync(finalPrismaClientDir)
+  ? fs.readdirSync(finalPrismaClientDir).filter((file) => file.endsWith(".so.node"))
+  : [];
+const retainedPrismaEngines = finalPrismaEngines;
+console.log(`[POSTBUILD] Retaining ${retainedPrismaEngines.length} native Prisma query-engine binaries.`);
+
+const finalPrismaBinaryRuntime = path.join(nmDest, "@prisma", "client", "runtime", "binary.js");
+if (!fs.existsSync(finalPrismaBinaryRuntime)) {
+  console.error("[POSTBUILD] FATAL: Prisma binary.js runtime is missing after cleanup");
+  process.exit(1);
+}
+
 const requiredRuntimeFiles = [
   path.join(STANDALONE_DIR, ".next", "server"),
   path.join(STANDALONE_DIR, ".next", "required-server-files.json"),
   path.join(STANDALONE_DIR, ".next", "routes-manifest.json"),
-  path.join(nmDest, ".prisma", "client"),
-  path.join(nmDest, "@prisma", "client", "runtime", "binary.js"),
+  finalPrismaClientDir,
   path.join(nmDest, "xlsx", "xlsx.js"),
   path.join(nmDest, "pdfjs-dist", "legacy", "build", "pdf.mjs"),
 ];
@@ -406,18 +418,13 @@ for (const file of requiredRuntimeFiles) {
   }
 }
 
-const finalPrismaClientDir = path.join(nmDest, ".prisma", "client");
-const finalPrismaEngines = fs.readdirSync(finalPrismaClientDir)
-  .filter((file) => file.endsWith(".so.node"));
 const hasLinuxPrismaEngine = finalPrismaEngines.some((file) =>
   /debian|rhel|linux/i.test(file)
 );
 if (!hasLinuxPrismaEngine) {
-  console.error("[POSTBUILD] FATAL: No Linux Prisma native query engine remains in standalone output.");
+  console.error("[POSTBUILD] FATAL: No Linux Prisma native query engine remains after cleanup");
   process.exit(1);
 }
-
-console.log(`[POSTBUILD] Verified ${finalPrismaEngines.length} Prisma native engine(s) and required runtime assets.`);
 console.log("[POSTBUILD] No dependency-pruning pass was applied; standalone runtime files are preserved.");
 console.log(`[POSTBUILD] Final standalone size: ${getDirSize(STANDALONE_DIR)}`);
 console.log("[POSTBUILD] ========================================");
