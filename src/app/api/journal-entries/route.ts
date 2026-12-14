@@ -182,7 +182,7 @@ export async function POST(req: NextRequest) {
         }
         if (originalEntry.sourceType === 'MANUAL' && originalEntry.sourceId) {
           const reversedSource = await tx.journalEntry.findFirst({
-            where: { id: originalEntry.sourceId, tenantId },
+            where: { id: originalEntry.sourceId, tenantId: access.tenantId },
             select: { sourceType: true },
           })
           if (reversedSource?.sourceType === 'OPENING_BALANCE') {
