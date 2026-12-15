@@ -1190,7 +1190,7 @@ export async function POST(req: NextRequest) {
         message.startsWith('PURCHASES_LEDGER_CONFLICT:') ||
         message.startsWith('PURCHASES_SUPPLIER_PARTY_')) {
       return NextResponse.json({
-        error: message.replace(/^[A-Z_]+:\\s*/, ''),
+        error: message.replace(/^[A-Z_]+:\s*/, ''),
         code: 'PURCHASES_LEDGER_CONFLICT',
       }, { status: 409 })
     }
