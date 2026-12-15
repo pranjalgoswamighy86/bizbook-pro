@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Sale ID required' }, { status: 400 })
       }
 
-      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId } })
+      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId, isDeleted: false } })
       if (!sale) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
       }
@@ -167,7 +167,7 @@ export async function POST(req: NextRequest) {
         const result = await generateEwbByIrn(sale.einvoiceIrn, transporter, await getEffectiveGspConfig(tenantId))
         if (result.mode === 'MANUAL') {
           await db.sale.update({
-            where: { id: saleId, tenantId },
+            where: { id: saleId, tenantId, isDeleted: false },
             data: {
               transporterId: transporter.transporterId || null,
               transporterName: transporter.transporterName || null,
@@ -191,7 +191,7 @@ export async function POST(req: NextRequest) {
         if (result.success) {
           // Persist EWB number on the sale
           const updated = await db.sale.update({
-            where: { id: saleId, tenantId },
+            where: { id: saleId, tenantId, isDeleted: false },
             data: {
               ewayBillNo: result.ewbNo,
               ewayBillDate: result.ewbDate,
@@ -300,7 +300,7 @@ export async function POST(req: NextRequest) {
 
       if (result.mode === 'MANUAL') {
         await db.sale.update({
-          where: { id: saleId, tenantId },
+          where: { id: saleId, tenantId, isDeleted: false },
           data: {
             transporterId: transporter.transporterId || null,
             transporterName: transporter.transporterName || null,
@@ -323,7 +323,7 @@ export async function POST(req: NextRequest) {
 
       if (result.success) {
         const updated = await db.sale.update({
-          where: { id: saleId, tenantId },
+          where: { id: saleId, tenantId, isDeleted: false },
           data: {
             ewayBillNo: result.ewbNo,
             ewayBillDate: result.ewbDate,
@@ -375,7 +375,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Sale ID required' }, { status: 400 })
       }
 
-      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId } })
+      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId, isDeleted: false } })
       if (!sale) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
       }
@@ -407,7 +407,7 @@ export async function POST(req: NextRequest) {
       }
 
       const updated = await db.sale.update({
-        where: { id: saleId, tenantId },
+        where: { id: saleId, tenantId, isDeleted: false },
         data: {
           ewayBillNo: ewbNo.trim(),
           ewayBillDate: ewbDate,
@@ -450,7 +450,7 @@ export async function POST(req: NextRequest) {
         }, { status: 400 })
       }
 
-      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId } })
+      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId, isDeleted: false } })
       if (!sale) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
       }
@@ -487,7 +487,7 @@ export async function POST(req: NextRequest) {
       }
 
       const updated = await db.sale.update({
-        where: { id: saleId, tenantId },
+        where: { id: saleId, tenantId, isDeleted: false },
         data: {
           ewayBillStatus: 'CANCELLED',
           ewayBillCanceledAt: new Date(),
@@ -517,7 +517,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Sale ID required' }, { status: 400 })
       }
 
-      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId } })
+      const sale = await db.sale.findFirst({ where: { id: saleId, tenantId, isDeleted: false } })
       if (!sale) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
       }
@@ -568,7 +568,7 @@ export async function POST(req: NextRequest) {
       }
 
       const updated = await db.sale.update({
-        where: { id: saleId, tenantId },
+        where: { id: saleId, tenantId, isDeleted: false },
         data: {
           ewayBillValidUpto: result.ewbValidUpto || sale.ewayBillValidUpto,
           ewayBillStatus: 'EXTENDED',
@@ -603,7 +603,7 @@ export async function POST(req: NextRequest) {
       }
 
       const sale = await db.sale.findFirst({
-        where: { id: saleId, tenantId },
+        where: { id: saleId, tenantId, isDeleted: false },
         select: {
           tenantId: true,
           ewayBillNo: true,
