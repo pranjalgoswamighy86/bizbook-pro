@@ -49,8 +49,8 @@ test('monthly salary direct payment and accrual reject duplicates with serializa
     const start = route.indexOf(action)
     const end = route.indexOf(nextAction, start + action.length)
     const block = route.slice(start, end)
-    assert.match(block, /payroll month \\(YYYY-MM\\)/)
-    assert.match(block, /tx\\.salaryPayment\\.findFirst\\(\\{[\\s\\S]*?staffId, tenantId: access\\.tenantId, month, isDeleted: false/)
+    assert.match(block, /payroll month \(YYYY-MM\)/)
+    assert.match(block, /tx\.salaryPayment\.findFirst\(\{[\s\S]*?staffId, tenantId: access\.tenantId, month, isDeleted: false/)
     assert.match(block, /SALARY_MONTH_ALREADY_RECORDED/)
     assert.match(block, /isolationLevel: 'Serializable'/)
   }
