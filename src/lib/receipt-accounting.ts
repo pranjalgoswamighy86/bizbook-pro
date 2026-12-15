@@ -221,7 +221,7 @@ export async function applyReceiptToDebtorAndSale(
   const debtor = debtors[0]
   if (debtor) {
     const debtorUpdate = await tx.debtor.updateMany({
-      where: { id: debtor.id, tenantId, version: debtor.version },
+      where: { id: debtor.id, tenantId, isDeleted: false, version: debtor.version },
       data: { currentBalance: roundTo2(debtor.currentBalance - delta), version: { increment: 1 } },
     })
     if (debtorUpdate.count !== 1) throw new Error('RECEIPT_ALLOCATION_CONFLICT')
