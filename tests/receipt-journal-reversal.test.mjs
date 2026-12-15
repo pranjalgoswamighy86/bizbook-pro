@@ -61,3 +61,17 @@ test('invalid receipt journals are blocked with HTTP 409 for safe reconciliation
   assert.ok(catchBlock.includes("code: 'RECEIPT_JOURNAL_INVALID'"))
   assert.ok(catchBlock.includes('status: 409'))
 })
+
+
+test('receipt update normalizes persisted amounts to paise before posting', () => {
+  const updateStart = route.indexOf("if (action === 'update')")
+  const deleteStart = route.indexOf("if (action === 'delete')")
+  const updateBlock = route.slice(updateStart, deleteStart)
+  assert.ok(updateBlock.includes('data.amount = roundTo2(Number(data.amount))'))
+  assert.ok(updateBlock.includes('data.amount <= 0'))
+  assert.ok(updateBlock.includes('Amount must be a positive number after rounding to two decimal places'))
+})
+
+test('receipt allocation refuses to update a concurrently soft-deleted invoice', () => {
+  assert.ok(accounting.includes('where: { id: sale.id, tenantId, isDeleted: false, version: sale.version }'))
+})

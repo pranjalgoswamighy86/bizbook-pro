@@ -205,7 +205,7 @@ export async function applyReceiptToDebtorAndSale(
   const next = Math.max(0, nextReceived)
   const status = next >= sale.totalAmount - 0.009 ? 'RECEIVED' : (next > 0 ? 'PARTIAL' : 'PENDING')
   const saleUpdate = await tx.sale.updateMany({
-    where: { id: sale.id, tenantId, version: sale.version },
+    where: { id: sale.id, tenantId, isDeleted: false, version: sale.version },
     data: { amountReceived: next, amountPaid: next, paymentStatus: status, version: { increment: 1 } },
   })
   if (saleUpdate.count !== 1) throw new Error('RECEIPT_ALLOCATION_CONFLICT')
