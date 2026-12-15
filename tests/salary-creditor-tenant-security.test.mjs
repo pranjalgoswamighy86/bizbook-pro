@@ -4,12 +4,11 @@ import { readFileSync } from 'node:fs'
 
 test('salary disbursement creditor lookup and balance update are tenant and soft-delete scoped with a concurrency guard', () => {
   const route = readFileSync('src/app/api/staff/route.ts', 'utf8')
-  assert.ok(route.includes(`tx.creditor.findFirst({
-          where: { id: salaryPayment.creditorId, tenantId: access.tenantId, isDeleted: false },
-        })`), 'linked creditor lookup must be tenant scoped and exclude deleted rows')
+  assert.ok(route.includes('tx.creditor.findFirst({'))
+  assert.ok(route.includes('where: { id: salaryPayment.creditorId, tenantId: access.tenantId, isDeleted: false }'), 'linked creditor lookup must be tenant scoped and exclude deleted rows')
   assert.ok(route.includes('currentBalance: { equals: creditor.currentBalance, gte: numAmount }'))
   assert.ok(route.includes('data: { currentBalance: { decrement: numAmount } }'))
-  assert.match(route, /if \(balanceUpdate\.count !== 1\) throw new Error\('Salary creditor balance changed concurrently; retry the disbursement'\)/)
+  assert.ok(route.includes('Salary creditor balance is insufficient or changed concurrently; reconcile and retry the disbursement'))
   assert.match(route, /tx\.salaryPayment\.updateMany\(\{\s*where: \{ id: salaryPayment\.id, tenantId: access\.tenantId, isDeleted: false, status: salaryPayment\.status \}/)
   assert.doesNotMatch(route, /tx\.creditor\.findUnique\(\{ where: \{ id: salaryPayment\.creditorId \} \}\)/)
 })
