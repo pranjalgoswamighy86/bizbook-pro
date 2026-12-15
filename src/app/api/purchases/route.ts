@@ -684,7 +684,7 @@ export async function POST(req: NextRequest) {
         const oldDue = roundTo2(oldPurchase.totalAmount - (oldPurchase.amountPaid || 0))
         if (oldDue > 0) {
           const oldCreditors = await tx.creditor.findMany({
-            where: { name: { equals: oldPurchase.partyName, mode: 'insensitive' }, tenantId: access.tenantId, isDeleted: false },
+            where: { name: oldPurchase.partyName, tenantId: access.tenantId, isDeleted: false },
             take: 2,
           })
           if (oldCreditors.length !== 1) {
