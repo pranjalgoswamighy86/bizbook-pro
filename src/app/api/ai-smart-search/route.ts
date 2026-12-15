@@ -63,6 +63,7 @@ export async function POST(req: NextRequest) { // v6.30.1: was `Request` (missin
       const purchases = await db.purchase.findMany({
         where: {
           tenantId: authorizedTenantId,
+          isDeleted: false,
           OR: [
             { invoiceNumber: { contains: query, mode: 'insensitive' } },
             { partyName: { contains: query, mode: 'insensitive' } },
@@ -93,6 +94,7 @@ export async function POST(req: NextRequest) { // v6.30.1: was `Request` (missin
       const parties = await db.party.findMany({
         where: {
           tenantId: authorizedTenantId,
+          isDeleted: false,
           name: { contains: query, mode: 'insensitive' },
         },
         take: 5,
