@@ -158,6 +158,10 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
 
       const { staffId, month, amount, paidDate, paymentMode, notes, isDue } = body
+      if (typeof staffId !== 'string' || !staffId.trim() || typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        return NextResponse.json({ error: 'A valid staff member and payroll month (YYYY-MM) are required.' }, { status: 400 })
+      }
+
       const numAmount = roundTo2(Number(amount))
       if (!Number.isFinite(numAmount) || numAmount <= 0) {
         return NextResponse.json({ error: 'Amount must be greater than 0' }, { status: 400 })
@@ -172,11 +176,7 @@ export async function POST(req: NextRequest) {
       let payment
       try {
         payment = await db.$transaction(async (tx) => {
-              if (typeof staffId !== 'string' || !staffId.trim() || typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
-        return NextResponse.json({ error: 'A valid staff member and payroll month (YYYY-MM) are required.' }, { status: 400 })
-      }
-
-const existingPayment = await tx.salaryPayment.findFirst({
+        const existingPayment = await tx.salaryPayment.findFirst({
           where: { staffId, tenantId: access.tenantId, month, isDeleted: false },
           select: { id: true },
         })
@@ -298,7 +298,7 @@ const existingPayment = await tx.salaryPayment.findFirst({
         const conflict = getSalaryConflictResponse(error)
         if (conflict) return conflict
         throw error
-      }})
+      }
 
       // 5. Auto-backup (fire-and-forget, outside transaction)
       triggerAutoBackup(tenantId, 'salary:pay')
@@ -318,6 +318,10 @@ const existingPayment = await tx.salaryPayment.findFirst({
       if (access instanceof NextResponse) return access
 
       const { staffId, month, amount, accrualDate, notes } = body
+      if (typeof staffId !== 'string' || !staffId.trim() || typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        return NextResponse.json({ error: 'A valid staff member and payroll month (YYYY-MM) are required.' }, { status: 400 })
+      }
+
       const numAmount = roundTo2(Number(amount))
       if (!Number.isFinite(numAmount) || numAmount <= 0) {
         return NextResponse.json({ error: 'Amount must be greater than 0' }, { status: 400 })
@@ -331,11 +335,7 @@ const existingPayment = await tx.salaryPayment.findFirst({
       let payment
       try {
         payment = await db.$transaction(async (tx) => {
-              if (typeof staffId !== 'string' || !staffId.trim() || typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
-        return NextResponse.json({ error: 'A valid staff member and payroll month (YYYY-MM) are required.' }, { status: 400 })
-      }
-
-const existingPayment = await tx.salaryPayment.findFirst({
+        const existingPayment = await tx.salaryPayment.findFirst({
           where: { staffId, tenantId: access.tenantId, month, isDeleted: false },
           select: { id: true },
         })
@@ -433,7 +433,7 @@ const existingPayment = await tx.salaryPayment.findFirst({
         const conflict = getSalaryConflictResponse(error)
         if (conflict) return conflict
         throw error
-      }})
+      }
 
       triggerAutoBackup(tenantId, 'salary:accrue')
       return NextResponse.json({ payment, success: true })
