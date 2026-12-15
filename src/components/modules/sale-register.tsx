@@ -1081,8 +1081,8 @@ export function SaleRegister() {
                               <FileCheck className="h-4 w-4" /><span className="text-xs">E-Invoice</span>
                             </Button>
                           )}
-                          {s.invoiceStatus !== 'QUOTATION' && s.totalAmount >= 50000 && !s.ewayBillNo && (
-                            <Button variant="outline" size="sm" className="h-8 gap-1 px-2" title="Generate E-Way Bill or prepare JSON" onClick={() => openEwbDialog(s)}>
+                          {s.invoiceStatus !== 'QUOTATION' && !s.ewayBillNo && (
+                            <Button variant="outline" size="sm" className="h-8 gap-1 px-2" title="Generate a required or voluntary E-Way Bill, or prepare JSON" onClick={() => openEwbDialog(s)}>
                               <Truck className="h-4 w-4" /><span className="text-xs">EWB</span>
                             </Button>
                           )}
