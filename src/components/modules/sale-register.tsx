@@ -813,8 +813,8 @@ export function SaleRegister() {
 
   const handleSaveManualEwb = async () => {
     if (!tenant || !ewbSale) return
-    if (!/^\d{12}$/.test(manualEwbNo.trim())) {
-      toast({ title: 'Invalid EWB number', description: 'The E-Way Bill number must contain exactly 12 digits.', variant: 'destructive' })
+    if (!/^(?:\d{12}|\d{14})$/.test(manualEwbNo.trim())) {
+      toast({ title: 'Invalid EWB number', description: 'Enter the 12-digit or 14-digit EWB number exactly as issued by the selected service.', variant: 'destructive' })
       return
     }
     const issuedAt = new Date(manualEwbDate)
