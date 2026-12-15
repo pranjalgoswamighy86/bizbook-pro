@@ -373,7 +373,7 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
           ? new Date(analysis.date)
           : new Date()
         const partyName = String(analysis.supplierName || 'Unknown Supplier').trim() || 'Unknown Supplier'
-        const supplierGstKey = String(analysis.supplierGST || '').replace(/\\s+/g, '').toUpperCase()
+        const supplierGstKey = String(analysis.supplierGST || '').replace(/\s+/g, '').toUpperCase()
         const financialYearStartYear = purchaseDate.getUTCMonth() >= 3
           ? purchaseDate.getUTCFullYear()
           : purchaseDate.getUTCFullYear() - 1
@@ -651,7 +651,7 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
             autoSaved: false,
             invoiceFileName,
             code: 'DUPLICATE_PURCHASE_INVOICE',
-            error: saveError.message.replace(/^AI_INVOICE_DUPLICATE:\\s*/, ''),
+            error: saveError.message.replace(/^AI_INVOICE_DUPLICATE:\s*/, ''),
           }, { status: 409 })
         }
         const saveErrorCode = saveError && typeof saveError === 'object' && 'code' in saveError
