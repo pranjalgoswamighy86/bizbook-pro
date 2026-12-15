@@ -813,8 +813,8 @@ export function SaleRegister() {
 
   const handleSaveManualEwb = async () => {
     if (!tenant || !ewbSale) return
-    if (!/^\d{12}$/.test(manualEwbNo.trim())) {
-      toast({ title: 'Invalid EWB number', description: 'The E-Way Bill number must contain exactly 12 digits.', variant: 'destructive' })
+    if (!/^(?:\d{12}|\d{14})$/.test(manualEwbNo.trim())) {
+      toast({ title: 'Invalid EWB number', description: 'Enter the 12-digit or 14-digit EWB number exactly as issued by the selected service.', variant: 'destructive' })
       return
     }
     const issuedAt = new Date(manualEwbDate)
@@ -1081,8 +1081,8 @@ export function SaleRegister() {
                               <FileCheck className="h-4 w-4" /><span className="text-xs">E-Invoice</span>
                             </Button>
                           )}
-                          {s.invoiceStatus !== 'QUOTATION' && s.totalAmount >= 50000 && !s.ewayBillNo && (
-                            <Button variant="outline" size="sm" className="h-8 gap-1 px-2" title="Generate E-Way Bill or prepare JSON" onClick={() => openEwbDialog(s)}>
+                          {s.invoiceStatus !== 'QUOTATION' && !s.ewayBillNo && (
+                            <Button variant="outline" size="sm" className="h-8 gap-1 px-2" title="Generate a required or voluntary E-Way Bill, or prepare JSON" onClick={() => openEwbDialog(s)}>
                               <Truck className="h-4 w-4" /><span className="text-xs">EWB</span>
                             </Button>
                           )}
