@@ -134,7 +134,33 @@ export async function POST(req: NextRequest) {
 
       const staffList = await db.staff.findMany({
         where,
-        include: { salaryPayments: { orderBy: { paidDate: 'desc' }, take: 3 } },
+        // The directory does not need identity documents or payroll internals.
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          email: true,
+          role: true,
+          department: true,
+          salary: true,
+          joinDate: true,
+          isActive: true,
+          fingerprintId: true,
+          biometricType: true,
+          salaryPayments: {
+            where: { isDeleted: false },
+            select: {
+              id: true,
+              month: true,
+              amount: true,
+              paidDate: true,
+              paymentMode: true,
+              status: true,
+            },
+            orderBy: { paidDate: 'desc' },
+            take: 3,
+          },
+        },
         orderBy: { name: 'asc' },
       })
       return NextResponse.json({ staff: staffList })
