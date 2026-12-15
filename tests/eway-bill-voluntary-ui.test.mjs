@@ -16,6 +16,6 @@ test('manual E-Way Bill entry accepts both supported number lengths', () => {
   const start = source.indexOf('const handleSaveManualEwb')
   const end = source.indexOf('const handlePrintInvoice', start)
   const handler = source.slice(start, end)
-  assert.ok(handler.includes(String.raw`if (!/^(?:\\d{12}|\\d{14})$/.test(manualEwbNo.trim()))`))
+  assert.ok(handler.includes('if (!/^(?:\\d{12}|\\d{14})$/.test(manualEwbNo.trim()))'))
   assert.ok(handler.includes('12-digit or 14-digit EWB number'))
 })
