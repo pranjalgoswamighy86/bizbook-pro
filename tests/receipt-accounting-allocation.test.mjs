@@ -85,3 +85,9 @@ test('receipt create and update round amounts to two decimal places before alloc
   assert.match(accounting, /if \(normalizedAmount > outstanding\)/)
   assert.doesNotMatch(accounting, /outstanding \+ 0\.009/)
 })
+
+
+test('debtor receipt allocation rechecks tenant ownership, active state, and version', () => {
+  assert.ok(accounting.includes('where: { id: debtor.id, tenantId, isDeleted: false, version: debtor.version }'))
+  assert.ok(accounting.includes("if (debtorUpdate.count !== 1) throw new Error('RECEIPT_ALLOCATION_CONFLICT')"))
+})
