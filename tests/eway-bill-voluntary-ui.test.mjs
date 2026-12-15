@@ -9,3 +9,14 @@ test('sale list permits voluntary E-Way Bill generation below the general value 
   assert.doesNotMatch(button[0], /totalAmount\s*>=\s*50000/)
   assert.match(button[0], /required or voluntary E-Way Bill/)
 })
+
+
+test('manual E-Way Bill entry accepts both supported number lengths', () => {
+  const source = readFileSync('src/components/modules/sale-register.tsx', 'utf8')
+  const start = source.indexOf('const handleSaveManualEwb')
+  const end = source.indexOf('const handlePrintInvoice', start)
+  const handler = source.slice(start, end)
+  assert.match(handler, /\/\^\(\?:\\d\{12\}\\|\\d\{14\}\)\$\/)
+  assert.doesNotMatch(handler, /\^\\d\{12\}\$/)
+  assert.match(handler, /12-digit or 14-digit EWB number/)
+})
