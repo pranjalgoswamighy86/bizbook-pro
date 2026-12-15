@@ -145,8 +145,6 @@ export async function POST(req: NextRequest) {
           salary: true,
           joinDate: true,
           isActive: true,
-          fingerprintId: true,
-          biometricType: true,
           salaryPayments: {
             where: { isDeleted: false },
             select: {
