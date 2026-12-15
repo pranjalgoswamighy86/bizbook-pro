@@ -9,8 +9,9 @@ const updateBlock = source.slice(updateStart, deleteStart)
 const deleteBlock = source.slice(deleteStart)
 
 test('purchase update reverses and reapplies Party balances with atomic tenant-scoped writes', () => {
-  assert.match(updateBlock, /const oldParty = await tx\.party\.findFirst/)
-  assert.match(updateBlock, /where: \{ id: oldParty\.id, tenantId: access\.tenantId, isDeleted: false \}/)
+  assert.match(updateBlock, /const oldParties = await tx\.party\.findMany/)
+  assert.match(updateBlock, /oldParties\.length !== 1/)
+  assert.match(updateBlock, /where: \{[\s\S]*?id: oldParty\.id,[\s\S]*?tenantId: access\.tenantId,[\s\S]*?isDeleted: false/)
   assert.match(updateBlock, /data: \{ currentBalance: \{ decrement: oldDue \} \}/)
   assert.match(updateBlock, /data: \{ currentBalance: \{ increment: newDue \} \}/)
   assert.match(updateBlock, /PURCHASES_LEDGER_CONFLICT/)
