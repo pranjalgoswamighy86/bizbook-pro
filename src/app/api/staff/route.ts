@@ -417,8 +417,13 @@ export async function POST(req: NextRequest) {
       if (!salaryPayment) {
         return NextResponse.json({ error: 'Salary payment not found' }, { status: 404 })
       }
-      if (salaryPayment.status === 'PAID') {
-        return NextResponse.json({ error: 'Salary already marked as paid' }, { status: 400 })
+      if (salaryPayment.status !== 'DUE') {
+        return NextResponse.json({
+          error: salaryPayment.status === 'PAID'
+            ? 'Salary already marked as paid'
+            : 'Only accrued salary payments can be disbursed. Reconcile this salary record before retrying.',
+          code: 'SALARY_NOT_DUE',
+        }, { status: 409 })
       }
 
       const numAmount = roundTo2(Number(salaryPayment.amount))
