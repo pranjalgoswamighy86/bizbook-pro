@@ -368,11 +368,30 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
         const gstAmount = analysis.totalTax || items.reduce((s: number, i: any) => s + i.totalTax, 0)
         const totalAmount = analysis.totalAmount || (subtotal + gstAmount)
 
-        const invoiceNumber = analysis.invoiceNumber || `PUR-${Date.now().toString().slice(-6)}`
+        const invoiceNumber = String(analysis.invoiceNumber || `PUR-${Date.now().toString().slice(-6)}`).trim()
         const purchaseDate = analysis.date && !Number.isNaN(new Date(analysis.date).getTime())
           ? new Date(analysis.date)
           : new Date()
-        const partyName = analysis.supplierName || 'Unknown Supplier'
+        const partyName = String(analysis.supplierName || 'Unknown Supplier').trim() || 'Unknown Supplier'
+        const supplierGstKey = String(analysis.supplierGST || '').replace(/\s+/g, '').toUpperCase()
+        const financialYearStartYear = purchaseDate.getUTCMonth() >= 3
+          ? purchaseDate.getUTCFullYear()
+          : purchaseDate.getUTCFullYear() - 1
+        const financialYearStart = new Date(Date.UTC(financialYearStartYear, 3, 1))
+        const financialYearEnd = new Date(Date.UTC(financialYearStartYear + 1, 3, 1))
+        const supplierIdentityFilter = supplierGstKey
+          ? {
+              OR: [
+                { partyGst: { equals: supplierGstKey, mode: 'insensitive' as const } },
+                {
+                  AND: [
+                    { partyGst: null },
+                    { partyName: { equals: partyName, mode: 'insensitive' as const } },
+                  ],
+                },
+              ],
+            }
+          : { partyName: { equals: partyName, mode: 'insensitive' as const } }
         const isCashPurchase = partyName.trim().toLowerCase() === 'cash'
         const amountPaid = isCashPurchase ? roundTo2(totalAmount) : 0
         const normalizedSubtotal = roundTo2(subtotal)
@@ -382,6 +401,20 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
         // Purchase, stock, supplier sub-ledgers, GL and audit must commit or
         // roll back together. This mirrors the canonical purchase API.
         const { purchase, inventoryUpdates } = await db.$transaction(async (tx) => {
+          const duplicatePurchase = await tx.purchase.findFirst({
+            where: {
+              tenantId: authorizedTenantId,
+              isDeleted: false,
+              invoiceNumber: { equals: invoiceNumber, mode: 'insensitive' },
+              date: { gte: financialYearStart, lt: financialYearEnd },
+              ...supplierIdentityFilter,
+            },
+            select: { id: true },
+          })
+          if (duplicatePurchase) {
+            throw new Error('AI_INVOICE_DUPLICATE: This supplier invoice number already exists in the current financial year. Review the existing purchase before importing again.')
+          }
+
           const purchase = await tx.purchase.create({
             data: {
               tenantId: authorizedTenantId,
@@ -595,7 +628,7 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
           })
 
           return { purchase, inventoryUpdates }
-        })
+        }, { isolationLevel: 'Serializable' })
 
         // Match normal purchase creation: trigger the tenant Excel backup only
         // after the purchase transaction has committed successfully.
@@ -612,12 +645,33 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
         })
       } catch (saveError) {
         console.error('[analyze-invoice] Auto-save error:', saveError)
+        if (saveError instanceof Error && saveError.message.startsWith('AI_INVOICE_DUPLICATE:')) {
+          return NextResponse.json({
+            analysis,
+            autoSaved: false,
+            invoiceFileName,
+            code: 'DUPLICATE_PURCHASE_INVOICE',
+            error: saveError.message.replace(/^AI_INVOICE_DUPLICATE:\s*/, ''),
+          }, { status: 409 })
+        }
+        const saveErrorCode = saveError && typeof saveError === 'object' && 'code' in saveError
+          ? String((saveError as { code?: unknown }).code)
+          : ''
+        if (saveErrorCode === 'P2034') {
+          return NextResponse.json({
+            analysis,
+            autoSaved: false,
+            invoiceFileName,
+            code: 'PURCHASE_SAVE_CONFLICT',
+            error: 'Another purchase or stock update happened at the same time. Refresh and check for an existing invoice before retrying.',
+          }, { status: 409 })
+        }
         return NextResponse.json({
           analysis,
           autoSaved: false,
           invoiceFileName,
           error: 'Analysis complete but auto-save failed. Please save manually.'
-        })
+        }, { status: 500 })
       }
     }
 
