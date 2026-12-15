@@ -709,7 +709,7 @@ export async function POST(req: NextRequest) {
 
           const oldParties = await tx.party.findMany({
             where: {
-              name: { equals: oldPurchase.partyName, mode: 'insensitive' },
+              name: oldPurchase.partyName,
               tenantId: access.tenantId,
               isDeleted: false,
               type: { in: ['BOTH', 'SUPPLIER'] },
