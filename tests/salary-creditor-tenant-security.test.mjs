@@ -28,3 +28,14 @@ test('salary disbursement fails closed when creditor is missing or has insuffici
   assert.match(route, /currentBalance: \{ decrement: numAmount \}/)
   assert.doesNotMatch(route, /Math\.max\(0, creditor\.currentBalance - numAmount\)/)
 })
+
+test('salary disbursement accepts only accrued DUE salary records', () => {
+  const route = readFileSync('src/app/api/staff/route.ts', 'utf8')
+  const start = route.indexOf("if (action === 'mark-salary-paid')")
+  const end = route.indexOf("if (action === 'salary-history')", start)
+  const block = route.slice(start, end)
+  assert.match(block, /if \(salaryPayment\.status !== 'DUE'\)/)
+  assert.match(block, /code: 'SALARY_NOT_DUE'/)
+  assert.match(block, /}, \{ status: 409 \}\)/)
+  assert.match(block, /where: \{ id: salaryPayment\.id, tenantId: access\.tenantId, isDeleted: false, status: salaryPayment\.status \}/)
+})
