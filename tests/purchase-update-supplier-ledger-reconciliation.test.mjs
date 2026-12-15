@@ -7,11 +7,11 @@ test('purchase edit requires exactly one active tenant-scoped supplier creditor 
   const start = source.indexOf("if (action === 'update')")
   const end = source.indexOf("if (action === 'delete')", start)
   const update = source.slice(start, end)
-  assert.match(update, /tx\.creditor\.findMany\(\{[\s\S]*?tenantId: access\.tenantId, isDeleted: false,[\s\S]*?take: 2/)
+  assert.match(update, /tx\.creditor\.findMany\(\{[\s\S]*?name: oldPurchase\.partyName, tenantId: access\.tenantId, isDeleted: false,[\s\S]*?take: 2/)
   assert.match(update, /oldCreditors\.length !== 1/)
   assert.match(update, /PURCHASES_LEDGER_MISSING/)
   assert.match(update, /PURCHASES_LEDGER_AMBIGUOUS/)
-  assert.match(update, /tx\.party\.findMany\(\{[\s\S]*?tenantId: access\.tenantId,[\s\S]*?isDeleted: false,[\s\S]*?type: \{ in: \['BOTH', 'SUPPLIER'\] \},[\s\S]*?take: 2/)
+  assert.match(update, /tx\.party\.findMany\(\{[\s\S]*?name: oldPurchase\.partyName,[\s\S]*?tenantId: access\.tenantId,[\s\S]*?isDeleted: false,[\s\S]*?type: \{ in: \['BOTH', 'SUPPLIER'\] \},[\s\S]*?take: 2/)
   assert.match(update, /oldParties\.length !== 1/)
 })
 
