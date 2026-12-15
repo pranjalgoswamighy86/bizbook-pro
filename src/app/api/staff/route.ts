@@ -5,6 +5,17 @@ import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } 
 import { triggerAutoBackup } from '@/lib/auto-backup'
 import { roundTo2 } from '@/lib/gst-utils'
 
+function getSalaryConflictResponse(error: unknown): NextResponse | null {
+  if (error instanceof Error && error.message === 'SALARY_MONTH_ALREADY_RECORDED') {
+    return NextResponse.json({ error: 'A salary record already exists for this staff member and month. Open the existing record to review or disburse it.', code: 'SALARY_MONTH_ALREADY_RECORDED' }, { status: 409 })
+  }
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+  if (code === 'P2034') {
+    return NextResponse.json({ error: 'Another salary operation for this staff member was saved concurrently. Refresh and check salary history before retrying.', code: 'SALARY_CONCURRENCY_CONFLICT' }, { status: 409 })
+  }
+  return null
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
@@ -158,7 +169,19 @@ export async function POST(req: NextRequest) {
       if (!staff) return NextResponse.json({ error: 'Staff not found' }, { status: 404 })
 
       // Use transaction for atomicity — salary payment + journal entry + creditor must all succeed or all fail
-      const payment = await db.$transaction(async (tx) => {
+      let payment
+      try {
+        payment = await db.$transaction(async (tx) => {
+              if (typeof staffId !== 'string' || !staffId.trim() || typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        return NextResponse.json({ error: 'A valid staff member and payroll month (YYYY-MM) are required.' }, { status: 400 })
+      }
+
+const existingPayment = await tx.salaryPayment.findFirst({
+          where: { staffId, tenantId: access.tenantId, month, isDeleted: false },
+          select: { id: true },
+        })
+        if (existingPayment) throw new Error('SALARY_MONTH_ALREADY_RECORDED')
+
         // 1. Create salary payment record (status PAID for direct payment, DUE for isDue)
         const isUnpaid = isDue || paymentMode === 'UNPAID' || paymentMode === 'DUE'
         const salaryPayment = await tx.salaryPayment.create({
@@ -270,7 +293,12 @@ export async function POST(req: NextRequest) {
         })
 
         return salaryPayment
-      })
+        }, { isolationLevel: 'Serializable' })
+      } catch (error) {
+        const conflict = getSalaryConflictResponse(error)
+        if (conflict) return conflict
+        throw error
+      }})
 
       // 5. Auto-backup (fire-and-forget, outside transaction)
       triggerAutoBackup(tenantId, 'salary:pay')
@@ -300,7 +328,19 @@ export async function POST(req: NextRequest) {
       })
       if (!staff) return NextResponse.json({ error: 'Staff not found' }, { status: 404 })
 
-      const payment = await db.$transaction(async (tx) => {
+      let payment
+      try {
+        payment = await db.$transaction(async (tx) => {
+              if (typeof staffId !== 'string' || !staffId.trim() || typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        return NextResponse.json({ error: 'A valid staff member and payroll month (YYYY-MM) are required.' }, { status: 400 })
+      }
+
+const existingPayment = await tx.salaryPayment.findFirst({
+          where: { staffId, tenantId: access.tenantId, month, isDeleted: false },
+          select: { id: true },
+        })
+        if (existingPayment) throw new Error('SALARY_MONTH_ALREADY_RECORDED')
+
         // 1. Create salary payment record with status DUE
         const salaryPayment = await tx.salaryPayment.create({
           data: {
@@ -388,7 +428,12 @@ export async function POST(req: NextRequest) {
         })
 
         return salaryPayment
-      })
+        }, { isolationLevel: 'Serializable' })
+      } catch (error) {
+        const conflict = getSalaryConflictResponse(error)
+        if (conflict) return conflict
+        throw error
+      }})
 
       triggerAutoBackup(tenantId, 'salary:accrue')
       return NextResponse.json({ payment, success: true })
