@@ -683,27 +683,56 @@ export async function POST(req: NextRequest) {
       if (!oldIsCash) {
         const oldDue = roundTo2(oldPurchase.totalAmount - (oldPurchase.amountPaid || 0))
         if (oldDue > 0) {
-          const oldCreditor = await tx.creditor.findFirst({
-            where: { name: oldPurchase.partyName, tenantId: access.tenantId, isDeleted: false },
+          const oldCreditors = await tx.creditor.findMany({
+            where: { name: { equals: oldPurchase.partyName, mode: 'insensitive' }, tenantId: access.tenantId, isDeleted: false },
+            take: 2,
           })
-          if (oldCreditor) {
-            if ((await tx.creditor.updateMany({
-                where: { id: oldCreditor.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentBalance: { decrement: oldDue } },
-              })).count !== 1) {
-                throw new Error('PURCHASES_LEDGER_CONFLICT: creditor balance changed during transaction')
-              }
+          if (oldCreditors.length !== 1) {
+            throw new Error(oldCreditors.length === 0
+              ? 'PURCHASES_LEDGER_MISSING: active supplier creditor is missing; reconcile the purchase ledger before editing'
+              : 'PURCHASES_LEDGER_AMBIGUOUS: multiple active supplier creditors exist; reconcile the purchase ledger before editing')
           }
-          const oldParty = await tx.party.findFirst({
-            where: { name: oldPurchase.partyName, tenantId: access.tenantId, isDeleted: false },
+          const oldCreditor = oldCreditors[0]
+          const creditorReversal = await tx.creditor.updateMany({
+            where: {
+              id: oldCreditor.id,
+              tenantId: access.tenantId,
+              isDeleted: false,
+              version: oldCreditor.version,
+              currentBalance: { equals: oldCreditor.currentBalance, gte: oldDue },
+            },
+            data: { currentBalance: { decrement: oldDue }, version: { increment: 1 } },
           })
-          if (oldParty) {
-            if ((await tx.party.updateMany({
-                where: { id: oldParty.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentBalance: { decrement: oldDue } },
-              })).count !== 1) {
-                throw new Error('PURCHASES_LEDGER_CONFLICT: party balance changed during transaction')
-              }
+          if (creditorReversal.count !== 1) {
+            throw new Error('PURCHASES_LEDGER_CONFLICT: creditor balance is insufficient or changed during purchase edit')
+          }
+
+          const oldParties = await tx.party.findMany({
+            where: {
+              name: { equals: oldPurchase.partyName, mode: 'insensitive' },
+              tenantId: access.tenantId,
+              isDeleted: false,
+              type: { in: ['BOTH', 'SUPPLIER'] },
+            },
+            take: 2,
+          })
+          if (oldParties.length !== 1) {
+            throw new Error(oldParties.length === 0
+              ? 'PURCHASES_LEDGER_MISSING: active supplier party is missing; reconcile the purchase ledger before editing'
+              : 'PURCHASES_LEDGER_AMBIGUOUS: multiple active supplier parties exist; reconcile the purchase ledger before editing')
+          }
+          const oldParty = oldParties[0]
+          const partyReversal = await tx.party.updateMany({
+            where: {
+              id: oldParty.id,
+              tenantId: access.tenantId,
+              isDeleted: false,
+              currentBalance: { equals: oldParty.currentBalance, gte: oldDue },
+            },
+            data: { currentBalance: { decrement: oldDue } },
+          })
+          if (partyReversal.count !== 1) {
+            throw new Error('PURCHASES_LEDGER_CONFLICT: party balance is insufficient or changed during purchase edit')
           }
         }
       }
