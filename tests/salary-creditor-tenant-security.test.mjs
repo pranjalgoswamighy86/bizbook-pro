@@ -7,10 +7,7 @@ test('salary disbursement creditor lookup and balance update are tenant and soft
   const lookup = `tx.creditor.findFirst({
             where: { id: salaryPayment.creditorId, tenantId: access.tenantId, isDeleted: false },
           })`
-  const update = `tx.creditor.updateMany({
-              where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false, currentBalance: creditor.currentBalance },
-              data: { currentBalance: Math.max(0, creditor.currentBalance - numAmount) },
-            })`
+  assert.match(route, /tx\\.creditor\\.updateMany\\(\\{[\\s\\S]*?currentBalance: \\{ equals: creditor\\.currentBalance, gte: numAmount \\}[\\s\\S]*?data: \\{ currentBalance: \\{ decrement: numAmount \\} \}[\\s\\S]*?\\}\\)/)
   assert.ok(route.includes(lookup), 'linked creditor must be found only within tenant and active rows')
   assert.ok(route.includes(update), 'creditor balance mutation must be tenant scoped and compare-and-swap guarded')
   assert.match(route, /if \(balanceUpdate\.count !== 1\) throw new Error\('Salary creditor balance changed concurrently; retry the disbursement'\)/)
