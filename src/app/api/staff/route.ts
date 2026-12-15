@@ -3,6 +3,7 @@ import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 // v4.159: triggerAutoBackup after salary payment
 import { triggerAutoBackup } from '@/lib/auto-backup'
+import { roundTo2 } from '@/lib/gst-utils'
 
 export async function POST(req: NextRequest) {
   try {
@@ -146,8 +147,8 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
 
       const { staffId, month, amount, paidDate, paymentMode, notes, isDue } = body
-      const numAmount = Number(amount) || 0
-      if (numAmount <= 0) {
+      const numAmount = roundTo2(Number(amount))
+      if (!Number.isFinite(numAmount) || numAmount <= 0) {
         return NextResponse.json({ error: 'Amount must be greater than 0' }, { status: 400 })
       }
 
@@ -289,8 +290,8 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
 
       const { staffId, month, amount, accrualDate, notes } = body
-      const numAmount = Number(amount) || 0
-      if (numAmount <= 0) {
+      const numAmount = roundTo2(Number(amount))
+      if (!Number.isFinite(numAmount) || numAmount <= 0) {
         return NextResponse.json({ error: 'Amount must be greater than 0' }, { status: 400 })
       }
 
@@ -420,7 +421,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Salary already marked as paid' }, { status: 400 })
       }
 
-      const numAmount = salaryPayment.amount
+      const numAmount = roundTo2(Number(salaryPayment.amount))
+      if (!Number.isFinite(numAmount) || numAmount <= 0) throw new Error('Stored salary amount is invalid; reconcile the payment before disbursement')
       const mode = paymentMode || 'CASH'
       const disburseDate = new Date(paidDate || new Date())
 
@@ -460,17 +462,24 @@ export async function POST(req: NextRequest) {
         })
 
         // 3. Decrement the linked Creditor balance
-        if (salaryPayment.creditorId) {
-          const creditor = await tx.creditor.findFirst({
-            where: { id: salaryPayment.creditorId, tenantId: access.tenantId, isDeleted: false },
-          })
-          if (creditor) {
-            const balanceUpdate = await tx.creditor.updateMany({
-              where: { id: creditor.id, tenantId: access.tenantId, isDeleted: false, currentBalance: creditor.currentBalance },
-              data: { currentBalance: Math.max(0, creditor.currentBalance - numAmount) },
-            })
-            if (balanceUpdate.count !== 1) throw new Error('Salary creditor balance changed concurrently; retry the disbursement')
-          }
+        if (!salaryPayment.creditorId) {
+          throw new Error('Salary creditor link is missing; reconcile the payable before disbursement')
+        }
+        const creditor = await tx.creditor.findFirst({
+          where: { id: salaryPayment.creditorId, tenantId: access.tenantId, isDeleted: false },
+        })
+        if (!creditor) throw new Error('Linked salary creditor was not found; reconcile the payable before disbursement')
+        const balanceUpdate = await tx.creditor.updateMany({
+          where: {
+            id: creditor.id,
+            tenantId: access.tenantId,
+            isDeleted: false,
+            currentBalance: { equals: creditor.currentBalance, gte: numAmount },
+          },
+          data: { currentBalance: { decrement: numAmount } },
+        })
+        if (balanceUpdate.count !== 1) {
+          throw new Error('Salary creditor balance is insufficient or changed concurrently; reconcile and retry the disbursement')
         }
 
         // 4. Update salary payment: status PAID + link disbursement JE
