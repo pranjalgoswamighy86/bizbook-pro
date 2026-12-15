@@ -39,3 +39,20 @@ test('salary disbursement accepts only accrued DUE salary records', () => {
   assert.match(block, /}, \{ status: 409 \}\)/)
   assert.match(block, /where: \{ id: salaryPayment\.id, tenantId: access\.tenantId, isDeleted: false, status: salaryPayment\.status \}/)
 })
+
+test('monthly salary direct payment and accrual reject duplicates with serializable transactions', () => {
+  const route = readFileSync('src/app/api/staff/route.ts', 'utf8')
+  for (const [action, nextAction] of [
+    ["if (action === 'pay-salary')", "if (action === 'accrue-salary')"],
+    ["if (action === 'accrue-salary')", "if (action === 'mark-salary-paid')"],
+  ]) {
+    const start = route.indexOf(action)
+    const end = route.indexOf(nextAction, start + action.length)
+    const block = route.slice(start, end)
+    assert.match(block, /payroll month \(YYYY-MM\)/)
+    assert.match(block, /tx\.salaryPayment\.findFirst\(\{[\s\S]*?staffId, tenantId: access\.tenantId, month, isDeleted: false/)
+    assert.match(block, /SALARY_MONTH_ALREADY_RECORDED/)
+    assert.match(block, /isolationLevel: 'Serializable'/)
+  }
+  assert.match(route, /code: 'SALARY_CONCURRENCY_CONFLICT'/)
+})
