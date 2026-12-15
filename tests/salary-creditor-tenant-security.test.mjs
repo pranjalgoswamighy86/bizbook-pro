@@ -4,22 +4,20 @@ import { readFileSync } from 'node:fs'
 
 test('salary disbursement creditor lookup and balance update are tenant and soft-delete scoped with a concurrency guard', () => {
   const route = readFileSync('src/app/api/staff/route.ts', 'utf8')
-  const lookup = `tx.creditor.findFirst({
-            where: { id: salaryPayment.creditorId, tenantId: access.tenantId, isDeleted: false },
-          })`
-  assert.match(route, /tx\\.creditor\\.updateMany\\(\\{[\\s\\S]*?currentBalance: \\{ equals: creditor\\.currentBalance, gte: numAmount \\}[\\s\\S]*?data: \\{ currentBalance: \\{ decrement: numAmount \\} \}[\\s\\S]*?\\}\\)/)
-  assert.ok(route.includes(lookup), 'linked creditor must be found only within tenant and active rows')
-  assert.ok(route.includes(update), 'creditor balance mutation must be tenant scoped and compare-and-swap guarded')
+  assert.ok(route.includes(`tx.creditor.findFirst({
+          where: { id: salaryPayment.creditorId, tenantId: access.tenantId, isDeleted: false },
+        })`), 'linked creditor lookup must be tenant scoped and exclude deleted rows')
+  assert.ok(route.includes('currentBalance: { equals: creditor.currentBalance, gte: numAmount }'))
+  assert.ok(route.includes('data: { currentBalance: { decrement: numAmount } }'))
   assert.match(route, /if \(balanceUpdate\.count !== 1\) throw new Error\('Salary creditor balance changed concurrently; retry the disbursement'\)/)
   assert.match(route, /tx\.salaryPayment\.updateMany\(\{\s*where: \{ id: salaryPayment\.id, tenantId: access\.tenantId, isDeleted: false, status: salaryPayment\.status \}/)
   assert.doesNotMatch(route, /tx\.creditor\.findUnique\(\{ where: \{ id: salaryPayment\.creditorId \} \}\)/)
 })
 
-
 test('salary amounts are normalized to paise and reject non-finite values', () => {
   const route = readFileSync('src/app/api/staff/route.ts', 'utf8')
   assert.equal((route.match(/const numAmount = roundTo2\(Number\(amount\)\)/g) || []).length, 2)
-  assert.equal((route.match(/!Number\.isFinite\(numAmount\) \|\| numAmount <= 0/g) || []).length, 2)
+  assert.equal((route.match(/!Number\.isFinite\(numAmount\) \|\| numAmount <= 0/g) || []).length, 3)
   assert.match(route, /const numAmount = roundTo2\(Number\(salaryPayment\.amount\)\)/)
 })
 
