@@ -14,7 +14,7 @@ test('P&L derives revenue, direct costs and operating expenses from posted tenan
   assert.match(pnl, /journalEntryLine\.groupBy\([\s\S]*?by: \['accountId'\]/)
   assert.match(pnl, /entryDate:[\s\S]*?gte: parsedStart/)
   assert.match(pnl, /entryDate:[\s\S]*?lt: parsedEnd/)
-  assert.match(pnl, /account\.type === 'Revenue'/)
+  assert.match(pnl, /netByType\.get\('Revenue'\)/)
   assert.match(pnl, /netByCode\.get\('50100'\)/)
   assert.match(pnl, /netByCode\.get\('50200'\)/)
   assert.match(pnl, /netByCode\.get\('50400'\)/)
