@@ -31,3 +31,14 @@ test('staff screen hides salary, payment history and sensitive inputs from non-p
   assert.match(ui, /canViewPayroll && <div><Label>Aadhaar/)
   assert.match(ui, /if \(canViewPayroll\) Object\.assign\(data/)
 })
+
+
+test('salary history is restricted to payroll roles and excludes deleted records', () => {
+  const start = route.indexOf("if (action === 'salary-history')")
+  const end = route.indexOf('// ============================================================', start)
+  const block = route.slice(start, end)
+  assert.match(block, /requireAuthAndRole\(req, tenantId, \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
+  assert.doesNotMatch(block, /requireAuthAndTenant/)
+  assert.match(block, /typeof staffId !== 'string' \|\| !staffId\.trim\(\)/)
+  assert.match(block, /where: \{ staffId, tenantId: access\.tenantId, isDeleted: false \}/)
+})
