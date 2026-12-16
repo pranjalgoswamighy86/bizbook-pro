@@ -652,7 +652,7 @@ export async function POST(req: NextRequest) {
       // MAIN_ADMIN can set limits for all non-view users
       // JUNIOR_ADMIN can only set limits for DATA_ENTRY users (but this route requires MAIN_ADMIN)
       await db.userTenant.update({
-        where: { userId_tenantId: { userId: targetUserId, tenantId } },
+        where: { userId_tenantId: { userId: targetUserId, tenantId: access.tenantId } },
         data: {
           maxSecondsPerMonth: maxSecondsPerMonth || null, // null = unlimited
           limitSetBy: access.userId,
