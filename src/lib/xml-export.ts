@@ -78,7 +78,7 @@ function message(objectXml: string): string {
 function envelope(companyName: string, reportName: 'All Masters' | 'Vouchers', messages: string[]): string {
   const requestTag = String.fromCharCode(84, 65, 76, 76, 89, 82, 69, 81, 85, 69, 83, 84)
   return '<?xml version="1.0" encoding="UTF-8"?>\n' +
-    '<ENVELOPE><HEADER>' + requestTag + '>Import Data</' + requestTag + '></HEADER><BODY><IMPORTDATA>' +
+    '<ENVELOPE><HEADER><' + requestTag + '>Import Data</' + requestTag + '></HEADER><BODY><IMPORTDATA>' +
     '<REQUESTDESC><REPORTNAME>' + reportName + '</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>' + xml(companyName) + '</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC>' +
     '<REQUESTDATA>' + messages.join('') + '</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>'
 }
