@@ -204,7 +204,7 @@ test('repository source excludes external product references', () => {
     const content = readFileSync(file, 'utf8')
     for (const token of prohibitedTokens) {
       const found = token.wholeWord
-        ? new RegExp(String.raw`\\b${token.value}\\b`, 'i').test(content)
+        ? new RegExp(String.raw`\b${token.value}\b`, 'i').test(content)
         : content.toLowerCase().includes(token.value.toLowerCase())
       assert.equal(found, false, file + ' contains a prohibited external product reference')
     }
