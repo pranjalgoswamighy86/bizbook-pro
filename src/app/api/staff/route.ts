@@ -643,7 +643,7 @@ export async function POST(req: NextRequest) {
 
       // Validate that target user is in this tenant
       const targetUserTenant = await db.userTenant.findUnique({
-        where: { userId_tenantId: { userId: targetUserId, tenantId } },
+        where: { userId_tenantId: { userId: targetUserId, tenantId: access.tenantId } },
       })
       if (!targetUserTenant) {
         return NextResponse.json({ error: 'User not found in this company' }, { status: 404 })
@@ -652,7 +652,7 @@ export async function POST(req: NextRequest) {
       // MAIN_ADMIN can set limits for all non-view users
       // JUNIOR_ADMIN can only set limits for DATA_ENTRY users (but this route requires MAIN_ADMIN)
       await db.userTenant.update({
-        where: { userId_tenantId: { userId: targetUserId, tenantId } },
+        where: { userId_tenantId: { userId: targetUserId, tenantId: access.tenantId } },
         data: {
           maxSecondsPerMonth: maxSecondsPerMonth || null, // null = unlimited
           limitSetBy: access.userId,
@@ -661,7 +661,7 @@ export async function POST(req: NextRequest) {
       })
 
       await writeAuditLog({
-        tenantId,
+        tenantId: access.tenantId,
         userId: access.userId,
         userName: access.user.name,
         action: 'UPDATE',
@@ -687,7 +687,7 @@ export async function POST(req: NextRequest) {
         : {}
 
       const userTenants = await db.userTenant.findMany({
-        where: { tenantId, ...roleFilter },
+        where: { tenantId: access.tenantId, ...roleFilter },
         include: { user: true },
       })
 
@@ -701,6 +701,7 @@ export async function POST(req: NextRequest) {
           const usage = await db.usageLog.aggregate({
             where: {
               userId: ut.userId,
+              subscription: { is: { tenantId: access.tenantId } },
               loggedAt: { gte: monthStart },
             },
             _sum: { secondsUsed: true },

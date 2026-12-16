@@ -42,3 +42,14 @@ test('salary history is restricted to payroll roles and excludes deleted records
   assert.match(block, /typeof staffId !== 'string' \|\| !staffId\.trim\(\)/)
   assert.match(block, /where: \{ staffId, tenantId: access\.tenantId, isDeleted: false \}/)
 })
+
+
+test('staff usage-limit reads and writes stay within the authorized tenant', () => {
+  const start = route.indexOf("if (action === 'set-usage-limit')")
+  const end = route.indexOf("return NextResponse.json({ error: 'Invalid action'", start)
+  const block = route.slice(start, end)
+  assert.equal((block.match(/userId_tenantId: \{ userId: targetUserId, tenantId: access\.tenantId \}/g) || []).length, 2)
+  assert.match(block, /where: \{ tenantId: access\.tenantId, \.\.\.roleFilter \}/)
+  assert.match(block, /subscription: \{ is: \{ tenantId: access\.tenantId \} \}/)
+  assert.doesNotMatch(block, /tenantId: ut\.tenantId/)
+})
