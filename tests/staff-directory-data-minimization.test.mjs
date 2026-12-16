@@ -2,14 +2,32 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-test('staff directory response minimizes sensitive and unrelated data', () => {
-  const route = readFileSync('src/app/api/staff/route.ts', 'utf8')
+const route = readFileSync('src/app/api/staff/route.ts', 'utf8')
+const ui = readFileSync('src/components/modules/staff-salary.tsx', 'utf8')
+
+test('staff directory exposes payroll fields only to authorized payroll roles', () => {
   const start = route.indexOf("if (action === 'list')")
   const end = route.indexOf('// ============================================================', start)
   const block = route.slice(start, end)
-  assert.match(block, /select: \{[\s\S]*?id: true[\s\S]*?name: true[\s\S]*?salaryPayments:/)
-  assert.doesNotMatch(block, /aadhaar:\s*true|pan:\s*true|address:\s*true|fingerprintId:\s*true|biometricType:\s*true/)
+  assert.match(block, /const canViewPayroll = \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]\.includes\(access\.role\)/)
+  assert.match(block, /\.\.\.\(canViewPayroll \? \{ salary: true \} : \{\}\)/)
+  assert.match(block, /\.\.\.\(canViewPayroll \? \{ salaryPayments:/)
   assert.match(block, /where: \{ isDeleted: false \}/)
-  assert.match(block, /select: \{[\s\S]*?id: true[\s\S]*?month: true[\s\S]*?status: true/)
   assert.match(block, /take: 3/)
+  assert.doesNotMatch(block, /aadhaar:\s*true|pan:\s*true|address:\s*true|fingerprintId:\s*true|biometricType:\s*true/)
+})
+
+test('staff create and update reject payroll and identity fields for non-payroll roles', () => {
+  const sensitiveGuardCount = (route.match(/Payroll and identity details require payroll-management access/g) || []).length
+  assert.equal(sensitiveGuardCount, 2)
+  assert.match(route, /select: \{ id: true, name: true, phone: true, email: true, role: true, department: true, joinDate: true, isActive: true \}/)
+})
+
+test('staff screen hides salary, payment history and sensitive inputs from non-payroll roles', () => {
+  assert.match(ui, /const canViewPayroll = user\?\.role === 'JUNIOR_ADMIN' \|\| user\?\.role === 'MAIN_ADMIN'/)
+  assert.match(ui, /canViewPayroll && <TableHead className="text-right">Salary/)
+  assert.match(ui, /canViewPayroll && <TableHead>Last Paid/)
+  assert.match(ui, /canViewPayroll && <div><Label>Monthly Salary/)
+  assert.match(ui, /canViewPayroll && <div><Label>Aadhaar/)
+  assert.match(ui, /if \(canViewPayroll\) Object\.assign\(data/)
 })

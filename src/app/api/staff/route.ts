@@ -25,12 +25,17 @@ export async function POST(req: NextRequest) {
       const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
+      const canManagePayroll = ['JUNIOR_ADMIN', 'MAIN_ADMIN'].includes(access.role)
       const rawData = body.data
       if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
         return NextResponse.json({ error: 'A valid staff object is required' }, { status: 400 })
       }
       const data: Record<string, unknown> = {}
-      for (const field of ['name', 'phone', 'email', 'role', 'department', 'salary', 'joinDate', 'address', 'aadhaar', 'pan']) {
+      const restrictedFields = ['salary', 'address', 'aadhaar', 'pan']
+      if (!canManagePayroll && restrictedFields.some((field) => rawData[field] !== undefined)) {
+        return NextResponse.json({ error: 'Payroll and identity details require payroll-management access.' }, { status: 403 })
+      }
+      for (const field of ['name', 'phone', 'email', 'role', 'department', 'joinDate', ...(canManagePayroll ? ['salary', 'address', 'aadhaar', 'pan'] : [])]) {
         if (rawData[field] !== undefined) data[field] = rawData[field]
       }
       const name = String(data.name || '').trim()
@@ -48,7 +53,10 @@ export async function POST(req: NextRequest) {
         data.joinDate = null
       }
       data.name = name
-      const staff = await db.staff.create({ data: { ...data, tenantId: access.tenantId } as any })
+      const staff = await db.staff.create({
+        data: { ...data, tenantId: access.tenantId } as any,
+        select: { id: true, name: true, phone: true, email: true, role: true, department: true, joinDate: true, isActive: true },
+      })
       return NextResponse.json({ staff })
     }
 
@@ -56,12 +64,17 @@ export async function POST(req: NextRequest) {
       const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
+      const canManagePayroll = ['JUNIOR_ADMIN', 'MAIN_ADMIN'].includes(access.role)
       const { id, data: rawData } = body
       if (typeof id !== 'string' || !id.trim() || !rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
         return NextResponse.json({ error: 'A valid staff ID and update object are required' }, { status: 400 })
       }
       const data: Record<string, unknown> = {}
-      for (const field of ['name', 'phone', 'email', 'role', 'department', 'salary', 'joinDate', 'address', 'aadhaar', 'pan']) {
+      const restrictedFields = ['salary', 'address', 'aadhaar', 'pan']
+      if (!canManagePayroll && restrictedFields.some((field) => rawData[field] !== undefined)) {
+        return NextResponse.json({ error: 'Payroll and identity details require payroll-management access.' }, { status: 403 })
+      }
+      for (const field of ['name', 'phone', 'email', 'role', 'department', 'joinDate', ...(canManagePayroll ? ['salary', 'address', 'aadhaar', 'pan'] : [])]) {
         if (rawData[field] !== undefined) data[field] = rawData[field]
       }
       if (Object.keys(data).length === 0) {
@@ -92,6 +105,7 @@ export async function POST(req: NextRequest) {
       }
       const staff = await db.staff.findFirst({
         where: { id, tenantId: access.tenantId, isDeleted: false },
+        select: { id: true, name: true, phone: true, email: true, role: true, department: true, joinDate: true, isActive: true },
       })
       return NextResponse.json({ staff })
     }
@@ -132,6 +146,7 @@ export async function POST(req: NextRequest) {
       if (department) where.department = department
       if (activeOnly) where.isActive = true
 
+      const canViewPayroll = ['JUNIOR_ADMIN', 'MAIN_ADMIN'].includes(access.role)
       const staffList = await db.staff.findMany({
         where,
         // The directory does not need identity documents or payroll internals.
@@ -142,10 +157,10 @@ export async function POST(req: NextRequest) {
           email: true,
           role: true,
           department: true,
-          salary: true,
+          ...(canViewPayroll ? { salary: true } : {}),
           joinDate: true,
           isActive: true,
-          salaryPayments: {
+          ...(canViewPayroll ? { salaryPayments: {
             where: { isDeleted: false },
             select: {
               id: true,
@@ -157,7 +172,7 @@ export async function POST(req: NextRequest) {
             },
             orderBy: { paidDate: 'desc' },
             take: 3,
-          },
+          } } : {}),
         },
         orderBy: { name: 'asc' },
       })

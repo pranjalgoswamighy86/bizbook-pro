@@ -19,14 +19,15 @@ import { authFetch } from '@/lib/auth-fetch'
 
 interface StaffMember {
   id: string; name: string; phone: string | null; email: string | null; role: string | null
-  department: string | null; salary: number; joinDate: string | null; isActive: boolean
-  salaryPayments: Array<{ id: string; month: string; amount: number; paidDate: string; paymentMode: string; status?: string }>
+  department: string | null; salary?: number; joinDate: string | null; isActive: boolean
+  salaryPayments?: Array<{ id: string; month: string; amount: number; paidDate: string; paymentMode: string; status?: string }>
   fingerprintId?: string | null
   biometricType?: string
 }
 
 export function StaffSalary() {
   const { tenant, user, searchQuery } = useAppStore()
+  const canViewPayroll = user?.role === 'JUNIOR_ADMIN' || user?.role === 'MAIN_ADMIN'
   const { toast } = useToast()
   const [staffList, setStaffList] = useState<StaffMember[]>([])
   const [loading, setLoading] = useState(true)
@@ -71,13 +72,17 @@ export function StaffSalary() {
 
   const handleEdit = (s: StaffMember) => {
     setEditingId(s.id)
-    setForm({ name: s.name, phone: s.phone || '', email: s.email || '', role: s.role || '', department: s.department || '', salary: s.salary, joinDate: s.joinDate ? new Date(s.joinDate).toISOString().split('T')[0] : '', address: '', aadhaar: '', pan: '' })
+    setForm({ name: s.name, phone: s.phone || '', email: s.email || '', role: s.role || '', department: s.department || '', salary: s.salary || 0, joinDate: s.joinDate ? new Date(s.joinDate).toISOString().split('T')[0] : '', address: '', aadhaar: '', pan: '' })
     setShowForm(true)
   }
 
   const handleSave = async () => {
     if (!tenant) return
-    const data = { ...form, joinDate: form.joinDate ? new Date(form.joinDate).toISOString() : null }
+    const data: Record<string, unknown> = {
+      name: form.name, phone: form.phone, email: form.email, role: form.role,
+      department: form.department, joinDate: form.joinDate ? new Date(form.joinDate).toISOString() : null,
+    }
+    if (canViewPayroll) Object.assign(data, { salary: form.salary, address: form.address, aadhaar: form.aadhaar, pan: form.pan })
     const res = await authFetch('/api/staff', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(editingId ? { action: 'update', id: editingId, data } : { action: 'create', tenantId: tenant.id, data }),
@@ -150,12 +155,13 @@ export function StaffSalary() {
     }
   }
 
-  const totalSalary = staffList.filter((s) => s.isActive).reduce((sum, s) => sum + s.salary, 0)
+  const totalSalary = staffList.filter((s) => s.isActive).reduce((sum, s) => sum + (s.salary || 0), 0)
   const activeStaff = staffList.filter((s) => s.isActive).length
 
   const exportData = staffList.map((s) => ({
     'Name': s.name, 'Phone': s.phone || '', 'Department': s.department || '', 'Role': s.role || '',
-    'Monthly Salary': s.salary, 'Join Date': s.joinDate ? formatDate(s.joinDate) : '', 'Status': s.isActive ? 'Active' : 'Inactive',
+    ...(canViewPayroll ? { 'Monthly Salary': s.salary || 0 } : {}),
+    'Join Date': s.joinDate ? formatDate(s.joinDate) : '', 'Status': s.isActive ? 'Active' : 'Inactive',
   }))
 
   if (loading) return <div><AppHeader title="Staff & Salary" /><div className="p-6"><p className="text-muted-foreground">Loading...</p></div></div>
@@ -164,9 +170,9 @@ export function StaffSalary() {
     <div>
       <AppHeader title="Staff & Salary Management" data={exportData} exportFileName="staff-salary" exportSheetName="Staff" />
       <div className="p-4 sm:p-6 pb-8 space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className={`grid grid-cols-1 ${canViewPayroll ? 'sm:grid-cols-2' : ''} gap-4`}>
           <Card className="border-0 shadow-sm"><CardContent className="p-4 flex items-center gap-3"><Users className="h-8 w-8 text-blue-600" /><div><p className="text-xs text-muted-foreground">Active Staff</p><p className="text-lg font-bold">{activeStaff}</p></div></CardContent></Card>
-          <Card className="border-0 shadow-sm"><CardContent className="p-4 flex items-center gap-3"><DollarSign className="h-8 w-8 text-amber-600" /><div><p className="text-xs text-muted-foreground">Monthly Salary Outflow</p><p className="text-lg font-bold">{formatCurrency(totalSalary, tenant?.currency)}</p></div></CardContent></Card>
+          {canViewPayroll && <Card className="border-0 shadow-sm"><CardContent className="p-4 flex items-center gap-3"><DollarSign className="h-8 w-8 text-amber-600" /><div><p className="text-xs text-muted-foreground">Monthly Salary Outflow</p><p className="text-lg font-bold">{formatCurrency(totalSalary, tenant?.currency)}</p></div></CardContent></Card>}
         </div>
 
         {canEdit(user?.role || 'VIEW_ONLY') && <Button onClick={() => { resetForm(); setShowForm(true) }} className="bg-emerald-600 hover:bg-emerald-700"><Plus className="h-4 w-4 mr-2" />Add Staff</Button>}
@@ -174,20 +180,20 @@ export function StaffSalary() {
         <Card className="border-0 shadow-sm">
           <CardContent className="p-0"><div className="overflow-x-auto">
             <Table>
-              <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Department</TableHead><TableHead>Role</TableHead><TableHead className="text-right">Salary</TableHead><TableHead>Status</TableHead><TableHead>Last Paid</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
+              <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Department</TableHead><TableHead>Role</TableHead>{canViewPayroll && <TableHead className="text-right">Salary</TableHead>}<TableHead>Status</TableHead>{canViewPayroll && <TableHead>Last Paid</TableHead>}<TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
               <TableBody>
-                {staffList.length === 0 ? (<TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">No staff members</TableCell></TableRow>) : staffList.map((s) => (
+                {staffList.length === 0 ? (<TableRow><TableCell colSpan={canViewPayroll ? 7 : 5} className="text-center text-muted-foreground py-8">No staff members</TableCell></TableRow>) : staffList.map((s) => (
                   <TableRow key={s.id}>
                     <TableCell className="font-medium">{s.name}</TableCell>
                     <TableCell>{s.department || '-'}</TableCell>
                     <TableCell>{s.role || '-'}</TableCell>
-                    <TableCell className="text-right">{formatCurrency(s.salary, tenant?.currency)}</TableCell>
+                    {canViewPayroll && <TableCell className="text-right">{formatCurrency(s.salary || 0, tenant?.currency)}</TableCell>}
                     <TableCell><Badge variant={s.isActive ? 'default' : 'secondary'} className={s.isActive ? 'bg-emerald-600' : ''}>{s.isActive ? 'Active' : 'Inactive'}</Badge></TableCell>
-                    <TableCell>{s.salaryPayments.length > 0 ? formatDate(s.salaryPayments[0].paidDate) : 'Never'}</TableCell>
+                    {canViewPayroll && <TableCell>{(s.salaryPayments || []).length > 0 ? formatDate(s.salaryPayments![0].paidDate) : 'Never'}</TableCell>}
                     <TableCell className="text-right"><div className="flex justify-end gap-1">
-                      {canEdit(user?.role || 'VIEW_ONLY') && <Button variant="ghost" size="icon" className="h-8 w-8" title="Accrue Salary (Step 1 — record as Payable)" onClick={() => { setSelectedStaffId(s.id); setSelectedSalaryPaymentId(null); setSalaryMode('accrue'); setSalaryForm({ month: new Date().toISOString().slice(0, 7), amount: s.salary, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><CalendarDays className="h-4 w-4 text-amber-600" /></Button>}
-                      {canEdit(user?.role || 'VIEW_ONLY') && s.salaryPayments.some(p => (p as any).status === 'DUE') && <Button variant="ghost" size="icon" className="h-8 w-8" title="Mark Paid (Step 2 — disburse a DUE salary)" onClick={() => { setSelectedStaffId(s.id); const duePayment = s.salaryPayments.find(p => (p as any).status === 'DUE')!; setSelectedSalaryPaymentId(duePayment.id); setSalaryMode('disburse'); setSalaryForm({ month: duePayment.month, amount: duePayment.amount, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><DollarSign className="h-4 w-4 text-emerald-600" /></Button>}
-                      {canEdit(user?.role || 'VIEW_ONLY') && <Button variant="ghost" size="icon" className="h-8 w-8" title="Pay Salary (direct — single entry)" onClick={() => { setSelectedStaffId(s.id); setSelectedSalaryPaymentId(null); setSalaryMode('pay'); setSalaryForm({ month: new Date().toISOString().slice(0, 7), amount: s.salary, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><Plus className="h-4 w-4 text-emerald-600" /></Button>}
+                      {canViewPayroll && <Button variant="ghost" size="icon" className="h-8 w-8" title="Accrue Salary (Step 1 — record as Payable)" onClick={() => { setSelectedStaffId(s.id); setSelectedSalaryPaymentId(null); setSalaryMode('accrue'); setSalaryForm({ month: new Date().toISOString().slice(0, 7), amount: s.salary || 0, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><CalendarDays className="h-4 w-4 text-amber-600" /></Button>}
+                      {canViewPayroll && (s.salaryPayments || []).some(p => (p as any).status === 'DUE') && <Button variant="ghost" size="icon" className="h-8 w-8" title="Mark Paid (Step 2 — disburse a DUE salary)" onClick={() => { setSelectedStaffId(s.id); const duePayment = (s.salaryPayments || []).find(p => (p as any).status === 'DUE')!; setSelectedSalaryPaymentId(duePayment.id); setSalaryMode('disburse'); setSalaryForm({ month: duePayment.month, amount: duePayment.amount, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><DollarSign className="h-4 w-4 text-emerald-600" /></Button>}
+                      {canViewPayroll && <Button variant="ghost" size="icon" className="h-8 w-8" title="Pay Salary (direct — single entry)" onClick={() => { setSelectedStaffId(s.id); setSelectedSalaryPaymentId(null); setSalaryMode('pay'); setSalaryForm({ month: new Date().toISOString().slice(0, 7), amount: s.salary || 0, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><Plus className="h-4 w-4 text-emerald-600" /></Button>}
                       {canCorrect(user?.role || 'VIEW_ONLY') && <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleEdit(s)}><Pencil className="h-4 w-4" /></Button>}
                       {canManage(user?.role || 'VIEW_ONLY') && <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => handleDelete(s.id)}><Trash2 className="h-4 w-4" /></Button>}
                     </div></TableCell>
@@ -209,11 +215,11 @@ export function StaffSalary() {
                 <div><Label>Email</Label><Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
                 <div><Label>Department</Label><Input value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} /></div>
                 <div><Label>Role/Designation</Label><Input value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} /></div>
-                <div><Label>Monthly Salary</Label><Input type="number" value={form.salary || ''} onChange={(e) => setForm({ ...form, salary: Number(e.target.value) })} /></div>
+                {canViewPayroll && <div><Label>Monthly Salary</Label><Input type="number" value={form.salary || ''} onChange={(e) => setForm({ ...form, salary: Number(e.target.value) })} /></div>}
                 <div><Label>Join Date</Label><Input type="date" value={form.joinDate} onChange={(e) => setForm({ ...form, joinDate: e.target.value })} /></div>
-                <div><Label>Aadhaar</Label><Input value={form.aadhaar} onChange={(e) => setForm({ ...form, aadhaar: e.target.value })} /></div>
+                {canViewPayroll && <div><Label>Aadhaar</Label><Input value={form.aadhaar} onChange={(e) => setForm({ ...form, aadhaar: e.target.value })} /></div>}
               </div>
-              <div><Label>Address</Label><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
+              {canViewPayroll && <div><Label>Address</Label><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>}
               {/* v4.67: Fingerprint Scanner (WebAuthn) + v4.154: USB Scanner (Electron) */}
               <div className="border-t pt-3 space-y-2">
                 <Label className="text-xs text-muted-foreground">Biometric Authentication (Optional)</Label>
