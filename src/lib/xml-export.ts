@@ -39,7 +39,7 @@ function quantity(value: unknown, label: string): string {
   return String(Number(parsed.toFixed(6)))
 }
 
-function tallyDate(value: unknown): string {
+function xmlDate(value: unknown): string {
   const date = value instanceof Date ? value : new Date(String(value ?? ''))
   if (!Number.isFinite(date.getTime())) throw new Error('XML export contains an invalid transaction date.')
   return date.getUTCFullYear() +
@@ -185,7 +185,7 @@ function transactionItems(raw: unknown, inventoryByName: Map<string, RecordLike>
 
 function voucher(type: string, number: unknown, date: unknown, partyName: string, narration: string, entries: string[]): string {
   return message('<VOUCHER VCHTYPE="' + xml(type) + '" ACTION="Create" OBJVIEW="Accounting Voucher View">' +
-    '<DATE>' + tallyDate(date) + '</DATE><VOUCHERTYPENAME>' + xml(type) + '</VOUCHERTYPENAME>' +
+    '<DATE>' + xmlDate(date) + '</DATE><VOUCHERTYPENAME>' + xml(type) + '</VOUCHERTYPENAME>' +
     '<VOUCHERNUMBER>' + xml(number) + '</VOUCHERNUMBER><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW><ISINVOICE>No</ISINVOICE>' +
     (partyName ? '<PARTYLEDGERNAME>' + xml(partyName) + '</PARTYLEDGERNAME>' : '') +
     '<NARRATION>' + xml(narration) + '</NARRATION>' + entries.join('') + '</VOUCHER>')

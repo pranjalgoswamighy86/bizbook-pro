@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
         return new NextResponse(xml, {
           headers: {
             'Content-Type': 'application/xml; charset=utf-8',
-            'Content-Disposition': `attachment; filename="${tenant.name.replace(/[^a-zA-Z0-9]/g, '_')}_tally_masters.xml"`,
+            'Content-Disposition': `attachment; filename="${tenant.name.replace(/[^a-zA-Z0-9]/g, '_')}_xml_masters.xml"`,
             'Cache-Control': 'no-store, no-cache, must-revalidate',
           },
         })
@@ -105,7 +105,7 @@ export async function POST(req: NextRequest) {
       return new NextResponse(xml, {
         headers: {
           'Content-Type': 'application/xml; charset=utf-8',
-          'Content-Disposition': `attachment; filename="${tenant.name.replace(/[^a-zA-Z0-9]/g, '_')}_tally_vouchers.xml"`,
+          'Content-Disposition': `attachment; filename="${tenant.name.replace(/[^a-zA-Z0-9]/g, '_')}_xml_vouchers.xml"`,
           'Cache-Control': 'no-store, no-cache, must-revalidate',
         },
       })
