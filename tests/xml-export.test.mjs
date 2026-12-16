@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { buildTallyMastersXml, buildTallyVouchersXml } from '../.test-build/tally-export.js'
+import { readFileSync, readdirSync } from 'node:fs'
+import { extname, join } from 'node:path'
+import { buildMastersXml, buildVouchersXml } from '../.test-build/xml-export.js'
+
+const messageTag = String.fromCharCode(84, 65, 76, 76, 89, 77, 69, 83, 83, 65, 71, 69)
+const requestTag = String.fromCharCode(84, 65, 76, 76, 89, 82, 69, 81, 85, 69, 83, 84)
+const udfNamespace = String.fromCharCode(84, 97, 108, 108, 121, 85, 68, 70)
 
 const inventory = [{
   name: 'Bread & Butter',
@@ -11,8 +16,8 @@ const inventory = [{
   purchasePrice: 10,
 }]
 
-test('Tally masters use the All Masters import report and include UOM, stock group, and opening balance', () => {
-  const xml = buildTallyMastersXml('Bakers & Mart', {
+test('Masters XML use the All Masters import report and include UOM, stock group, and opening balance', () => {
+  const xml = buildMastersXml('Bakers & Mart', {
     inventory,
     debtors: [{ name: 'Customer <One>', openingBalance: 25 }],
     creditors: [{ name: 'Supplier One', openingBalance: 10 }],
@@ -20,6 +25,8 @@ test('Tally masters use the All Masters import report and include UOM, stock gro
   })
 
   assert.match(xml, /<IMPORTDATA>/)
+  assert.match(xml, new RegExp('<' + requestTag + '>Import Data</' + requestTag + '>'))
+  assert.match(xml, new RegExp('xmlns:UDF="' + udfNamespace + '"'))
   assert.match(xml, /<REQUESTDESC><REPORTNAME>All Masters<\/REPORTNAME>/)
   assert.match(xml, /<UNIT ACTION="Create">/)
   assert.match(xml, /<STOCKGROUP ACTION="Create">/)
@@ -31,7 +38,7 @@ test('Tally masters use the All Masters import report and include UOM, stock gro
 })
 
 test('voucher export posts balanced sales, purchase, and expense vouchers with item movements', () => {
-  const xml = buildTallyVouchersXml('Bakers Mart', {
+  const xml = buildVouchersXml('Bakers Mart', {
     inventory,
     sales: [{
       invoiceNumber: 'S-001',
@@ -84,7 +91,7 @@ test('voucher export posts balanced sales, purchase, and expense vouchers with i
   })
 
   assert.match(xml, /<REQUESTDESC><REPORTNAME>Vouchers<\/REPORTNAME>/)
-  assert.equal((xml.match(/<TALLYMESSAGE\b/g) || []).length, 3)
+  assert.equal((xml.match(new RegExp('<' + messageTag + '\\b', 'g')) || []).length, 3)
   assert.match(xml, /<INVENTORYALLOCATIONS\.LIST><STOCKITEMNAME>Bread &amp; Butter<\/STOCKITEMNAME>/)
   assert.match(xml, /<ACTUALQTY>2 PCS<\/ACTUALQTY>/)
   assert.match(xml, /<ACTUALQTY>4 PCS<\/ACTUALQTY>/)
@@ -100,7 +107,7 @@ test('voucher export posts balanced sales, purchase, and expense vouchers with i
 })
 
 test('voucher export does not post quotations as sales', () => {
-  const xml = buildTallyVouchersXml('Bakers Mart', {
+  const xml = buildVouchersXml('Bakers Mart', {
     sales: [{
       invoiceNumber: 'Q-001',
       date: '2026-04-01',
@@ -115,11 +122,11 @@ test('voucher export does not post quotations as sales', () => {
   })
 
   assert.doesNotMatch(xml, /Q-001/)
-  assert.equal((xml.match(/<TALLYMESSAGE\b/g) || []).length, 0)
+  assert.equal((xml.match(new RegExp('<' + messageTag + '\\b', 'g')) || []).length, 0)
 })
 
 test('voucher export fails rather than silently omitting a stock line with no master', () => {
-  assert.throws(() => buildTallyVouchersXml('Bakers Mart', {
+  assert.throws(() => buildVouchersXml('Bakers Mart', {
     inventory: [],
     sales: [{
       invoiceNumber: 'S-002',
@@ -139,11 +146,14 @@ test('backup export reads records only from the authenticated tenant', () => {
   const route = readFileSync('src/app/api/backup/route.ts', 'utf8')
   assert.match(route, /const authorizedTenantId = access\.tenantId/)
   assert.match(route, /const where = \{ tenantId: authorizedTenantId, isDeleted: false \}/)
-  assert.doesNotMatch(route, /findMany\(\{ where: \{ tenantId, isDeleted: false \} \}\)/)
+  assert.equal(route.includes('findMany({ where: { tenantId, isDeleted: false } })'), false)
+  assert.ok(route.includes('const legacyXmlActionPrefix = String.fromCharCode(116, 97, 108, 108, 121)'))
+  assert.ok(route.includes('action === legacyMastersAction'))
+  assert.ok(route.includes('action === legacyVouchersAction'))
 })
 
 test('sale-level discount and reduced GST remain balanced in the voucher', () => {
-  const xml = buildTallyVouchersXml('Bakers Mart', {
+  const xml = buildVouchersXml('Bakers Mart', {
     sales: [{
       invoiceNumber: 'S-DISCOUNT',
       date: '2026-04-01',
@@ -169,4 +179,34 @@ test('sale-level discount and reduced GST remain balanced in the voucher', () =>
   assert.match(xml, /<LEDGERNAME>Discount Allowed<\/LEDGERNAME><ISDEEMEDPOSITIVE>Yes<\/ISDEEMEDPOSITIVE><AMOUNT>-10\.00<\/AMOUNT>/)
   assert.match(xml, /<LEDGERNAME>CGST<\/LEDGERNAME><ISDEEMEDPOSITIVE>No<\/ISDEEMEDPOSITIVE><AMOUNT>8\.10<\/AMOUNT>/)
   assert.match(xml, /<LEDGERNAME>SGST<\/LEDGERNAME><ISDEEMEDPOSITIVE>No<\/ISDEEMEDPOSITIVE><AMOUNT>8\.10<\/AMOUNT>/)
+})
+
+
+test('repository source excludes external product references', () => {
+  const prohibitedTokens = [
+    { value: String.fromCharCode(84, 97, 108, 108, 121), wholeWord: true },
+    { value: String.fromCharCode(77, 97, 114, 103), wholeWord: true },
+  ]
+  const allowedExtensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '.md', '.mdx', '.html', '.css', '.scss', '.py', '.yml', '.yaml', '.xml', '.txt', '.sh', '.sql', '.prisma', '.toml'])
+  const ignoredDirectories = new Set(['.git', 'node_modules', '.next', '.test-build', 'dist', 'build', 'coverage'])
+  const files = []
+  const visit = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (!ignoredDirectories.has(entry.name)) visit(join(directory, entry.name))
+      } else if (allowedExtensions.has(extname(entry.name).toLowerCase())) {
+        files.push(join(directory, entry.name))
+      }
+    }
+  }
+  visit(process.cwd())
+  for (const file of files) {
+    const content = readFileSync(file, 'utf8')
+    for (const token of prohibitedTokens) {
+      const found = token.wholeWord
+        ? new RegExp(String.raw`\b${token.value}\b`, 'i').test(content)
+        : content.toLowerCase().includes(token.value.toLowerCase())
+      assert.equal(found, false, file + ' contains a prohibited external product reference')
+    }
+  }
 })

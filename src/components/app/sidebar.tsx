@@ -97,7 +97,7 @@ export function AppSidebar() {
   const currentView = useAppStore((s) => s.currentView)
   const setView = useAppStore((s) => s.setView)
   const user = useAppStore((s) => s.user)
-  const tenantName = useAppStore((s) => s.tenant?.name) || '' // v6.30.2: FIX — AppState had no tenantName field; was always undefined → download filenames were "undefined_tally_export.xml" and sidebar showed no business name
+  const tenantName = useAppStore((s) => s.tenant?.name) || '' // v6.30.2: FIX — AppState had no tenantName field; was always undefined → download filenames were "undefined_xml_export.xml" and sidebar showed no business name
   const tenantId = useAppStore((s) => s.tenant?.id)
   const companies = useAppStore((s) => s.companies)
   const sidebarOpen = useAppStore((s) => s.sidebarOpen)
@@ -198,7 +198,7 @@ export function AppSidebar() {
     return unsubscribe
   }, [closeMobileDrawer])
 
-  const handleDownloadBackup = async (format: 'json' | 'tally-masters' | 'tally-vouchers') => {
+  const handleDownloadBackup = async (format: 'json' | 'xml-masters' | 'xml-vouchers') => {
     if (!tenantId) return
     setBackupLoading(true)
     try {
@@ -223,7 +223,7 @@ export function AppSidebar() {
         const url = URL.createObjectURL(blob)
         const a = document.createElement('a')
         a.href = url
-        a.download = `${tenantName.replace(/[^a-zA-Z0-9]/g, '_')}_${format === 'tally-masters' ? 'tally_masters' : 'tally_vouchers'}.xml`
+        a.download = `${tenantName.replace(/[^a-zA-Z0-9]/g, '_')}_${format === 'xml-masters' ? 'xml_masters' : 'xml_vouchers'}.xml`
         a.click()
         URL.revokeObjectURL(url)
       } else {
@@ -237,7 +237,7 @@ export function AppSidebar() {
         URL.revokeObjectURL(url)
       }
 
-      toast({ title: 'Export Downloaded', description: `${format === 'json' ? 'JSON backup' : (format === 'tally-masters' ? 'Tally masters XML' : 'Tally vouchers XML')} saved successfully.` })
+      toast({ title: 'Export Downloaded', description: `${format === 'json' ? 'JSON backup' : (format === 'xml-masters' ? 'Masters XML' : 'Vouchers XML')} saved successfully.` })
     } catch {
       toast({ title: 'Export Failed', description: 'Network error. Please try again.', variant: 'destructive' })
     } finally {
@@ -391,7 +391,7 @@ export function AppSidebar() {
       {/* Backup buttons */}
       <div className="px-3 py-2 space-y-1 shrink-0">
         <p className="text-xs font-medium text-sidebar-foreground/60 px-2 mb-1">Data Backup</p>
-        <p className="px-2 text-[10px] text-sidebar-foreground/50">Import Tally Masters before Vouchers.</p>
+        <p className="px-2 text-[10px] text-sidebar-foreground/50">Import Masters before Vouchers.</p>
         <button
           onClick={() => handleDownloadBackup('json')}
           disabled={backupLoading}
@@ -401,20 +401,20 @@ export function AppSidebar() {
           Download Backup (JSON)
         </button>
                 <button
-          onClick={() => handleDownloadBackup('tally-masters')}
+          onClick={() => handleDownloadBackup('xml-masters')}
           disabled={backupLoading}
           className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
         >
           <Download className="h-3.5 w-3.5" />
-          Export Tally Masters (XML)
+          Export Masters (XML)
         </button>
         <button
-          onClick={() => handleDownloadBackup('tally-vouchers')}
+          onClick={() => handleDownloadBackup('xml-vouchers')}
           disabled={backupLoading}
           className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
         >
           <Download className="h-3.5 w-3.5" />
-          Export Tally Vouchers (XML)
+          Export Vouchers (XML)
         </button>
       </div>
 
@@ -607,7 +607,7 @@ export function AppSidebar() {
       {sidebarOpen && (
         <div className="px-3 py-2 space-y-1 shrink-0">
           <p className="text-xs font-medium text-sidebar-foreground/60 px-2 mb-1">Data Backup</p>
-        <p className="px-2 text-[10px] text-sidebar-foreground/50">Import Tally Masters before Vouchers.</p>
+        <p className="px-2 text-[10px] text-sidebar-foreground/50">Import Masters before Vouchers.</p>
           <button
             onClick={() => handleDownloadBackup('json')}
             disabled={backupLoading}
@@ -617,20 +617,20 @@ export function AppSidebar() {
             Download Backup (JSON)
           </button>
                     <button
-            onClick={() => handleDownloadBackup('tally-masters')}
+            onClick={() => handleDownloadBackup('xml-masters')}
             disabled={backupLoading}
             className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
           >
             <Download className="h-3.5 w-3.5" />
-            Export Tally Masters (XML)
+            Export Masters (XML)
           </button>
           <button
-            onClick={() => handleDownloadBackup('tally-vouchers')}
+            onClick={() => handleDownloadBackup('xml-vouchers')}
             disabled={backupLoading}
             className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
           >
             <Download className="h-3.5 w-3.5" />
-            Export Tally Vouchers (XML)
+            Export Vouchers (XML)
           </button>
         </div>
       )}

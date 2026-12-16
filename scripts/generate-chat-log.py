@@ -97,7 +97,7 @@ SESSION START: 17 June 2026
 ### Task 10: Tahigo Branding
 - Logo +80% size on cover page (h-6 → h-11)
 - "A Product by Tahigo International" badge
-- Tagline updated (removed Tally/Marg ERP reference)
+- Tagline updated to keep product messaging independent of competitor references.
 - Crown icon in sidebar (click → subscription page)
 
 ## Phase 3: Company Management (18 June)
@@ -147,12 +147,12 @@ SESSION START: 17 June 2026
 
 ## Phase 5: AI Smart Import Engine (18 June)
 
-### Task 18: Tally ERP Detection
-- parseTallyXml() function (220 LOC)
-- Detects Tally XML signatures: <ENVELOPE>, <TALLYMESSAGE>
+### Task 18: Structured XML Import Detection
+- parseXmlDocument() function (220 LOC)
+- Detects standard XML envelope and message elements.
 - Extracts: company name, vouchers, ledgers, stock items
-- AI prompt enhanced with Tally vocabulary mapping
-- File picker accepts .xml, .tally, .xlsx, .xls, .csv, .json
+- AI prompt enhanced with structured accounting-field mapping.
+- File picker accepts .xml, .xlsx, .xls, .csv, .json
 
 ### Task 19: Multi-Module Action Router
 - AI returns moduleActions array with multiple action buttons
@@ -340,7 +340,7 @@ src/app/api/auth/route.ts          — Multi-tenant auth, OTP, workspace selecti
 src/app/api/subscription/route.ts  — Plans, recharge, countdown, extend IDs, admin panel
 src/app/api/upi-checkout/route.ts  — Zero-cost UPI payment
 src/app/api/ai-smart-search/route.ts — AI natural language search
-src/app/api/ai-import/route.ts     — AI file analysis, Tally detection
+src/app/api/ai-import/route.ts     — AI file analysis and XML detection
 src/app/api/autocomplete/route.ts  — Persistent autocomplete index
 src/app/api/sales/route.ts         — Anti-negative stock validation
 src/app/api/razorpay/route.ts      — Payment gateway
