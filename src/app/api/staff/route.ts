@@ -604,12 +604,13 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'salary-history') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
-      const access = await requireAuthAndTenant(req, tenantId)
+      const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
       const { staffId } = body
+      if (typeof staffId !== 'string' || !staffId.trim()) {
+        return NextResponse.json({ error: 'A valid staff member is required' }, { status: 400 })
+      }
       // v6.30.3: SECURITY FIX — was: findMany({ where: { staffId } }) with no
       // tenantId filter. A caller could read another tenant's staff salary
       // history by passing their staffId. Now scopes by tenantId + verifies
@@ -622,7 +623,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Staff not found' }, { status: 404 })
       }
       const payments = await db.salaryPayment.findMany({
-        where: { staffId, tenantId: access.tenantId },
+        where: { staffId, tenantId: access.tenantId, isDeleted: false },
         orderBy: { paidDate: 'desc' },
       })
       return NextResponse.json({ payments })
