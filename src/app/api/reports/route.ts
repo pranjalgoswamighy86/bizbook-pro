@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
         db.salaryPayment.aggregate({ where: salaryDateFilter, _count: true }),
       ])
 
-      const accountById = new Map(accounts.map(account => [account.id, account]))
+      const accountById = new Map(accounts.map(account => [account.id, account] as const))
       const netByCode = new Map<string, number>()
       const netByType = new Map<string, number>()
       for (const row of grouped) {
