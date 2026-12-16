@@ -9,79 +9,107 @@ export async function POST(req: NextRequest) {
     const { action, tenantId } = body
 
     if (action === 'pnl') {
-      // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
-      // --------------------------------------------------
 
       const { startDate, endDate } = body
-      const dateFilter: Record<string, unknown> = { tenantId, isDeleted: false }
-      if (startDate && endDate) {
-        dateFilter.date = { gte: new Date(startDate), lt: new Date(endDate) }
+      const parsedStart = startDate ? new Date(startDate) : null
+      const parsedEnd = endDate ? new Date(endDate) : null
+      if ((startDate && (!parsedStart || Number.isNaN(parsedStart.getTime()))) ||
+          (endDate && (!parsedEnd || Number.isNaN(parsedEnd.getTime()))) ||
+          (parsedStart && parsedEnd && parsedStart >= parsedEnd)) {
+        return NextResponse.json({ error: 'A valid reporting date range is required.' }, { status: 400 })
       }
 
-      // v4.159: SalaryPayment has 'paidDate' not 'date' — separate filter
-      const salaryDateFilter: Record<string, unknown> = { tenantId, isDeleted: false }
-      if (startDate && endDate) {
-        salaryDateFilter.paidDate = { gte: new Date(startDate), lt: new Date(endDate) }
+      // The P&L is derived from posted journal lines, not invoice totals.
+      // Purchases are frequently capitalized into inventory; treating every
+      // purchase invoice as COGS materially understates profit and ignores
+      // stock remaining at period end. This also keeps the report aligned
+      // with the Trial Balance and Balance Sheet.
+      const entryFilter: Record<string, unknown> = {
+        tenantId: access.tenantId,
+        isPosted: true,
+      }
+      if (parsedStart || parsedEnd) {
+        entryFilter.entryDate = {
+          ...(parsedStart ? { gte: parsedStart } : {}),
+          ...(parsedEnd ? { lt: parsedEnd } : {}),
+        }
       }
 
-      // v4.59: Use select to only fetch needed fields (was loading entire records)
-      // This reduces DB response size by 80-90% for large tables
-      const [sales, purchases, expenses, receipts, payments] = await Promise.all([
-        db.sale.findMany({ where: dateFilter, select: { totalAmount: true, subtotal: true, gstAmount: true, discountPercent: true, date: true, partyName: true } }),
-        db.purchase.findMany({ where: dateFilter, select: { subtotal: true, gstAmount: true, date: true, partyName: true } }),
-        db.expense.findMany({ where: dateFilter, select: { amount: true, category: true, date: true, description: true, paymentMode: true } }),
-        db.receipt.findMany({ where: dateFilter, select: { amount: true, date: true, partyName: true, paymentMode: true } }),
-        db.payment.findMany({ where: dateFilter, select: { amount: true, date: true, partyName: true, paymentMode: true } }),
+      const dateFilter: Record<string, unknown> = {
+        tenantId: access.tenantId,
+        isDeleted: false,
+      }
+      if (parsedStart || parsedEnd) {
+        dateFilter.date = {
+          ...(parsedStart ? { gte: parsedStart } : {}),
+          ...(parsedEnd ? { lt: parsedEnd } : {}),
+        }
+      }
+
+      const salaryDateFilter: Record<string, unknown> = {
+        tenantId: access.tenantId,
+        isDeleted: false,
+      }
+      if (parsedStart || parsedEnd) {
+        salaryDateFilter.paidDate = {
+          ...(parsedStart ? { gte: parsedStart } : {}),
+          ...(parsedEnd ? { lt: parsedEnd } : {}),
+        }
+      }
+
+      const [accounts, grouped, salesAgg, purchasesAgg, expenses, receiptsAgg, paymentsAgg, salaryAgg] = await Promise.all([
+        db.account.findMany({ where: { tenantId: access.tenantId } }),
+        db.journalEntryLine.groupBy({
+          by: ['accountId'],
+          where: { entry: entryFilter },
+          _sum: { debit: true, credit: true },
+        }),
+        db.sale.aggregate({ where: dateFilter, _sum: { gstAmount: true }, _count: true }),
+        db.purchase.aggregate({ where: dateFilter, _sum: { gstAmount: true }, _count: true }),
+        db.expense.findMany({
+          where: dateFilter,
+          select: { amount: true, category: true },
+        }),
+        db.receipt.aggregate({ where: dateFilter, _sum: { amount: true } }),
+        db.payment.aggregate({ where: dateFilter, _sum: { amount: true } }),
+        db.salaryPayment.aggregate({ where: salaryDateFilter, _count: true }),
       ])
 
-      // v4.59: Use aggregate for totals (DB-side computation, no data transfer)
-      // Was: findMany → load all records → reduce in JS → much slower for large datasets
-      const [salesAgg, purchasesAgg, expensesAgg, receiptsAgg, paymentsAgg, salaryAgg] = await Promise.all([
-        db.sale.aggregate({ where: dateFilter, _sum: { totalAmount: true, subtotal: true, gstAmount: true }, _count: true }),
-        db.purchase.aggregate({ where: dateFilter, _sum: { subtotal: true, gstAmount: true }, _count: true }),
-        db.expense.aggregate({ where: dateFilter, _sum: { amount: true }, _count: true }),
-        db.receipt.aggregate({ where: dateFilter, _sum: { amount: true }, _count: true }),
-        db.payment.aggregate({ where: dateFilter, _sum: { amount: true }, _count: true }),
-        // v4.159: Include salary payments in P&L (was missing — net profit was overstated)
-        db.salaryPayment.aggregate({ where: salaryDateFilter, _sum: { amount: true }, _count: true }),
-      ])
+      const accountById = new Map(accounts.map(account => [account.id, account] as const))
+      const netByCode = new Map<string, number>()
+      const netByType = new Map<string, number>()
+      for (const row of grouped) {
+        const account = accountById.get(row.accountId)
+        if (!account) continue
+        const debit = Number(row._sum.debit || 0)
+        const credit = Number(row._sum.credit || 0)
+        const netDebit = roundTo2(debit - credit)
+        netByCode.set(account.accountCode, roundTo2((netByCode.get(account.accountCode) || 0) + netDebit))
+        netByType.set(account.type, roundTo2((netByType.get(account.type) || 0) + netDebit))
+      }
 
-      // v6.28.2: CRITICAL FIX — account for sale-level discounts in revenue.
-      // Previously, `totalRevenue = salesAgg._sum.subtotal` which is the
-      // PRE-sale-discount subtotal. For a sale with subtotal=₹16,000 and
-      // discountPercent=50, the true revenue is ₹8,000, but the P&L showed
-      // ₹16,000 — overstating revenue and net profit by the discount amount.
-      //
-      // Now: compute post-discount revenue = SUM(subtotal × (1 - discountPercent/100))
-      // using the findMany results (which include discountPercent). This matches
-      // the Sale Register's `taxableAmount` formula exactly.
-      const totalRevenue = Math.round(sales.reduce((sum, s) => {
-        const discount = (s.subtotal || 0) * ((s as any).discountPercent || 0) / 100
-        return sum + (s.subtotal || 0) - discount
-      }, 0) * 100) / 100
-      const totalCostOfGoods = purchasesAgg._sum.subtotal || 0
-      const totalGstPaid = purchasesAgg._sum.gstAmount || 0
-      const totalGstCollected = salesAgg._sum.gstAmount || 0
-      const totalExpenses = expensesAgg._sum.amount || 0
-      const totalSalaries = salaryAgg._sum.amount || 0  // v4.159
-      const grossProfit = totalRevenue - totalCostOfGoods
-      const netProfit = grossProfit - totalExpenses - totalSalaries  // v4.159: subtract salaries
-      const totalReceipts = receiptsAgg._sum.amount || 0
-      const totalPayments = paymentsAgg._sum.amount || 0
-      const salesCount = salesAgg._count || 0
-      const purchaseCount = purchasesAgg._count || 0
-      const expenseCount = expensesAgg._count || 0
-      const salaryCount = salaryAgg._count || 0  // v4.159
+      const revenueCredit = -(netByType.get('Revenue') || 0)
+      const discountAllowed = netByCode.get('40150') || 0
+      const totalRevenue = roundTo2(revenueCredit - discountAllowed)
+      const totalCostOfGoods = roundTo2(
+        (netByCode.get('50100') || 0) + (netByCode.get('50200') || 0),
+      )
+      const totalSalaries = roundTo2(netByCode.get('50400') || 0)
+      const totalExpenses = roundTo2(accounts
+        .filter(account => account.type === 'Expense' &&
+          !['40150', '50100', '50200', '50400'].includes(account.accountCode))
+        .reduce((sum, account) => sum + (netByCode.get(account.accountCode) || 0), 0))
+      const grossProfit = roundTo2(totalRevenue - totalCostOfGoods)
+      const netProfit = roundTo2(grossProfit - totalExpenses - totalSalaries)
 
-      // v4.59: For category breakdown, still use findMany with select (need individual records)
-      const expensesForCategory = await db.expense.findMany({
-        where: dateFilter,
-        select: { amount: true, category: true }
-      })
-      const expenseByCategory = expensesForCategory.reduce<Record<string, number>>((acc, e) => {
-        acc[e.category] = (acc[e.category] || 0) + e.amount
+      const totalGstCollected = roundTo2(salesAgg._sum.gstAmount || 0)
+      const totalGstPaid = roundTo2(purchasesAgg._sum.gstAmount || 0)
+      const totalReceipts = roundTo2(receiptsAgg._sum.amount || 0)
+      const totalPayments = roundTo2(paymentsAgg._sum.amount || 0)
+      const expenseByCategory = expenses.reduce<Record<string, number>>((acc, expense) => {
+        acc[expense.category] = roundTo2((acc[expense.category] || 0) + expense.amount)
         return acc
       }, {})
 
@@ -90,19 +118,19 @@ export async function POST(req: NextRequest) {
         totalCostOfGoods,
         grossProfit,
         totalExpenses,
-        totalSalaries,  // v4.159: new field
+        totalSalaries,
         netProfit,
         totalGstCollected,
         totalGstPaid,
-        netGst: totalGstCollected - totalGstPaid,
+        netGst: roundTo2(totalGstCollected - totalGstPaid),
         totalReceipts,
         totalPayments,
-        netCashFlow: totalReceipts - totalPayments,
+        netCashFlow: roundTo2(totalReceipts - totalPayments),
         expenseByCategory,
-        salesCount: sales.length,
-        purchaseCount: purchases.length,
+        salesCount: salesAgg._count || 0,
+        purchaseCount: purchasesAgg._count || 0,
         expenseCount: expenses.length,
-        salaryCount,  // v4.159: new field
+        salaryCount: salaryAgg._count || 0,
       })
     }
 
