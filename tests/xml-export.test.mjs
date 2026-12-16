@@ -146,10 +146,10 @@ test('backup export reads records only from the authenticated tenant', () => {
   const route = readFileSync('src/app/api/backup/route.ts', 'utf8')
   assert.match(route, /const authorizedTenantId = access\.tenantId/)
   assert.match(route, /const where = \{ tenantId: authorizedTenantId, isDeleted: false \}/)
-  assert.doesNotMatch(route, /findMany\\(\\{ where: \\{ tenantId, isDeleted: false \\} \\}\\)/)
-  assert.match(route, /const legacyXmlActionPrefix = String\\.fromCharCode\\(116, 97, 108, 108, 121\\)/)
-  assert.match(route, /action === legacyMastersAction/)
-  assert.match(route, /action === legacyVouchersAction/)
+  assert.equal(route.includes('findMany({ where: { tenantId, isDeleted: false } })'), false)
+  assert.ok(route.includes('const legacyXmlActionPrefix = String.fromCharCode(116, 97, 108, 108, 121)'))
+  assert.ok(route.includes('action === legacyMastersAction'))
+  assert.ok(route.includes('action === legacyVouchersAction'))
 })
 
 test('sale-level discount and reduced GST remain balanced in the voucher', () => {
@@ -204,7 +204,7 @@ test('repository source excludes external product references', () => {
     const content = readFileSync(file, 'utf8')
     for (const token of prohibitedTokens) {
       const found = token.wholeWord
-        ? new RegExp('\\\\b' + token.value + '\\\\b', 'i').test(content)
+        ? new RegExp(String.raw`\\b${token.value}\\b`, 'i').test(content)
         : content.toLowerCase().includes(token.value.toLowerCase())
       assert.equal(found, false, file + ' contains a prohibited external product reference')
     }
