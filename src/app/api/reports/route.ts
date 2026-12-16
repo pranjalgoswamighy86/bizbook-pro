@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const [accounts, grouped, salesAgg, purchasesAgg, expenses, receiptsAgg, paymentsAgg] = await Promise.all([
+      const [accounts, grouped, salesAgg, purchasesAgg, expenses, receiptsAgg, paymentsAgg, salaryAgg] = await Promise.all([
         db.account.findMany({ where: { tenantId: access.tenantId } }),
         db.journalEntryLine.groupBy({
           by: ['accountId'],
@@ -74,6 +74,7 @@ export async function POST(req: NextRequest) {
         }),
         db.receipt.aggregate({ where: dateFilter, _sum: { amount: true } }),
         db.payment.aggregate({ where: dateFilter, _sum: { amount: true } }),
+        db.salaryPayment.aggregate({ where: salaryDateFilter, _count: true }),
       ])
 
       const accountById = new Map(accounts.map(account => [account.id, account]))
@@ -89,18 +90,17 @@ export async function POST(req: NextRequest) {
         netByType.set(account.type, roundTo2((netByType.get(account.type) || 0) + netDebit))
       }
 
-      const revenueCredit = Math.max(0, -(netByType.get('Revenue') || 0))
-      const discountAllowed = Math.max(0, netByCode.get('40150') || 0)
+      const revenueCredit = -(netByType.get('Revenue') || 0)
+      const discountAllowed = netByCode.get('40150') || 0
       const totalRevenue = roundTo2(revenueCredit - discountAllowed)
       const totalCostOfGoods = roundTo2(
-        Math.max(0, netByCode.get('50100') || 0) +
-        Math.max(0, netByCode.get('50200') || 0),
+        (netByCode.get('50100') || 0) + (netByCode.get('50200') || 0),
       )
-      const totalSalaries = roundTo2(Math.max(0, netByCode.get('50400') || 0))
+      const totalSalaries = roundTo2(netByCode.get('50400') || 0)
       const totalExpenses = roundTo2(accounts
         .filter(account => account.type === 'Expense' &&
           !['40150', '50100', '50200', '50400'].includes(account.accountCode))
-        .reduce((sum, account) => sum + Math.max(0, netByCode.get(account.accountCode) || 0), 0))
+        .reduce((sum, account) => sum + (netByCode.get(account.accountCode) || 0), 0))
       const grossProfit = roundTo2(totalRevenue - totalCostOfGoods)
       const netProfit = roundTo2(grossProfit - totalExpenses - totalSalaries)
 
@@ -130,7 +130,7 @@ export async function POST(req: NextRequest) {
         salesCount: salesAgg._count || 0,
         purchaseCount: purchasesAgg._count || 0,
         expenseCount: expenses.length,
-        salaryCount: 0,
+        salaryCount: salaryAgg._count || 0,
       })
     }
 
