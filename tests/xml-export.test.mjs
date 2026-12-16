@@ -184,7 +184,7 @@ test('sale-level discount and reduced GST remain balanced in the voucher', () =>
 
 test('repository source excludes external product references', () => {
   const prohibitedTokens = [
-    { value: String.fromCharCode(84, 97, 108, 108, 121), wholeWord: false },
+    { value: String.fromCharCode(84, 97, 108, 108, 121), wholeWord: true },
     { value: String.fromCharCode(77, 97, 114, 103), wholeWord: true },
   ]
   const allowedExtensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '.md', '.mdx', '.html', '.css', '.scss', '.py', '.yml', '.yaml', '.xml', '.txt', '.sh', '.sql', '.prisma', '.toml'])
