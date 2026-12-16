@@ -72,7 +72,7 @@ export function StaffSalary() {
 
   const handleEdit = (s: StaffMember) => {
     setEditingId(s.id)
-    setForm({ name: s.name, phone: s.phone || '', email: s.email || '', role: s.role || '', department: s.department || '', salary: s.salary, joinDate: s.joinDate ? new Date(s.joinDate).toISOString().split('T')[0] : '', address: '', aadhaar: '', pan: '' })
+    setForm({ name: s.name, phone: s.phone || '', email: s.email || '', role: s.role || '', department: s.department || '', salary: s.salary || 0, joinDate: s.joinDate ? new Date(s.joinDate).toISOString().split('T')[0] : '', address: '', aadhaar: '', pan: '' })
     setShowForm(true)
   }
 
@@ -191,7 +191,7 @@ export function StaffSalary() {
                     <TableCell><Badge variant={s.isActive ? 'default' : 'secondary'} className={s.isActive ? 'bg-emerald-600' : ''}>{s.isActive ? 'Active' : 'Inactive'}</Badge></TableCell>
                     {canViewPayroll && <TableCell>{(s.salaryPayments || []).length > 0 ? formatDate(s.salaryPayments![0].paidDate) : 'Never'}</TableCell>}
                     <TableCell className="text-right"><div className="flex justify-end gap-1">
-                      {canViewPayroll && <Button variant="ghost" size="icon" className="h-8 w-8" title="Accrue Salary (Step 1 — record as Payable)" onClick={() => { setSelectedStaffId(s.id); setSelectedSalaryPaymentId(null); setSalaryMode('accrue'); setSalaryForm({ month: new Date().toISOString().slice(0, 7), amount: s.salary, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><CalendarDays className="h-4 w-4 text-amber-600" /></Button>}
+                      {canViewPayroll && <Button variant="ghost" size="icon" className="h-8 w-8" title="Accrue Salary (Step 1 — record as Payable)" onClick={() => { setSelectedStaffId(s.id); setSelectedSalaryPaymentId(null); setSalaryMode('accrue'); setSalaryForm({ month: new Date().toISOString().slice(0, 7), amount: s.salary || 0, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><CalendarDays className="h-4 w-4 text-amber-600" /></Button>}
                       {canViewPayroll && (s.salaryPayments || []).some(p => (p as any).status === 'DUE') && <Button variant="ghost" size="icon" className="h-8 w-8" title="Mark Paid (Step 2 — disburse a DUE salary)" onClick={() => { setSelectedStaffId(s.id); const duePayment = (s.salaryPayments || []).find(p => (p as any).status === 'DUE')!; setSelectedSalaryPaymentId(duePayment.id); setSalaryMode('disburse'); setSalaryForm({ month: duePayment.month, amount: duePayment.amount, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><DollarSign className="h-4 w-4 text-emerald-600" /></Button>}
                       {canViewPayroll && <Button variant="ghost" size="icon" className="h-8 w-8" title="Pay Salary (direct — single entry)" onClick={() => { setSelectedStaffId(s.id); setSelectedSalaryPaymentId(null); setSalaryMode('pay'); setSalaryForm({ month: new Date().toISOString().slice(0, 7), amount: s.salary, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><Plus className="h-4 w-4 text-emerald-600" /></Button>}
                       {canCorrect(user?.role || 'VIEW_ONLY') && <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleEdit(s)}><Pencil className="h-4 w-4" /></Button>}
