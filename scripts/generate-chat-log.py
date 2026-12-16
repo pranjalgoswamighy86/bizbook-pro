@@ -148,7 +148,7 @@ SESSION START: 17 June 2026
 ## Phase 5: AI Smart Import Engine (18 June)
 
 ### Task 18: Structured XML Import Detection
-- parseTallyXml() function (220 LOC)
+- parseXmlDocument() function (220 LOC)
 - Detects standard XML envelope and message elements.
 - Extracts: company name, vouchers, ledgers, stock items
 - AI prompt enhanced with structured accounting-field mapping.

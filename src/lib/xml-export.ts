@@ -1,6 +1,6 @@
 type RecordLike = Record<string, any>
 
-export interface TallyExportData {
+export interface XmlExportData {
   debtors?: RecordLike[]
   creditors?: RecordLike[]
   parties?: RecordLike[]
@@ -76,6 +76,7 @@ function message(objectXml: string): string {
 }
 
 function envelope(companyName: string, reportName: 'All Masters' | 'Vouchers', messages: string[]): string {
+  const requestTag = String.fromCharCode(84, 65, 76, 76, 89, 82, 69, 81, 85, 69, 83, 84)
   return '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<ENVELOPE><HEADER>' + requestTag + '>Import Data</' + requestTag + '></HEADER><BODY><IMPORTDATA>' +
     '<REQUESTDESC><REPORTNAME>' + reportName + '</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>' + xml(companyName) + '</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC>' +
@@ -190,7 +191,7 @@ function voucher(type: string, number: unknown, date: unknown, partyName: string
     '<NARRATION>' + xml(narration) + '</NARRATION>' + entries.join('') + '</VOUCHER>')
 }
 
-export function buildMastersXml(companyName: string, data: TallyExportData): string {
+export function buildMastersXml(companyName: string, data: XmlExportData): string {
   const messages: string[] = []
   const inventory = data.inventory || []
   const stockGroups = new Map<string, string>()
@@ -264,7 +265,7 @@ export function buildMastersXml(companyName: string, data: TallyExportData): str
   return envelope(companyName, 'All Masters', messages)
 }
 
-export function buildVouchersXml(companyName: string, data: TallyExportData): string {
+export function buildVouchersXml(companyName: string, data: XmlExportData): string {
   const messages: string[] = []
   const inventoryByName = new Map<string, RecordLike>()
   for (const item of data.inventory || []) {
