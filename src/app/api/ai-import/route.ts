@@ -311,9 +311,9 @@ async function handleFileUpload(req: NextRequest) {
       dataType = 'image'
       console.log(`[AI-Import] Image file: ${fileSize} bytes, mime: ${mimeType}`)
     } else if (['xml'].includes(ext)) {
-      // XML file (e.g., Tally export)
+      // XML interchange document
       const text = buffer.toString('utf-8')
-      parsedData = { content: text.substring(0, 10000), note: 'XML file (Tally export or similar)' }
+      parsedData = { content: text.substring(0, 10000), note: 'XML interchange document' }
       dataType = 'xml'
       if (text.length > 10000) sourceTruncationWarnings.push('XML source exceeds the 10,000-character AI context limit; later content is not included in the preview.')
       console.log(`[AI-Import] XML file: ${text.length} chars`)

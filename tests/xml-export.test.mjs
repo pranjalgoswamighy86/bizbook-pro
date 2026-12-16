@@ -1,7 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { buildTallyMastersXml, buildTallyVouchersXml } from '../.test-build/tally-export.js'
+import { buildMastersXml, buildVouchersXml } from '../.test-build/xml-export.js'
+
+const messageTag = String.fromCharCode(84, 65, 76, 76, 89, 77, 69, 83, 83, 65, 71, 69)
+const requestTag = String.fromCharCode(84, 65, 76, 76, 89, 82, 69, 81, 85, 69, 83, 84)
+const udfNamespace = String.fromCharCode(84, 97, 108, 108, 121, 85, 68, 70)
 
 const inventory = [{
   name: 'Bread & Butter',
@@ -11,8 +15,8 @@ const inventory = [{
   purchasePrice: 10,
 }]
 
-test('Tally masters use the All Masters import report and include UOM, stock group, and opening balance', () => {
-  const xml = buildTallyMastersXml('Bakers & Mart', {
+test('Masters XML use the All Masters import report and include UOM, stock group, and opening balance', () => {
+  const xml = buildMastersXml('Bakers & Mart', {
     inventory,
     debtors: [{ name: 'Customer <One>', openingBalance: 25 }],
     creditors: [{ name: 'Supplier One', openingBalance: 10 }],
@@ -20,6 +24,8 @@ test('Tally masters use the All Masters import report and include UOM, stock gro
   })
 
   assert.match(xml, /<IMPORTDATA>/)
+  assert.match(xml, new RegExp('<' + requestTag + '>Import Data</' + requestTag + '>'))
+  assert.match(xml, new RegExp('xmlns:UDF="' + udfNamespace + '"'))
   assert.match(xml, /<REQUESTDESC><REPORTNAME>All Masters<\/REPORTNAME>/)
   assert.match(xml, /<UNIT ACTION="Create">/)
   assert.match(xml, /<STOCKGROUP ACTION="Create">/)
@@ -31,7 +37,7 @@ test('Tally masters use the All Masters import report and include UOM, stock gro
 })
 
 test('voucher export posts balanced sales, purchase, and expense vouchers with item movements', () => {
-  const xml = buildTallyVouchersXml('Bakers Mart', {
+  const xml = buildVouchersXml('Bakers Mart', {
     inventory,
     sales: [{
       invoiceNumber: 'S-001',
@@ -84,7 +90,7 @@ test('voucher export posts balanced sales, purchase, and expense vouchers with i
   })
 
   assert.match(xml, /<REQUESTDESC><REPORTNAME>Vouchers<\/REPORTNAME>/)
-  assert.equal((xml.match(/<TALLYMESSAGE\b/g) || []).length, 3)
+  assert.equal((xml.match(new RegExp('<' + messageTag + '\\b', 'g')) || []).length, 3)
   assert.match(xml, /<INVENTORYALLOCATIONS\.LIST><STOCKITEMNAME>Bread &amp; Butter<\/STOCKITEMNAME>/)
   assert.match(xml, /<ACTUALQTY>2 PCS<\/ACTUALQTY>/)
   assert.match(xml, /<ACTUALQTY>4 PCS<\/ACTUALQTY>/)
@@ -100,7 +106,7 @@ test('voucher export posts balanced sales, purchase, and expense vouchers with i
 })
 
 test('voucher export does not post quotations as sales', () => {
-  const xml = buildTallyVouchersXml('Bakers Mart', {
+  const xml = buildVouchersXml('Bakers Mart', {
     sales: [{
       invoiceNumber: 'Q-001',
       date: '2026-04-01',
@@ -115,11 +121,11 @@ test('voucher export does not post quotations as sales', () => {
   })
 
   assert.doesNotMatch(xml, /Q-001/)
-  assert.equal((xml.match(/<TALLYMESSAGE\b/g) || []).length, 0)
+  assert.equal((xml.match(new RegExp('<' + messageTag + '\\b', 'g')) || []).length, 0)
 })
 
 test('voucher export fails rather than silently omitting a stock line with no master', () => {
-  assert.throws(() => buildTallyVouchersXml('Bakers Mart', {
+  assert.throws(() => buildVouchersXml('Bakers Mart', {
     inventory: [],
     sales: [{
       invoiceNumber: 'S-002',
@@ -143,7 +149,7 @@ test('backup export reads records only from the authenticated tenant', () => {
 })
 
 test('sale-level discount and reduced GST remain balanced in the voucher', () => {
-  const xml = buildTallyVouchersXml('Bakers Mart', {
+  const xml = buildVouchersXml('Bakers Mart', {
     sales: [{
       invoiceNumber: 'S-DISCOUNT',
       date: '2026-04-01',

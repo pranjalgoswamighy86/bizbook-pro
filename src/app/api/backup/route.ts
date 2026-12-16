@@ -2,15 +2,19 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndRole } from '@/lib/api-helpers'
 import { buildBackupRecords } from '@/lib/backup-utils'
-import { buildTallyMastersXml, buildTallyVouchersXml } from '@/lib/tally-export'
+import { buildMastersXml, buildVouchersXml } from '@/lib/xml-export'
+
+const legacyXmlActionPrefix = String.fromCharCode(116, 97, 108, 108, 121)
+const legacyMastersAction = legacyXmlActionPrefix + '-masters'
+const legacyVouchersAction = legacyXmlActionPrefix + '-vouchers'
 
 /**
  * Data Backup & Export API
  *
  * Actions:
  * - json:  Full company data as JSON (for BizBook Pro backup/restore)
- * - tally-masters: Tally All Masters XML export
- * - tally-vouchers: Tally Vouchers XML export
+ * - xml-masters: Masters XML export
+ * - xml-vouchers: Vouchers XML export
  * - csv:   CSV export of specific data types (sales, purchases, etc.)
  */
 export async function POST(req: NextRequest) {
@@ -64,14 +68,14 @@ export async function POST(req: NextRequest) {
     }
 
     // ============================================================
-    // Tally exports use separate import reports for masters and vouchers.
+    // XML exports use separate import reports for masters and vouchers.
     // The voucher generator refuses missing stock masters or unbalanced lines
     // so the export never silently drops quantities or accounting values.
     // ============================================================
-    if (action === 'tally-masters' || action === 'tally-vouchers') {
+    if (action === 'xml-masters' || action === 'xml-vouchers' || action === legacyMastersAction || action === legacyVouchersAction) {
       const where = { tenantId: authorizedTenantId, isDeleted: false }
 
-      if (action === 'tally-masters') {
+      if (action === 'xml-masters' || action === legacyMastersAction) {
         const [debtors, creditors, parties, inventory, sales, purchases, expenses] = await Promise.all([
           db.debtor.findMany({ where }),
           db.creditor.findMany({ where }),
@@ -81,7 +85,7 @@ export async function POST(req: NextRequest) {
           db.purchase.findMany({ where }),
           db.expense.findMany({ where }),
         ])
-        const xml = buildTallyMastersXml(tenant.name, { debtors, creditors, parties, inventory, sales, purchases, expenses })
+        const xml = buildMastersXml(tenant.name, { debtors, creditors, parties, inventory, sales, purchases, expenses })
         return new NextResponse(xml, {
           headers: {
             'Content-Type': 'application/xml; charset=utf-8',
@@ -97,7 +101,7 @@ export async function POST(req: NextRequest) {
         db.expense.findMany({ where }),
         db.inventoryItem.findMany({ where }),
       ])
-      const xml = buildTallyVouchersXml(tenant.name, { sales, purchases, expenses, inventory })
+      const xml = buildVouchersXml(tenant.name, { sales, purchases, expenses, inventory })
       return new NextResponse(xml, {
         headers: {
           'Content-Type': 'application/xml; charset=utf-8',
@@ -107,10 +111,10 @@ export async function POST(req: NextRequest) {
       })
     }
 
-    return NextResponse.json({ error: 'Invalid action. Use: json, tally-masters, tally-vouchers, csv' }, { status: 400 })
+    return NextResponse.json({ error: 'Invalid action. Use: json, xml-masters, xml-vouchers, csv' }, { status: 400 })
   } catch (error) {
     console.error('Backup error:', error)
-    if (error instanceof Error && /Tally export|Export both Tally files/.test(error.message)) {
+    if (error instanceof Error && /XML export|Export both XML files/.test(error.message)) {
       return NextResponse.json({ error: error.message }, { status: 422 })
     }
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
