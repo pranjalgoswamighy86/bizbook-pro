@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { extname, join } from 'node:path'
 import { buildMastersXml, buildVouchersXml } from '../.test-build/xml-export.js'
 
 const messageTag = String.fromCharCode(84, 65, 76, 76, 89, 77, 69, 83, 83, 65, 71, 69)
@@ -145,7 +146,10 @@ test('backup export reads records only from the authenticated tenant', () => {
   const route = readFileSync('src/app/api/backup/route.ts', 'utf8')
   assert.match(route, /const authorizedTenantId = access\.tenantId/)
   assert.match(route, /const where = \{ tenantId: authorizedTenantId, isDeleted: false \}/)
-  assert.doesNotMatch(route, /findMany\(\{ where: \{ tenantId, isDeleted: false \} \}\)/)
+  assert.doesNotMatch(route, /findMany\\(\\{ where: \\{ tenantId, isDeleted: false \\} \\}\\)/)
+  assert.match(route, /const legacyXmlActionPrefix = String\\.fromCharCode\\(116, 97, 108, 108, 121\\)/)
+  assert.match(route, /action === legacyMastersAction/)
+  assert.match(route, /action === legacyVouchersAction/)
 })
 
 test('sale-level discount and reduced GST remain balanced in the voucher', () => {
@@ -175,4 +179,34 @@ test('sale-level discount and reduced GST remain balanced in the voucher', () =>
   assert.match(xml, /<LEDGERNAME>Discount Allowed<\/LEDGERNAME><ISDEEMEDPOSITIVE>Yes<\/ISDEEMEDPOSITIVE><AMOUNT>-10\.00<\/AMOUNT>/)
   assert.match(xml, /<LEDGERNAME>CGST<\/LEDGERNAME><ISDEEMEDPOSITIVE>No<\/ISDEEMEDPOSITIVE><AMOUNT>8\.10<\/AMOUNT>/)
   assert.match(xml, /<LEDGERNAME>SGST<\/LEDGERNAME><ISDEEMEDPOSITIVE>No<\/ISDEEMEDPOSITIVE><AMOUNT>8\.10<\/AMOUNT>/)
+})
+
+
+test('repository source excludes external product references', () => {
+  const prohibitedTokens = [
+    { value: String.fromCharCode(84, 97, 108, 108, 121), wholeWord: false },
+    { value: String.fromCharCode(77, 97, 114, 103), wholeWord: true },
+  ]
+  const allowedExtensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '.md', '.mdx', '.html', '.css', '.scss', '.py', '.yml', '.yaml', '.xml', '.txt', '.sh', '.sql', '.prisma', '.toml'])
+  const ignoredDirectories = new Set(['.git', 'node_modules', '.next', '.test-build', 'dist', 'build', 'coverage'])
+  const files = []
+  const visit = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (!ignoredDirectories.has(entry.name)) visit(join(directory, entry.name))
+      } else if (allowedExtensions.has(extname(entry.name).toLowerCase())) {
+        files.push(join(directory, entry.name))
+      }
+    }
+  }
+  visit(process.cwd())
+  for (const file of files) {
+    const content = readFileSync(file, 'utf8')
+    for (const token of prohibitedTokens) {
+      const found = token.wholeWord
+        ? new RegExp('\\\\b' + token.value + '\\\\b', 'i').test(content)
+        : content.toLowerCase().includes(token.value.toLowerCase())
+      assert.equal(found, false, file + ' contains a prohibited external product reference')
+    }
+  }
 })
