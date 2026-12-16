@@ -186,6 +186,15 @@ test('repository source excludes external product references', () => {
   const prohibitedTokens = [
     { value: String.fromCharCode(84, 97, 108, 108, 121), wholeWord: true },
     { value: String.fromCharCode(77, 97, 114, 103), wholeWord: true },
+    { value: String.fromCharCode(82, 97, 110, 99, 101, 76, 97, 98), wholeWord: true },
+    { value: String.fromCharCode(86, 121, 97, 112, 97, 114), wholeWord: true },
+    { value: String.fromCharCode(75, 104, 97, 116, 97, 98, 111, 111, 107), wholeWord: true },
+    { value: String.fromCharCode(81, 117, 105, 99, 107, 66, 111, 111, 107, 115), wholeWord: true },
+    { value: String.fromCharCode(70, 114, 101, 115, 104, 66, 111, 111, 107, 115), wholeWord: true },
+    { value: String.fromCharCode(90, 111, 104, 111, 32, 66, 111, 111, 107, 115), wholeWord: true },
+    { value: String.fromCharCode(109, 121, 66, 105, 108, 108, 66, 111, 111, 107), wholeWord: true },
+    { value: String.fromCharCode(79, 100, 111, 111), wholeWord: true },
+    { value: String.fromCharCode(88, 101, 114, 111), wholeWord: true },
   ]
   const allowedExtensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json', '.md', '.mdx', '.html', '.css', '.scss', '.py', '.yml', '.yaml', '.xml', '.txt', '.sh', '.sql', '.prisma', '.toml'])
   const ignoredDirectories = new Set(['.git', 'node_modules', '.next', '.test-build', 'dist', 'build', 'coverage'])
