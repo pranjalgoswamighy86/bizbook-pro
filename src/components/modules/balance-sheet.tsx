@@ -93,7 +93,7 @@ export function BalanceSheet() {
 
   // v6.28.0: use the backend's isBalanced flag if available; otherwise compute locally
   const isBalanced = data.isBalanced !== undefined ? data.isBalanced : Math.abs(data.totalAssetsLiabilities - data.totalLiabilitiesEquity) < 0.01
-  const difference = data.difference !== undefined ? data.difference : Math.abs(data.totalAssetsLiabilities - data.totalLiabilitiesEquity)
+  const difference = data.difference !== undefined ? data.difference : data.totalAssetsLiabilities - data.totalLiabilitiesEquity
 
   return (
     <div>
@@ -112,7 +112,7 @@ export function BalanceSheet() {
                 {!isBalanced && <span className="text-red-600 font-medium"> (Difference: {formatCurrency(difference, tenantCurrency)})</span>}
               </p>
               <p className="text-[10px] text-muted-foreground mt-1">
-                v6.28.0: Now reads from the General Ledger — reconciles with Trial Balance by construction.
+                Amounts retain their ledger sign. Negative balances can indicate an overdraft, advance, reversal, or account-mapping issue and should be reviewed.
               </p>
             </div>
           </CardContent>
@@ -131,7 +131,7 @@ export function BalanceSheet() {
                 <div className="flex justify-between py-2 border-b"><span className="text-sm">Accounts Receivable</span><span className="font-medium">{formatCurrency(data.assets.accountsReceivable, tenantCurrency)}</span></div>
                 <div className="flex justify-between py-2 border-b"><span className="text-sm">Inventory</span><span className="font-medium">{formatCurrency(data.assets.inventory, tenantCurrency)}</span></div>
                 <div className="flex justify-between py-2 border-b"><span className="text-sm">GST Input Credit</span><span className="font-medium">{formatCurrency(data.assets.gstInputCredit, tenantCurrency)}</span></div>
-                {data.assets.other > 0 && <div className="flex justify-between py-2 border-b"><span className="text-sm">Other Assets</span><span className="font-medium">{formatCurrency(data.assets.other, tenantCurrency)}</span></div>}
+                {data.assets.other !== 0 && <div className="flex justify-between py-2 border-b"><span className="text-sm">Other Assets</span><span className="font-medium">{formatCurrency(data.assets.other, tenantCurrency)}</span></div>}
                 <div className="flex justify-between py-3 font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950 px-2 rounded">
                   <span>Total Assets</span><span>{formatCurrency(data.assets.total, tenantCurrency)}</span>
                 </div>
@@ -151,7 +151,7 @@ export function BalanceSheet() {
                 <div className="flex justify-between py-2 border-b"><span className="text-sm">TDS Payable</span><span className="font-medium">{formatCurrency(data.liabilities.tdsPayable, tenantCurrency)}</span></div>
                 <div className="flex justify-between py-2 border-b"><span className="text-sm">Loans</span><span className="font-medium">{formatCurrency(data.liabilities.loans, tenantCurrency)}</span></div>
                 <div className="flex justify-between py-2 border-b"><span className="text-sm">Accrued Expenses</span><span className="font-medium">{formatCurrency(data.liabilities.accruedExpenses, tenantCurrency)}</span></div>
-                {data.liabilities.other > 0 && <div className="flex justify-between py-2 border-b"><span className="text-sm">Other Liabilities</span><span className="font-medium">{formatCurrency(data.liabilities.other, tenantCurrency)}</span></div>}
+                {data.liabilities.other !== 0 && <div className="flex justify-between py-2 border-b"><span className="text-sm">Other Liabilities</span><span className="font-medium">{formatCurrency(data.liabilities.other, tenantCurrency)}</span></div>}
                 <div className="flex justify-between py-3 font-bold text-red-700 bg-red-50 dark:bg-red-950 px-2 rounded">
                   <span>Total Liabilities</span><span>{formatCurrency(data.liabilities.total, tenantCurrency)}</span>
                 </div>
@@ -176,7 +176,7 @@ export function BalanceSheet() {
                     </span>
                   </div>
                 )}
-                {data.equity.drawings > 0 && <div className="flex justify-between py-2 border-b"><span className="text-sm">Drawings (contra)</span><span className="font-medium text-red-600">-{formatCurrency(data.equity.drawings, tenantCurrency)}</span></div>}
+                {data.equity.drawings !== 0 && <div className="flex justify-between py-2 border-b"><span className="text-sm">Drawings (contra)</span><span className="font-medium text-red-600">{formatCurrency(-data.equity.drawings, tenantCurrency)}</span></div>}
                 <div className="flex justify-between py-3 font-bold text-blue-700 bg-blue-50 dark:bg-blue-950 px-2 rounded">
                   <span>Total Equity</span><span>{formatCurrency(data.equity.total, tenantCurrency)}</span>
                 </div>
