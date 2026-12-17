@@ -270,6 +270,12 @@ export async function POST(req: NextRequest) {
       const capital = roundTo2(-balanceByCode('30100'))
       const retainedEarnings = roundTo2(-balanceByCode('30200'))
 
+      // Include all remaining Equity accounts (including opening-balance equity
+      // and tenant-created reserves) instead of silently omitting them.
+      const otherEquity = roundTo2(
+        -sumByType('Equity') - capital - retainedEarnings + balanceByCode('30300'),
+      )
+
       // v6.28.5: CRITICAL FIX — compute current-period net income from the GL
       // and include it as equity. Without this, the Balance Sheet will NEVER
       // balance because Revenue and Expense accounts sit in the GL with
@@ -291,7 +297,7 @@ export async function POST(req: NextRequest) {
       const drawings = roundTo2(balanceByCode('30300')) // contra-equity; retain signed balance
       // v6.28.5: Include current-period net income in equity so the BS balances.
       // If net income is negative (loss), it reduces equity.
-      const totalEquity = capital + retainedEarnings + currentPeriodNetIncome - drawings
+      const totalEquity = capital + retainedEarnings + otherEquity + currentPeriodNetIncome - drawings
 
       return NextResponse.json({
         asOfDate: asOfDate || null,
@@ -316,6 +322,7 @@ export async function POST(req: NextRequest) {
         equity: {
           capital,
           retainedEarnings,
+          otherEquity,
           currentPeriodNetIncome,
           drawings,
           total: totalEquity,
