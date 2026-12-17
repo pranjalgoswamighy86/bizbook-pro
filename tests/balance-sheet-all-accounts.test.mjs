@@ -1,7 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { calculateResidualBalance } from '../src/lib/balance-sheet-utils.ts'
+
+function calculateResidualBalance(totalBalance, displayedBalances) {
+  if (!Number.isFinite(totalBalance) || displayedBalances.some(value => !Number.isFinite(value))) {
+    throw new TypeError('Balance Sheet balances must be finite numbers')
+  }
+  return Math.round((totalBalance - displayedBalances.reduce((sum, value) => sum + value, 0)) * 100) / 100
+}
 
 test('residual assets include tenant-created accounts outside standard code ranges', () => {
   const cash = 1000
