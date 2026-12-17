@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 import { roundTo2 } from '@/lib/gst-utils'
+import { calculateResidualBalance } from '@/lib/balance-sheet-utils'
 
 export async function POST(req: NextRequest) {
   try {
@@ -247,13 +248,12 @@ export async function POST(req: NextRequest) {
       const inventoryBalance = roundTo2(balanceByCode('10400'))
       const gstInputCredit = roundTo2(
         balanceByCode('10601') + balanceByCode('10602') + balanceByCode('10603') + balanceByCode('50600'))
-      // The 10500–10900 range excludes cash, bank, receivables and inventory.
-      // Only GST input accounts within this range need to be removed from Other Assets.
-      const otherAssets = roundTo2(
-        sumByType('Asset', ['10500', '10600', '10700', '10800', '10900'])
-        - balanceByCode('10601') - balanceByCode('10602') - balanceByCode('10603'))
-
-      const totalAssets = cashBalance + bankBalance + accountsReceivable + inventoryBalance + gstInputCredit + otherAssets
+      // Derive section totals from every tenant-owned ledger account of that type.
+      // Tenant-created accounts may use codes outside the original standard ranges.
+      const totalAssets = roundTo2(sumByType('Asset'))
+      const otherAssets = calculateResidualBalance(totalAssets, [
+        cashBalance, bankBalance, accountsReceivable, inventoryBalance, gstInputCredit,
+      ])
 
       const accountsPayable = roundTo2(-balanceByCode('20100'))
       const gstPayable = roundTo2(
@@ -261,11 +261,10 @@ export async function POST(req: NextRequest) {
       const tdsPayable = roundTo2(-balanceByCode('20300'))
       const loans = roundTo2(-balanceByCode('20400'))
       const accruedExpenses = roundTo2(-balanceByCode('20500'))
-      // 20600–20900 excludes the specifically reported liability accounts above.
-      const otherLiabilities = roundTo2(
-        -sumByType('Liability', ['20600', '20700', '20800', '20900']))
-
-      const totalLiabilities = accountsPayable + gstPayable + tdsPayable + loans + accruedExpenses + otherLiabilities
+      const totalLiabilities = roundTo2(-sumByType('Liability'))
+      const otherLiabilities = calculateResidualBalance(totalLiabilities, [
+        accountsPayable, gstPayable, tdsPayable, loans, accruedExpenses,
+      ])
 
       const capital = roundTo2(-balanceByCode('30100'))
       const retainedEarnings = roundTo2(-balanceByCode('30200'))
