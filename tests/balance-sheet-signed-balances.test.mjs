@@ -24,8 +24,10 @@ test('Balance Sheet does not subtract unrelated asset and liability groups twice
   const end = source.indexOf("if (action === 'dashboard')", start)
   const report = source.slice(start, end)
 
-  assert.match(report, /sumByType\('Asset', \['10500', '10600', '10700', '10800', '10900'\]\)\s*- balanceByCode\('10601'\)/)
-  assert.match(report, /const otherLiabilities = roundTo2\(\s*-sumByType\('Liability', \['20600', '20700', '20800', '20900'\]\)\)/)
+  assert.match(report, /const totalAssets = roundTo2\(sumByType\('Asset'\)\)/)
+  assert.match(report, /calculateResidualBalance\(totalAssets,\s*\[/)
+  assert.match(report, /const totalLiabilities = roundTo2\(-sumByType\('Liability'\)\)/)
+  assert.match(report, /calculateResidualBalance\(totalLiabilities,\s*\[/)
   assert.match(report, /reduce\(\(s, a\) => s - \(balanceByAccount\[a\.id\] \|\| 0\), 0\)/)
   assert.match(report, /reduce\(\(s, a\) => s \+ \(balanceByAccount\[a\.id\] \|\| 0\), 0\)/)
 })
