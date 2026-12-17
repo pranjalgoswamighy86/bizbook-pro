@@ -34,6 +34,7 @@ interface BalanceSheetData {
   equity: {
     capital: number
     retainedEarnings: number
+    otherEquity?: number
     currentPeriodNetIncome?: number
     drawings: number
     total: number
@@ -84,6 +85,7 @@ export function BalanceSheet() {
     { 'Type': 'EQUITY', 'Particular': '', 'Amount': 0 },
     { 'Type': 'Equity', 'Particular': 'Capital', 'Amount': data.equity.capital },
     { 'Type': 'Equity', 'Particular': 'Retained Earnings', 'Amount': data.equity.retainedEarnings },
+    { 'Type': 'Equity', 'Particular': 'Other Equity', 'Amount': data.equity.otherEquity || 0 },
     { 'Type': 'Equity', 'Particular': 'Drawings (contra)', 'Amount': -data.equity.drawings },
     { 'Type': 'Total', 'Particular': 'Total Equity', 'Amount': data.equity.total },
     { 'Type': '', 'Particular': '', 'Amount': 0 },
@@ -168,6 +170,7 @@ export function BalanceSheet() {
               <div className="space-y-2">
                 <div className="flex justify-between py-2 border-b"><span className="text-sm">Capital</span><span className="font-medium">{formatCurrency(data.equity.capital, tenantCurrency)}</span></div>
                 <div className="flex justify-between py-2 border-b"><span className="text-sm">Retained Earnings</span><span className={`font-medium ${data.equity.retainedEarnings >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>{formatCurrency(data.equity.retainedEarnings, tenantCurrency)}</span></div>
+                {data.equity.otherEquity !== undefined && data.equity.otherEquity !== 0 && <div className="flex justify-between py-2 border-b"><span className="text-sm">Other Equity</span><span className="font-medium">{formatCurrency(data.equity.otherEquity, tenantCurrency)}</span></div>}
                 {data.equity.currentPeriodNetIncome !== undefined && (
                   <div className="flex justify-between py-2 border-b">
                     <span className="text-sm">Current Period Net Income</span>
