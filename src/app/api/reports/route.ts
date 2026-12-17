@@ -207,7 +207,7 @@ export async function POST(req: NextRequest) {
 
       // Fetch all accounts for this tenant
       const accounts = await db.account.findMany({
-        where: { tenantId: access.tenantId, isActive: true },
+        where: { tenantId: access.tenantId },
         orderBy: [{ type: 'asc' }, { accountCode: 'asc' }],
       })
 
@@ -241,32 +241,34 @@ export async function POST(req: NextRequest) {
       // v6.28.0: Asset balances are debit-natured (positive = debit balance).
       // Liability and Equity balances are credit-natured (positive = credit balance,
       // so debit - credit gives a negative number; we negate for display).
-      const cashBalance = Math.max(0, balanceByCode('10100'))
-      const bankBalance = Math.max(0, balanceByCode('10200'))
-      const accountsReceivable = Math.max(0, balanceByCode('10300'))
-      const inventoryBalance = Math.max(0, balanceByCode('10400'))
-      const gstInputCredit = Math.max(0,
+      const cashBalance = roundTo2(balanceByCode('10100'))
+      const bankBalance = roundTo2(balanceByCode('10200'))
+      const accountsReceivable = roundTo2(balanceByCode('10300'))
+      const inventoryBalance = roundTo2(balanceByCode('10400'))
+      const gstInputCredit = roundTo2(
         balanceByCode('10601') + balanceByCode('10602') + balanceByCode('10603') + balanceByCode('50600'))
-      const otherAssets = Math.max(0,
+      // The 10500–10900 range excludes cash, bank, receivables and inventory.
+      // Only GST input accounts within this range need to be removed from Other Assets.
+      const otherAssets = roundTo2(
         sumByType('Asset', ['10500', '10600', '10700', '10800', '10900'])
-        - cashBalance - bankBalance - accountsReceivable - inventoryBalance - gstInputCredit)
+        - balanceByCode('10601') - balanceByCode('10602') - balanceByCode('10603'))
 
       const totalAssets = cashBalance + bankBalance + accountsReceivable + inventoryBalance + gstInputCredit + otherAssets
 
-      const accountsPayable = Math.max(0, -balanceByCode('20100'))
-      const gstPayable = Math.max(0,
+      const accountsPayable = roundTo2(-balanceByCode('20100'))
+      const gstPayable = roundTo2(
         -(balanceByCode('20200') + balanceByCode('20201') + balanceByCode('20202') + balanceByCode('20203')))
-      const tdsPayable = Math.max(0, -balanceByCode('20300'))
-      const loans = Math.max(0, -balanceByCode('20400'))
-      const accruedExpenses = Math.max(0, -balanceByCode('20500'))
-      const otherLiabilities = Math.max(0,
-        -(sumByType('Liability', ['20600', '20700', '20800', '20900']))
-        - accountsPayable - gstPayable - tdsPayable - loans - accruedExpenses)
+      const tdsPayable = roundTo2(-balanceByCode('20300'))
+      const loans = roundTo2(-balanceByCode('20400'))
+      const accruedExpenses = roundTo2(-balanceByCode('20500'))
+      // 20600–20900 excludes the specifically reported liability accounts above.
+      const otherLiabilities = roundTo2(
+        -sumByType('Liability', ['20600', '20700', '20800', '20900']))
 
       const totalLiabilities = accountsPayable + gstPayable + tdsPayable + loans + accruedExpenses + otherLiabilities
 
-      const capital = Math.max(0, -balanceByCode('30100'))
-      const retainedEarnings = Math.max(0, -balanceByCode('30200'))
+      const capital = roundTo2(-balanceByCode('30100'))
+      const retainedEarnings = roundTo2(-balanceByCode('30200'))
 
       // v6.28.5: CRITICAL FIX — compute current-period net income from the GL
       // and include it as equity. Without this, the Balance Sheet will NEVER
@@ -280,13 +282,13 @@ export async function POST(req: NextRequest) {
       // Discount Allowed (40150) is an Expense with a debit balance.
       const totalRevenueGL = accounts
         .filter(a => a.type === 'Revenue')
-        .reduce((s, a) => s + Math.max(0, -(balanceByAccount[a.id] || 0)), 0)
+        .reduce((s, a) => s - (balanceByAccount[a.id] || 0), 0)
       const totalExpensesGL = accounts
         .filter(a => a.type === 'Expense')
-        .reduce((s, a) => s + Math.max(0, (balanceByAccount[a.id] || 0)), 0)
+        .reduce((s, a) => s + (balanceByAccount[a.id] || 0), 0)
       const currentPeriodNetIncome = roundTo2(totalRevenueGL - totalExpensesGL)
 
-      const drawings = Math.max(0, balanceByCode('30300')) // contra-equity, debit balance
+      const drawings = roundTo2(balanceByCode('30300')) // contra-equity; retain signed balance
       // v6.28.5: Include current-period net income in equity so the BS balances.
       // If net income is negative (loss), it reduces equity.
       const totalEquity = capital + retainedEarnings + currentPeriodNetIncome - drawings
