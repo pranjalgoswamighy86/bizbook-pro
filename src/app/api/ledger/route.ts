@@ -126,8 +126,10 @@ export async function POST(req: NextRequest) {
         dateFilter.entryDate = { lt: new Date(asOfDate) }
       }
 
+      // Include inactive accounts with historical posted entries so the Trial Balance
+      // reconciles to the General Ledger and Balance Sheet as of the same date.
       const accounts = await db.account.findMany({
-        where: { tenantId, isActive: true },
+        where: { tenantId },
         orderBy: [{ type: 'asc' }, { accountCode: 'asc' }],
       })
 
