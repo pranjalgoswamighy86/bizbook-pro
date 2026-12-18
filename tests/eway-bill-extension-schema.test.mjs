@@ -96,6 +96,8 @@ test('extended E-Way Bills remain active for another extension and cancellation'
   assert.match(cancel, /\['GENERATED', 'EXTENDED'\]/)
   assert.match(extend, /\['GENERATED', 'EXTENDED'\]/)
   assert.doesNotMatch(extend, /distanceKm: extensionDetails\.remainingDistance/)
+  assert.match(extend, /normalizeEwbValidityDate/)
+  assert.match(cancel, /normalizeEwbValidityDate/)
   assert.match(extend, /8 \* 60 \* 60 \* 1000/)
   assert.match(extend, /remainingDistance > originalDistance/)
   assert.match(extend, /now < extensionWindowStart \|\| now > extensionWindowEnd/)
