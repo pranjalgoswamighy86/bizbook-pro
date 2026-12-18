@@ -586,7 +586,7 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
             if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) throw new Error('AI batch response was not a JSON object')
             parsedBatch = candidate
           } catch (error: any) {
-            lastBatchError = error?.message || String(error)
+            lastBatchError = 'AI response could not be validated'
             if (attempt === 0) console.warn(`[AI-Import] ${batch.id} failed; retrying once: ${lastBatchError}`)
           }
         }
