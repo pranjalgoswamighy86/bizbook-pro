@@ -506,7 +506,7 @@ export async function POST(req: NextRequest) {
         }, { status: 400 })
       }
 
-      const result = await cancelEwb(sale.ewayBillNo, reasonCode, String(cancelRemark || 'Cancelled via BizBook Pro'), gspConfig)
+      const result = await cancelEwb(sale.ewayBillNo, reasonCode, String(cancelRemark || 'Cancelled via BizBook Pro'), await getEffectiveGspConfig(tenantId))
 
       if (!result.success) {
         return NextResponse.json({
@@ -591,7 +591,7 @@ export async function POST(req: NextRequest) {
         fromState,
       }
 
-      const result = await extendEwb(sale.ewayBillNo, transporter, gspConfig)
+      const result = await extendEwb(sale.ewayBillNo, transporter, await getEffectiveGspConfig(tenantId))
 
       if (!result.success) {
         return NextResponse.json({
