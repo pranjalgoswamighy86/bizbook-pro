@@ -84,10 +84,12 @@ The GSTN/NIC EXTENDVALIDITY request requires `ewbNo`, current `fromPlace`, numer
 
 - Allowed reason codes in the current NIC master: 1 (natural calamity), 2 (law and order), 4 (transshipment), 5 (accident), 99 (others). Confirm provider master mappings before any rule update.
 - NIC status mapping: modes 1–4 use `consignmentStatus: "M"` and blank `transitType`; mode 5 uses `consignmentStatus: "T"` and requires `transitType` R/W/O.
-- Transport document number/date are mandatory for Rail, Air and Ship; BizBook Pro also requires them for Metro Rail.
+- Road movement requires a vehicle number; Rail, Air, Ship and Metro Rail require transport-document number/date. A vehicle number remains optional for non-road modes where the selected provider permits it. Validate against NIC vehicle formats.
 - Date-only input is validated as a real calendar date and serialized to DD/MM/YYYY.
 - Metro Rail extension code 6 stays on manual portal workflow until production API support is confirmed for the tenant's selected provider.
-- Keep an already EXTENDED EWB active for further extension/cancellation while valid. Do not replace the original trip distance with remaining distance.
+- The extension window is 8 hours before through 8 hours after the current expiry. Do not reject a valid request merely because the expiry instant has passed within this window.
+- Remaining distance cannot exceed the original journey distance. Preserve that original distance when updating the EWB.
+- Keep an already EXTENDED EWB active for further extension/cancellation while valid.
 
 Source: GSTN/NIC Extend Validity API schema and release notes:
 https://docs.ewaybillgst.gov.in/apidocs/version1.03/extend-validity.html
