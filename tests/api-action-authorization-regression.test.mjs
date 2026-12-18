@@ -118,3 +118,10 @@ test('attendance check-in and check-out lookups and writes are tenant-scoped', (
   assert.match(checkOut, /where: \{ staffId, tenantId: access\.tenantId, date: attendanceDate, isDeleted: false \}/);
   assert.match(checkOut, /where: \{ id: existing\.id, tenantId: access\.tenantId, isDeleted: false \}/);
 });
+
+
+test('tenant owners receive effective MAIN_ADMIN authorization from shared role helpers', () => {
+  const helpers = read('src/lib/api-helpers.ts');
+  assert.match(helpers, /role: userTenant\.isOwner \? 'MAIN_ADMIN' : userTenant\.role/);
+  assert.match(helpers, /isOwner: userTenant\.isOwner/);
+});
