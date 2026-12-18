@@ -207,7 +207,10 @@ export function BankStatement() {
   }
 
   const handleReconcile = async (matchType: 'sale' | 'purchase', matchId: string) => {
-    if (!matchTransactionId) return
+    if (!tenant || !matchTransactionId || reconcileLoading) {
+      if (!tenant) toast({ title: 'Unable to reconcile', description: 'Select a business before reconciling.', variant: 'destructive' })
+      return
+    }
     setReconcileLoading(matchId)
     try {
       const res = await authFetch('/api/bank', {
@@ -220,22 +223,26 @@ export function BankStatement() {
           matchId,
         }),
       })
-      if (res.ok) {
-        toast({
-          title: 'Payment Reconciled',
-          description: `${matchType === 'sale' ? 'Sale' : 'Purchase'} entry updated. Payment status changed.`
-        })
-        setShowMatch(false)
-        setMatchTransactionId(null)
-        fetchTxns()
-      } else {
-        const err = await res.json()
-        toast({ title: 'Reconciliation Failed', description: err.error || 'Error', variant: 'destructive' })
+      const result = await res.json().catch(() => null)
+      if (!res.ok) {
+        throw new Error(typeof result?.error === 'string' ? result.error : 'The bank transaction could not be reconciled. Please retry.')
       }
-    } catch {
-      toast({ title: 'Error', description: 'Failed to reconcile', variant: 'destructive' })
+      toast({
+        title: 'Payment Reconciled',
+        description: `${matchType === 'sale' ? 'Sale' : 'Purchase'} entry updated. Payment status changed.`
+      })
+      setShowMatch(false)
+      setMatchTransactionId(null)
+      await fetchTxns()
+    } catch (error) {
+      toast({
+        title: 'Reconciliation Failed',
+        description: error instanceof Error ? error.message : 'Failed to reconcile. Please retry.',
+        variant: 'destructive'
+      })
+    } finally {
+      setReconcileLoading(null)
     }
-    setReconcileLoading(null)
   }
 
   const totalDeposits = transactions.reduce((s, t) => s + t.deposit, 0)
