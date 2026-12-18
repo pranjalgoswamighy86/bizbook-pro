@@ -20,6 +20,7 @@ import {
   isValidEwbNo,
   calculateEwbValidityDays,
   TRANSPORT_MODE,
+  isSupportedTransportMode,
   TransporterDetails,
 } from '@/lib/ewb-integration'
 import { getEffectiveGspConfig } from '@/lib/gsp-credentials'
@@ -152,8 +153,12 @@ export async function POST(req: NextRequest) {
       }
       transporter.distanceKm = transportDistanceKm
 
-      if (!Object.values(TRANSPORT_MODE).includes(transporter.modeOfTransport as any)) {
+      if (!isSupportedTransportMode(transporter.modeOfTransport)) {
         return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
+      }
+
+      if (transporter.modeOfTransport !== TRANSPORT_MODE.ROAD && !transporter.transDocNo?.trim()) {
+        return NextResponse.json({ error: 'A transport document number is required for rail, air, ship, and metro rail.' }, { status: 400 })
       }
 
       if (transporter.vehicleNo && !/^[A-Z]{2}\d{1,2}[A-Z]{1,2}\d{3,4}$/.test(transporter.vehicleNo.replace(/\s+/g, '').toUpperCase())) {
