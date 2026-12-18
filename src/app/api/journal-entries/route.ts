@@ -7,6 +7,9 @@ import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } 
 // Journal Entries API — Double-entry bookkeeping core
 export async function POST(req: NextRequest) {
   try {
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
+
     const body = await req.json()
     const { action, tenantId } = body
 
