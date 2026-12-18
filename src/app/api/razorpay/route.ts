@@ -652,15 +652,9 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('[Razorpay] Error:', error?.message || error)
     console.error('[Razorpay] Stack:', error?.stack?.slice(0, 300))
-    // Surface Razorpay's actual error so the frontend can show it
-    const rawErr = error?.error?.description || error?.message || 'Internal server error'
-    // v4.147: Friendly hint for the most common cause — invalid API keys
-    const friendlyHint = /auth|unauthor|401/i.test(rawErr)
-      ? ' (Razorpay rejected the API keys — ask admin to verify RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET on Railway)'
-      : ''
     return NextResponse.json({
-      error: `${rawErr}${friendlyHint}`,
-      details: error?.error || undefined,
-    }, { status: 500 })
+      error: 'Payment request could not be completed. Please retry or contact support.',
+      code: 'PAYMENT_REQUEST_FAILED',
+    }, { status: 502 })
   }
 }
