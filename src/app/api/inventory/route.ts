@@ -3,6 +3,7 @@ import { db } from '@/lib/db-soft-delete'
 import { roundTo2 } from '@/lib/gst-utils'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 import { postInventoryOpeningStockJE } from '@/lib/inventory-opening-stock-accounting'
+import { assertJEBalance } from '@/lib/je-balance'
 
 const INVENTORY_NON_NEGATIVE_FIELDS = ['purchasePrice', 'salePrice', 'mrp', 'openingStock', 'currentStock', 'minStock', 'gstRate', 'value'] as const
 
@@ -325,13 +326,16 @@ export async function POST(req: NextRequest) {
       const access = await requireAuthAndRole(req, tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
 
-      const { id, quantity: rawQuantity, type } = body
+      const { id, quantity: rawQuantity, type, offsetAccountId, reason } = body
       const quantity = Number(rawQuantity)
       if (!id || !Number.isFinite(quantity) || quantity <= 0 || !type) {
         return NextResponse.json({ error: 'id, positive quantity, and type (in/out) are required' }, { status: 400 })
       }
       if (type !== 'in' && type !== 'out') {
         return NextResponse.json({ error: "type must be 'in' or 'out'" }, { status: 400 })
+      }
+      if (typeof offsetAccountId !== 'string' || !offsetAccountId.trim() || typeof reason !== 'string' || !reason.trim()) {
+        return NextResponse.json({ error: 'Select a ledger account and enter an adjustment reason before posting.' }, { status: 400 })
       }
 
       // Serializable transactions plus conditional stock predicates prevent lost
@@ -343,6 +347,24 @@ export async function POST(req: NextRequest) {
             where: { id, tenantId: access.tenantId, isDeleted: false },
           })
           if (!item) return { notFound: true as const }
+
+          const expectedOffsetType = type === 'in' ? 'Revenue' : 'Expense'
+          const offsetAccount = await tx.account.findFirst({
+            where: { id: offsetAccountId, tenantId: access.tenantId, isActive: true, type: expectedOffsetType },
+            select: { id: true, name: true, type: true },
+          })
+          if (!offsetAccount) throw new Error('INVENTORY_ADJUSTMENT_ACCOUNT_INVALID')
+          const inventoryAccount = await tx.account.findFirst({
+            where: { tenantId: access.tenantId, accountCode: '10400' },
+            select: { id: true, type: true, isActive: true },
+          })
+          if (inventoryAccount && (inventoryAccount.type !== 'Asset' || !inventoryAccount.isActive)) {
+            throw new Error('INVENTORY_ADJUSTMENT_INVENTORY_ACCOUNT_INVALID')
+          }
+          const resolvedInventoryAccount = inventoryAccount || await tx.account.create({
+            data: { tenantId: access.tenantId, accountCode: '10400', name: 'Inventory', type: 'Asset', isActive: true },
+            select: { id: true, type: true, isActive: true },
+          })
 
           const predicate = type === 'out' ? { currentStock: { gte: quantity } } : {}
           const updatedCount = await tx.inventoryItem.updateMany({
@@ -359,10 +381,38 @@ export async function POST(req: NextRequest) {
           })
           if (!updatedStock) return { notFound: true as const }
 
+          const itemValue = roundTo2(updatedStock.currentStock * updatedStock.purchasePrice)
           const itemWithValue = await tx.inventoryItem.update({
             where: { id: updatedStock.id },
-            data: { value: updatedStock.currentStock * updatedStock.purchasePrice },
+            data: { value: itemValue },
           })
+
+          const adjustmentValue = roundTo2(quantity * item.purchasePrice)
+          if (adjustmentValue > 0) {
+            const journalLines = type === 'in'
+              ? [
+                  { accountId: resolvedInventoryAccount.id, debit: adjustmentValue, credit: 0, description: `Inventory gain: ${item.name}` },
+                  { accountId: offsetAccount.id, debit: 0, credit: adjustmentValue, description: `Stock adjustment gain: ${reason.trim()}` },
+                ]
+              : [
+                  { accountId: offsetAccount.id, debit: adjustmentValue, credit: 0, description: `Inventory write-off: ${reason.trim()}` },
+                  { accountId: resolvedInventoryAccount.id, debit: 0, credit: adjustmentValue, description: `Inventory reduction: ${item.name}` },
+                ]
+            assertJEBalance(journalLines, `Inventory adjustment ${item.id}`)
+            await tx.journalEntry.create({
+              data: {
+                entryDate: new Date(),
+                reference: `STK-${item.id.slice(0, 8)}-${Date.now()}`,
+                description: `Stock ${type === 'in' ? 'increase' : 'decrease'}: ${item.name} — ${reason.trim()}`,
+                sourceType: 'INVENTORY_ADJUSTMENT',
+                sourceId: item.id,
+                isPosted: true,
+                tenantId: access.tenantId,
+                createdBy: access.userId,
+                lines: { create: journalLines },
+              },
+            })
+          }
 
           await tx.auditLog.create({
             data: {
@@ -379,6 +429,10 @@ export async function POST(req: NextRequest) {
                 quantity,
                 oldStock: item.currentStock,
                 newStock: updatedStock.currentStock,
+                reason: reason.trim(),
+                offsetAccountId: offsetAccount.id,
+                offsetAccountName: offsetAccount.name,
+                adjustmentValue,
               }),
             },
           })
@@ -389,6 +443,12 @@ export async function POST(req: NextRequest) {
         const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
         if (code === 'P2034') {
           return NextResponse.json({ error: 'Stock changed concurrently. Refresh inventory and retry.' }, { status: 409 })
+        }
+        if (error instanceof Error && error.message === 'INVENTORY_ADJUSTMENT_ACCOUNT_INVALID') {
+          return NextResponse.json({ error: `Choose an active ${type === 'in' ? 'income' : 'expense'} ledger account belonging to this business.` }, { status: 400 })
+        }
+        if (error instanceof Error && error.message === 'INVENTORY_ADJUSTMENT_INVENTORY_ACCOUNT_INVALID') {
+          return NextResponse.json({ error: 'The Inventory ledger account is inactive or has an incompatible account type. Correct the chart of accounts before adjusting stock.' }, { status: 409 })
         }
         throw error
       }
