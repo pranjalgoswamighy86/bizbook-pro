@@ -218,7 +218,7 @@ export async function requireTenantAccess(
     email: '', // populated by caller via requireAuth
     user: {} as AuthResult['user'], // populated by caller
     tenantId,
-    role: userTenant.role,
+    role: userTenant.isOwner ? 'MAIN_ADMIN' : userTenant.role,
     isOwner: userTenant.isOwner,
     userTenant: {
       id: userTenant.id,
