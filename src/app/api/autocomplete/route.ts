@@ -65,11 +65,12 @@ export async function POST(req: NextRequest) {
     const sessionAuth = await requireAuth(req)
     if (sessionAuth instanceof NextResponse) return sessionAuth
 
-    const body: unknown = await req.json()
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    const parsedBody: unknown = await req.json()
+    if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
     }
-    const { action, tenantId } = body as Record<string, any>
+    const body = parsedBody as Record<string, any>
+    const { action, tenantId } = body
 
     if (!tenantId) {
       return NextResponse.json({ error: 'tenantId is required' }, { status: 400 })
