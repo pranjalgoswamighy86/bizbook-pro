@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { streamWithLocalAI } from '@/lib/multi-ai'
-import { requireAuthAndTenant } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndTenant } from '@/lib/api-helpers'
 import { checkPersistentRateLimit } from '@/lib/rate-limit-persistent'
 import { APP_VERSION } from '@/lib/version'
 import { HELP_FAQS, HELP_GUIDES } from '@/lib/help-knowledge'
@@ -124,6 +124,10 @@ function requiresHumanReview(message: string): boolean {
 
 export async function POST(req: NextRequest) {
   try {
+    // Authenticate before consuming potentially large or malformed request bodies.
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
+
     const body = await req.json()
     const tenantId = typeof body?.tenantId === 'string' ? body.tenantId : ''
     const message = typeof body?.message === 'string' ? body.message.trim() : ''

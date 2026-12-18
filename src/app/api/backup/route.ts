@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuthAndRole } from '@/lib/api-helpers'
+import { requireAuthAndRole, requireAuth } from '@/lib/api-helpers'
 import { buildBackupRecords } from '@/lib/backup-utils'
 import { buildMastersXml, buildVouchersXml } from '@/lib/xml-export'
 
@@ -19,6 +19,10 @@ const legacyVouchersAction = legacyXmlActionPrefix + '-vouchers'
  */
 export async function POST(req: NextRequest) {
   try {
+    // Authenticate before consuming potentially large or malformed request bodies.
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
+
     const body = await req.json()
     const { action, tenantId } = body
 
