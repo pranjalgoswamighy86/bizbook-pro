@@ -108,7 +108,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('[AI-Import] Error:', error)
     return NextResponse.json(
-      { error: error.message || 'Internal server error' },
+      { error: 'Unable to process the AI import request. Please retry.', code: 'AI_IMPORT_REQUEST_FAILED' }, 
       { status: 500 }
     )
   }
@@ -344,7 +344,7 @@ async function handleFileUpload(req: NextRequest) {
   } catch (parseError: any) {
     console.error('[AI-Import] Parse error:', parseError)
     return NextResponse.json({
-      error: `Failed to parse ${ext.toUpperCase()} file: ${parseError.message}`,
+      error: `Unable to parse this ${ext.toUpperCase()} file. Verify the file format and try again.`, 
     }, { status: 400 })
   }
 
@@ -586,7 +586,7 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
             if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) throw new Error('AI batch response was not a JSON object')
             parsedBatch = candidate
           } catch (error: any) {
-            lastBatchError = error?.message || String(error)
+            lastBatchError = 'AI response could not be validated'
             if (attempt === 0) console.warn(`[AI-Import] ${batch.id} failed; retrying once: ${lastBatchError}`)
           }
         }
@@ -779,12 +779,12 @@ SOURCE ROW ACCOUNTING REQUIREMENTS:
       dataType,
       detectedDocumentType: 'unknown',
       confidence: 0,
-      summary: `File parsed (${dataType}) but AI analysis failed: ${aiError.message}. You can review the raw data below and try again.`,
+      summary: `File parsed (${dataType}), but private AI analysis is temporarily unavailable. Review the raw data below and retry.`, 
       importData: { sales: [], purchases: [], expenses: [], products: [], parties: [], staff: [], bankTransactions: [] },
-      warnings: [`AI analysis failed: ${aiError.message}`, ...sourceTruncationWarnings],
+      warnings: ['Private AI analysis failed. Review the parsed data and retry.', ...sourceTruncationWarnings], 
       partialExtraction: sourceTruncationWarnings.length > 0,
       suggestions: ['Try uploading a clearer file, or convert to Excel/CSV for better results.'],
-      _aiError: aiError.message,
+      _aiError: 'LOCAL_AI_ANALYSIS_FAILED', 
       _parsedData: true,
     }
   }
@@ -1360,7 +1360,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
           void sale
         } catch (err: any) {
           results.sales.failed++
-          results.sales.errors.push(`${err.message || err}`)
+          results.sales.errors.push('Sale could not be imported. Review the source row and required fields, then retry.')
         }
       }
     }
@@ -1457,7 +1457,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
           void purchase
         } catch (err: any) {
           results.purchases.failed++
-          results.purchases.errors.push(`${err.message || err}`)
+          results.purchases.errors.push('Purchase could not be imported. Review the source row and required fields, then retry.')
         }
       }
     }
@@ -1511,7 +1511,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
           void expense
         } catch (err: any) {
           results.expenses.failed++
-          results.expenses.errors.push(`${err.message || err}`)
+          results.expenses.errors.push('Expense could not be imported. Review the source row and required fields, then retry.')
         }
       }
     }
@@ -1540,7 +1540,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
           results[moduleKey].created++
         } catch (err: any) {
           results[moduleKey].failed++
-          results[moduleKey].errors.push(`${err.message || err}`)
+          results[moduleKey].errors.push('Record could not be imported. Review the source row and required fields, then retry.')
         }
       }
     }
@@ -1653,7 +1653,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
     })
   } catch (err: any) {
     console.error('[AI-Import] apply failed:', err)
-    return NextResponse.json({ error: `Import failed: ${err.message}`, results }, { status: 500 })
+    return NextResponse.json({ error: 'The import could not be completed. Review the reported row results and retry.', code: 'AI_IMPORT_APPLY_FAILED', results },  { status: 500 })
   }
 }
 
@@ -1723,6 +1723,6 @@ async function handleExportExcel(req: NextRequest, formData: FormData, tenantId:
     })
   } catch (err: any) {
     console.error('[AI-Import] export-excel failed:', err)
-    return NextResponse.json({ error: `Excel export failed: ${err.message}` }, { status: 500 })
+    return NextResponse.json({ error: 'Excel export could not be completed. Please retry.', code: 'AI_IMPORT_EXPORT_FAILED' },  { status: 500 })
   }
 }
