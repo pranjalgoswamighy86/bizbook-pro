@@ -192,13 +192,6 @@ export async function POST(req: NextRequest) {
       // consignment. This action is an explicit user request, so do not block it.
 
       const gspConfig = await getEffectiveGspConfig(tenantId)
-      if (transporter.modeOfTransport === TRANSPORT_MODE.METRO_RAIL && gspConfig?.irpEnv === 'production') {
-        return NextResponse.json({
-          error: 'Metro Rail is not enabled for this production GSP integration until the provider confirms production support. Use the supported manual workflow or contact the provider.',
-          code: 'EWB_METRO_RAIL_PROVIDER_UNAVAILABLE',
-        }, { status: 409 })
-      }
-
       // If the sale has an IRN, generate Part-B-only payload (by IRN)
       if (sale.einvoiceIrn && sale.einvoiceStatus === 'GENERATED') {
         const result = await generateEwbByIrn(sale.einvoiceIrn, transporter, gspConfig)
