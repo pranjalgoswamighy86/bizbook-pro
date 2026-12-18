@@ -48,3 +48,23 @@ test('bank reconciliation and reversal always update the matching party sub-ledg
   assert.match(route, /adjustPartyLedger\(tx, 'debtor', sale\.partyName, tenant, transaction\.deposit, 'increase', 'Customer'\)/)
   assert.match(route, /adjustPartyLedger\(tx, 'creditor', purchase\.partyName, tenant, transaction\.withdrawal, 'increase', 'Supplier'\)/)
 })
+
+test('bank statement upload controls are actionable and show all history states', () => {
+  const screen = readFileSync('src/components/modules/bank-statement.tsx', 'utf8')
+  assert.match(screen, /type="button"[^>]*onClick=\{handleToggleUploadHistory\}/)
+  assert.match(screen, /Upload statements via AI Smart Import/)
+  assert.match(screen, /setPendingImportCategory\('bank_statement'\); setView\('ai-import'\)/)
+  assert.match(screen, /uploadsLoading/)
+  assert.match(screen, /role="alert"/)
+  assert.match(screen, /No bank statement uploads found/)
+  assert.match(screen, /action: 'list-uploads'/)
+})
+
+test('bank statement import destination is carried into AI Smart Import', () => {
+  const store = readFileSync('src/store/app-store.ts', 'utf8')
+  const screen = readFileSync('src/components/modules/ai-import.tsx', 'utf8')
+  assert.match(store, /pendingImportCategory: string \| null/)
+  assert.match(store, /setPendingImportCategory: \(category: string \| null\) => void/)
+  assert.match(screen, /setSelectedCategory\(pendingImportCategory\)/)
+  assert.match(screen, /setPendingImportCategory\(null\)/)
+})
