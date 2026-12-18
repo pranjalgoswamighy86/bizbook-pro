@@ -30,3 +30,9 @@ test('password reset and change increment session version; issued tokens bind to
   assert.match(route, /Password reset successfully\. Please log in again\./)
   assert.match(route, /Password changed successfully\. Please log in again on all devices\./)
 })
+
+test('session signing fallback is random and never derived from public deployment metadata', () => {
+  const auth = readFileSync('src/lib/auth.ts', 'utf8')
+  assert.ok(auth.includes("const SESSION_SECRET_FALLBACK = crypto.randomBytes(48).toString('hex')"))
+  assert.equal(auth.includes('bizbook-pro-dev-fallback-'), false)
+})

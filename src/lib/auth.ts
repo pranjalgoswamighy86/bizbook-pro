@@ -40,7 +40,10 @@ const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7 // 7 days
 // this fallback is only reached if railway-start.js somehow didn't set it,
 // which is a last-resort defense. The build-time import is now safe because
 // this module no longer throws at load.
-const SESSION_SECRET_FALLBACK = crypto.createHash('sha256').update('bizbook-pro-dev-fallback-' + process.cwd()).digest('hex')
+// A process without an injected secret must never derive a signing key from public,
+// predictable inputs such as the working directory. Generate an ephemeral key instead;
+// deployments that need sessions to survive restarts must inject SESSION_SECRET.
+const SESSION_SECRET_FALLBACK = crypto.randomBytes(48).toString('hex')
 const SESSION_SECRET = process.env.SESSION_SECRET || SESSION_SECRET_FALLBACK
 
 const SCRYPT_KEYLEN = 64
