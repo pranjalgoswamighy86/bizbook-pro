@@ -48,7 +48,7 @@ test('sale UI exposes the official numeric transport mode values', () => {
   ]) {
     assert.ok(source.includes(`<SelectItem value="${code}">${label}</SelectItem>`))
   }
-  assert.match(source, /ewbModeOfTransport !== '1'/)
+  assert.match(source, /\['2', '3', '4', '6'\]\.includes\(ewbModeOfTransport\)/)
   assert.match(source, /Transport document required/)
 })
 
