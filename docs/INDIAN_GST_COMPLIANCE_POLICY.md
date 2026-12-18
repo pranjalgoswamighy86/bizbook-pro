@@ -26,6 +26,22 @@
 - State and Union Territory rules may prescribe different thresholds for intra-state movement. The applicable movement origin, destination, goods category, and current state notification must be considered.
 - E-way bill decisions should use statutory consignment value and movement facts, not blindly substitute the invoice grand total. The UI should retain a voluntary generation path where the user is permitted to generate below the general threshold.
 
+## E-Way Bill validity extension request
+
+The GSTN/NIC E-Way Bill API's EXTENDVALIDITY schema requires the current place, current state code, six-digit PIN code, remaining distance, extension reason code, extension remarks and EWB number. The request also carries transport mode, vehicle and (where applicable) transport-document details.
+
+- Extension reason codes are master values; accept only 1 (natural calamity), 2 (law and order), 4 (transshipment), 5 (accident), and 99 (others), subject to the selected provider's current master.
+- For transport modes 1–4, NIC specifies `consignmentStatus: "M"` and a blank `transitType`. For mode 5 (in transit), NIC specifies `consignmentStatus: "T"` and a `transitType` of R (road), W (warehouse), or O (others).
+- Transport-document number and date are required for Rail, Air and Ship; the application also requires them for Metro Rail.
+- Serialize transport-document dates as DD/MM/YYYY at the NIC boundary. Keep input validation strict and reject impossible calendar dates.
+- Metro Rail extension mode 6 is not assumed to be supported by a provider's production extension API merely because the web portal or sandbox supports the mode. Use manual portal submission until the selected provider confirms production support.
+- Do not update the stored original journey distance with the remaining distance entered for an extension. Preserve the extension request in the audit trail.
+- An EWB with status GENERATED or EXTENDED remains active for a later extension or cancellation while its current validity remains in force.
+
+**Official NIC references**
+- Extend Validity API request schema and sample: https://docs.ewaybillgst.gov.in/apidocs/version1.03/extend-validity.html
+- API release notes for movement/transit status rules: https://docs.ewaybillgst.gov.in/apidocs/release-notes.html
+
 ## Required future policy architecture
 
 1. Keep statutory thresholds, effective dates, exemptions, and state-specific overrides in a versioned policy module or data configuration; avoid scattering numeric constants across UI and API routes.
