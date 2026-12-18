@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { analyzeWithAI } from '@/lib/multi-ai'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuthAndRole } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndRole } from '@/lib/api-helpers'
 import { checkPersistentRateLimit } from '@/lib/rate-limit-persistent'
 import { collectImportColumnNames, normalizeClarificationQuestions, requiresImportClarification } from '@/lib/ai-import-clarification'
 
@@ -87,6 +87,9 @@ function fileContext(file: ChatFile, terms: string[]): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
+
     const requestBytes = Number(req.headers.get('content-length') || 0)
     if (requestBytes > 1500000) return NextResponse.json({ error: 'Chat context is too large. Ask about fewer files at a time.' }, { status: 413 })
     const body = await req.json()
