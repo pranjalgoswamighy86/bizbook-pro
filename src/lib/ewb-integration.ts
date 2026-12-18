@@ -603,8 +603,18 @@ export async function extendEwb(
         ewbValidUpto: validUpto,
       }
     }
-    const errorMessages = (data.ErrorDetails || data.error?.errorCodes || []).map((e: any) => typeof e === 'string' ? e : e.ErrorMessage || e.message || String(e)).join('; ')
-    return { success: false, mode: 'LIVE', errorMessage: errorMessages || data.Message || data.message || 'EWB extension failed' }
+    const rawErrors = Array.isArray(data.ErrorDetails)
+      ? data.ErrorDetails
+      : Array.isArray(data.error?.errorCodes) ? data.error.errorCodes : []
+    const errorMessages = rawErrors
+      .map((e: any) => typeof e === 'string' ? e : e.ErrorMessage || e.message || String(e))
+      .join('; ')
+    const rawErrorCode = data.error?.errorCodes
+    return {
+      success: false,
+      mode: 'LIVE',
+      errorMessage: errorMessages || (rawErrorCode != null && !Array.isArray(rawErrorCode) ? String(rawErrorCode) : '') || data.Message || data.message || 'EWB extension failed',
+    }
   } catch (err: any) {
     return { success: false, mode: 'LIVE', errorMessage: `Network error: ${err?.message || 'Unknown'}` }
   }
