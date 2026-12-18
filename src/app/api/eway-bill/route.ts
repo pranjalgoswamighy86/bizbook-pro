@@ -560,9 +560,12 @@ export async function POST(req: NextRequest) {
       }
 
       const validUpto = new Date(sale.ewayBillValidUpto).getTime()
-      if (!Number.isFinite(validUpto) || Date.now() > validUpto) {
+      const now = Date.now()
+      const extensionWindowStart = validUpto - 8 * 60 * 60 * 1000
+      const extensionWindowEnd = validUpto + 8 * 60 * 60 * 1000
+      if (!Number.isFinite(validUpto) || now < extensionWindowStart || now > extensionWindowEnd) {
         return NextResponse.json({
-          error: 'The EWB validity has expired. Verify the EWB on the portal before attempting an extension.',
+          error: 'EWB validity can be extended only from 8 hours before until 8 hours after its current expiry.',
         }, { status: 400 })
       }
 
@@ -590,6 +593,18 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: error?.message || 'Invalid EWB extension details.' }, { status: 400 })
       }
 
+      const originalDistance = Number(sale.distanceKm)
+      if (!Number.isFinite(originalDistance) || originalDistance <= 0) {
+        return NextResponse.json({
+          error: 'Original EWB journey distance is unavailable. Verify the issued EWB before extending validity.',
+        }, { status: 400 })
+      }
+      if (extensionDetails.remainingDistance > originalDistance) {
+        return NextResponse.json({
+          error: 'Remaining distance cannot exceed the original EWB journey distance.',
+        }, { status: 400 })
+      }
+
       const result = await extendEwb(sale.ewayBillNo, extensionDetails, await getEffectiveGspConfig(tenantId))
       if (result.mode === 'MANUAL') {
         return NextResponse.json({
@@ -613,7 +628,7 @@ export async function POST(req: NextRequest) {
         data: {
           ewayBillValidUpto: result.ewbValidUpto,
           ewayBillStatus: 'EXTENDED',
-          vehicleNo: extensionDetails.vehicleNo,
+          ...(extensionDetails.vehicleNo ? { vehicleNo: extensionDetails.vehicleNo } : {}),
           modeOfTransport: extensionDetails.modeOfTransport,
         },
       })
