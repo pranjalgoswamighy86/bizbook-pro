@@ -438,7 +438,7 @@ export function normalizeEwbValidityDate(value: unknown): string | null {
     return new Date(local.getTime() - 330 * 60 * 1000).toISOString()
   }
 
-  const dmy = /^(\\d{2})\\/(\\d{2})\\/(\\d{4})(?:\\s+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?\\s*(AM|PM)?)?$/i.exec(text)
+  const dmy = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i.exec(text)
   if (dmy) {
     const [, dayText, monthText, yearText, hourText, minuteText, secondText, meridiem] = dmy
     let hour = hourText === undefined ? 0 : Number(hourText)
@@ -452,15 +452,15 @@ export function normalizeEwbValidityDate(value: unknown): string | null {
     return makeIstDate(Number(yearText), Number(monthText), Number(dayText), hour, minute, second)
   }
 
-  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(text)) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
     const [year, month, day] = text.split('-').map(Number)
     return makeIstDate(year, month, day, 0, 0, 0)
   }
-  if (/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:?\\d{2})$/i.test(text)) {
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
     const parsed = new Date(text)
     return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null
   }
-  if (/^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?$/.test(text)) {
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(text)) {
     const parsed = new Date(text.replace(' ', 'T') + '+05:30')
     return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null
   }
