@@ -156,7 +156,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
       }
 
-      const requiresTransportDocument = transporter.modeOfTransport !== TRANSPORT_MODE.ROAD
+      const requiresTransportDocument = [TRANSPORT_MODE.RAIL, TRANSPORT_MODE.AIR, TRANSPORT_MODE.SHIP, TRANSPORT_MODE.METRO_RAIL].includes(transporter.modeOfTransport as typeof TRANSPORT_MODE[keyof typeof TRANSPORT_MODE])
       const transportDocumentNumber = String(transporter.transDocNo || '').trim()
       const transportDocumentDate = String(transporter.transDocDate || '').trim()
       if (requiresTransportDocument && (!transportDocumentNumber || !transportDocumentDate)) {
