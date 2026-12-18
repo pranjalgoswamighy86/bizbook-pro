@@ -42,7 +42,7 @@ export async function analyzeWithAI(prompt: string, context?: string, imageBase6
     const message = response.data?.choices?.[0]?.message?.content
     const result = Array.isArray(message) ? message.map((part: any) => typeof part?.text === 'string' ? part.text : '').join('') : message
     if (typeof result !== 'string' || !result.trim()) throw new Error('Local LLM returned an empty response')
-    return { provider: 'Local LLM', result: result.trim() }
+    return { provider: 'PranBhai', result: result.trim() }
   } catch (error: any) {
     const status = Number(error?.response?.status) || 0
     const code = String(error?.code || '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40)
