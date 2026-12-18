@@ -43,8 +43,8 @@ import sharp from 'sharp'
 export async function POST(req: NextRequest) {
   try {
     // Authenticate before consuming potentially large image data URLs.
-    const auth = await requireAuth(req)
-    if (auth instanceof NextResponse) return auth
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
 
     const body = await req.json()
     const { tenantId, logoBase64 } = body
