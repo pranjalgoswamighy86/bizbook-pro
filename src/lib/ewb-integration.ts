@@ -456,12 +456,12 @@ export function normalizeEwbValidityDate(value: unknown): string | null {
     const [year, month, day] = text.split('-').map(Number)
     return makeIstDate(year, month, day, 0, 0, 0)
   }
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
-    const parsed = new Date(text)
-    return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null
-  }
-  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(text)) {
-    const parsed = new Date(text.replace(' ', 'T') + '+05:30')
+  const isoParts = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?$/i.exec(text)
+  if (isoParts) {
+    const [, yearText, monthText, dayText, hourText, minuteText, secondText, offset] = isoParts
+    if (!makeIstDate(Number(yearText), Number(monthText), Number(dayText), Number(hourText), Number(minuteText), Number(secondText || 0))) return null
+    const dateText = text.replace(' ', 'T')
+    const parsed = new Date(offset ? dateText : dateText + '+05:30')
     return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null
   }
   return null
