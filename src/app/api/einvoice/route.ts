@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuthAndTenant, requireTenantRole, writeAuditLog } from '@/lib/api-helpers'
+import { requireAuthAndTenant, requireTenantRole, writeAuditLog, requireAuth } from '@/lib/api-helpers'
 import { db } from '@/lib/db-soft-delete'
 import {
   validateGSTIN,
@@ -40,6 +40,10 @@ function getItemGstRate(item: Record<string, any>): number {
 
 export async function POST(req: NextRequest) {
   try {
+    // Authenticate before consuming request JSON.
+    const auth = await requireAuth(req)
+    if (auth instanceof NextResponse) return auth
+
     const body = await req.json()
     const { action } = body
     const requestedTenantId = typeof body?.tenantId === 'string' ? body.tenantId : ''
