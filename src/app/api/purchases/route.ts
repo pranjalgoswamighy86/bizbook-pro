@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
 import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
@@ -9,21 +10,33 @@ import { triggerAutoBackup } from '@/lib/auto-backup'
 import { postPurchaseJE } from '@/lib/gl-posting'
 import { assertJEBalance } from '@/lib/je-balance'
 
+// Only business-editable purchase fields may be written from a client request.
+// Tenant ownership, creator, lifecycle flags, versioning and statutory IRN data
+// are controlled by authenticated server workflows.
+const PURCHASE_WRITE_FIELDS = [
+  'invoiceNumber', 'date', 'partyName', 'partyAddress', 'partyGst', 'items',
+  'subtotal', 'gstAmount', 'totalAmount', 'paymentStatus', 'paymentMode',
+  'amountPaid', 'notes', 'invoiceFile',
+] as const
+
+function pickPurchaseWriteData(value: unknown): Record<string, any> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const source = value as Record<string, unknown>
+  return Object.fromEntries(
+    PURCHASE_WRITE_FIELDS
+      .filter((field) => Object.prototype.hasOwnProperty.call(source, field))
+      .map((field) => [field, source[field]])
+  )
+}
+
 export async function POST(req: NextRequest) {
   try {
+    // Authenticate before parsing untrusted JSON or performing tenant-scoped work.
+    const auth = await requireAuth(req)
+    if (auth instanceof NextResponse) return auth
+
     const body = await req.json()
     const { action, tenantId } = body
-
-    // Validate tenant exists for write operations
-    if (['create', 'update', 'delete'].includes(action)) {
-      if (!tenantId) {
-        return NextResponse.json({ error: 'No business selected. Please refresh the page and log in again.' }, { status: 400 })
-      }
-      const tenantExists = await db.tenant.findUnique({ where: { id: tenantId } })
-      if (!tenantExists) {
-        return NextResponse.json({ error: 'Your session business no longer exists. Please log out and log in again.' }, { status: 401 })
-      }
-    }
 
     if (action === 'create') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
@@ -36,7 +49,7 @@ export async function POST(req: NextRequest) {
         const n = typeof v === 'number' ? v : Number(v)
         return Number.isFinite(n) ? n : fallback
       }
-      const data = { ...body.data, tenantId }
+      const data = { ...pickPurchaseWriteData(body.data), tenantId: access.tenantId, createdBy: access.userId } as Prisma.PurchaseUncheckedCreateInput
       // BUG FIX: Round all monetary values to 2 decimal places
       data.subtotal = roundTo2(sanitize(data.subtotal))
       data.gstAmount = roundTo2(sanitize(data.gstAmount))
@@ -399,7 +412,7 @@ export async function POST(req: NextRequest) {
       return { purchase, inventoryUpdates }
       })
       // Trigger external backup only after the transaction commits.
-      triggerAutoBackup(tenantId, 'purchase:create')
+      triggerAutoBackup(access.tenantId, 'purchase:create')
       return NextResponse.json({ purchase, inventoryUpdates })
     }
 
@@ -409,7 +422,8 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
       // --------------------------------------------------
 
-      const { id, data } = body
+      const { id } = body
+      const data = pickPurchaseWriteData(body.data)
 
       // Get old purchase to reverse changes
       const oldPurchase = await db.purchase.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
@@ -928,7 +942,7 @@ export async function POST(req: NextRequest) {
       const { purchase, inventoryUpdates } = updateResult
 
 // v4.155: Auto Excel backup after purchase update
-      triggerAutoBackup(tenantId, 'purchase:update')
+      triggerAutoBackup(access.tenantId, 'purchase:update')
       // v6.29.9: surface partial failures (same pattern as create flow).
       return NextResponse.json({ purchase, inventoryUpdates })
     }
@@ -1135,7 +1149,7 @@ export async function POST(req: NextRequest) {
       }
 
       if ('notFound' in result) return NextResponse.json({ error: 'Purchase not found' }, { status: 404 })
-      triggerAutoBackup(tenantId, 'purchase:delete')
+      triggerAutoBackup(access.tenantId, 'purchase:delete')
       return NextResponse.json({ success: true })
     }
 
@@ -1146,7 +1160,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { startDate, endDate, search } = body
-      const where: Record<string, unknown> = { tenantId, isDeleted: false }
+      const where: Record<string, unknown> = { tenantId: access.tenantId, isDeleted: false }
       if (startDate && endDate) {
         where.date = { gte: new Date(startDate), lt: new Date(endDate) }
       }

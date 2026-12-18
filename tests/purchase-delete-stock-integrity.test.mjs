@@ -50,7 +50,7 @@ test('purchase deletion reverses journal entry and audits in the same transactio
   assert.ok(block.includes('tx.journalEntry.create'))
   assert.ok(block.includes('tx.auditLog.create'))
   assert.ok(block.includes("action: 'DELETE'"))
-  assert.ok(block.includes("triggerAutoBackup(tenantId, 'purchase:delete')"))
+  assert.ok(block.includes("triggerAutoBackup(access.tenantId, 'purchase:delete')"))
 })
 
 test('purchase deletion reverses supplier balances with tenant-scoped atomic decrements', () => {

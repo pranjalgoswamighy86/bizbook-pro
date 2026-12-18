@@ -21,6 +21,6 @@ test('create failures propagate for transaction rollback; no partial-success war
   assert.ok(createBlock.includes('throw new Error(`[PURCHASE-INTEGRITY]'))
   assert.ok(!createBlock.includes('response.warnings'))
   assert.ok(createBlock.includes('return { purchase, inventoryUpdates }'))
-  assert.ok(createBlock.includes("triggerAutoBackup(tenantId, 'purchase:create')"))
-  assert.ok(createBlock.indexOf('db.$transaction') < createBlock.indexOf("triggerAutoBackup(tenantId, 'purchase:create')"))
+  assert.ok(createBlock.includes("triggerAutoBackup(access.tenantId, 'purchase:create')"))
+  assert.ok(createBlock.indexOf('db.$transaction') < createBlock.indexOf("triggerAutoBackup(access.tenantId, 'purchase:create')"))
 })
