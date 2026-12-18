@@ -57,7 +57,7 @@ export function BankStatement() {
   const [matchLoading, setMatchLoading] = useState(false)
   const [reconcileLoading, setReconcileLoading] = useState<string | null>(null)
 
-  // Show uploads panel
+  // Upload history is presented in a mobile-safe dialog.
   const [showUploads, setShowUploads] = useState(false)
 
   const fetchTxns = useCallback(async () => {
@@ -108,10 +108,9 @@ export function BankStatement() {
     }
   }, [tenant])
 
-  const handleToggleUploadHistory = () => {
-    const nextOpen = !showUploads
-    setShowUploads(nextOpen)
-    if (nextOpen) void fetchUploads()
+  const handleOpenUploadHistory = () => {
+    setShowUploads(true)
+    void fetchUploads()
   }
 
   useEffect(() => { void fetchTxns() }, [fetchTxns])
@@ -230,7 +229,7 @@ export function BankStatement() {
           {canEdit(user?.role || 'VIEW_ONLY') && (
             <Button onClick={() => { resetForm(); setShowForm(true) }} className="bg-emerald-600 hover:bg-emerald-700"><Plus className="h-4 w-4 mr-2" />Add Transaction</Button>
           )}
-          <Button type="button" variant="outline" onClick={handleToggleUploadHistory} aria-expanded={showUploads} aria-controls="bank-upload-history">
+          <Button type="button" variant="outline" onClick={handleOpenUploadHistory} aria-haspopup="dialog" aria-expanded={showUploads}>
             <FileText className="h-4 w-4 mr-2" />Upload History
           </Button>
           <Button
@@ -244,13 +243,13 @@ export function BankStatement() {
           </Button>
         </div>
 
-        {/* Upload History Panel */}
-        {showUploads && (
-          <Card id="bank-upload-history" className="border-0 shadow-sm">
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="font-medium">Statement Upload History</h3>
-                <Button type="button" variant="ghost" size="sm" onClick={() => void fetchUploads()} disabled={uploadsLoading}>
+        {/* Upload History Dialog */}
+        <Dialog open={showUploads} onOpenChange={setShowUploads}>
+          <DialogContent className="w-[calc(100vw-1rem)] max-w-2xl max-h-[85dvh] overflow-y-auto sm:w-full">
+            <DialogHeader><DialogTitle>Statement Upload History</DialogTitle></DialogHeader>
+            <div className="space-y-3">
+              <div className="flex justify-end">
+                <Button type="button" variant="outline" size="sm" onClick={() => void fetchUploads()} disabled={uploadsLoading}>
                   {uploadsLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Refresh'}
                 </Button>
               </div>
@@ -266,27 +265,27 @@ export function BankStatement() {
               ) : uploads.length === 0 ? (
                 <p className="py-4 text-sm text-muted-foreground">No bank statement uploads found for this company yet.</p>
               ) : (
-              <div className="space-y-2">
-                {uploads.map((upload) => (
-                  <div key={upload.id} className="flex flex-col gap-2 rounded-md bg-muted p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 break-all font-medium">{upload.fileName}</span>
-                      <Badge variant="secondary" className="text-xs">{upload.fileType}</Badge>
-                      <Badge variant={upload.status === 'COMPLETED' ? 'secondary' : upload.status === 'FAILED' ? 'destructive' : 'outline'} className="text-xs">
-                        {upload.status === 'COMPLETED' ? 'Completed' : upload.status === 'FAILED' ? 'Failed' : 'Processing'}
-                      </Badge>
+                <div className="space-y-2">
+                  {uploads.map((upload) => (
+                    <div key={upload.id} className="flex flex-col gap-2 rounded-md bg-muted p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 break-all font-medium">{upload.fileName}</span>
+                        <Badge variant="secondary" className="text-xs">{upload.fileType}</Badge>
+                        <Badge variant={upload.status === 'COMPLETED' ? 'secondary' : upload.status === 'FAILED' ? 'destructive' : 'outline'} className="text-xs">
+                          {upload.status === 'COMPLETED' ? 'Completed' : upload.status === 'FAILED' ? 'Failed' : 'Processing'}
+                        </Badge>
+                      </div>
+                      <div className="text-xs text-muted-foreground sm:shrink-0">
+                        {upload.transactionCount} transactions | {formatDate(upload.createdAt)}
+                      </div>
                     </div>
-                    <div className="text-xs text-muted-foreground sm:shrink-0">
-                      {upload.transactionCount} transactions | {formatDate(upload.createdAt)}
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
               )}
-            </CardContent>
-          </Card>
-        )}
+            </div>
+          </DialogContent>
+        </Dialog>
 
         {/* Transactions Table */}
         <Card className="border-0 shadow-sm">

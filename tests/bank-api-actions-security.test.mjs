@@ -51,11 +51,14 @@ test('bank reconciliation and reversal always update the matching party sub-ledg
 
 test('bank statement upload controls are actionable and show all history states', () => {
   const screen = readFileSync('src/components/modules/bank-statement.tsx', 'utf8')
-  assert.match(screen, /type="button"[^>]*onClick=\{handleToggleUploadHistory\}/)
+  assert.match(screen, /type="button"[^>]*onClick=\{handleOpenUploadHistory\}/)
   assert.match(screen, /Upload statements via AI Smart Import/)
   assert.match(screen, /setPendingImportCategory\('bank_statement'\); setView\('ai-import'\)/)
   assert.match(screen, /uploadsLoading/)
   assert.match(screen, /role="alert"/)
+  assert.match(screen, /<Dialog open=\{showUploads\} onOpenChange=\{setShowUploads\}>/)
+  assert.match(screen, /max-h-\[85dvh\]/)
+  assert.match(screen, /aria-haspopup="dialog"/)
   assert.match(screen, /No bank statement uploads found/)
   assert.match(screen, /action: 'list-uploads'/)
 })
