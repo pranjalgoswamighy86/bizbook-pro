@@ -654,8 +654,8 @@ export function Inventory() {
             <DialogHeader><DialogTitle>Adjust Stock - {adjustType === 'in' ? 'Stock In' : 'Stock Out'}</DialogTitle></DialogHeader>
             <div className="space-y-3">
               <div className="flex gap-2">
-                <Button variant={adjustType === 'in' ? 'default' : 'outline'} className={adjustType === 'in' ? 'bg-emerald-600' : ''} onClick={() => setAdjustType('in')}><ArrowUp className="h-4 w-4 mr-1" />Stock In</Button>
-                <Button variant={adjustType === 'out' ? 'default' : 'outline'} className={adjustType === 'out' ? 'bg-orange-600' : ''} onClick={() => setAdjustType('out')}><ArrowDown className="h-4 w-4 mr-1" />Stock Out</Button>
+                <Button variant={adjustType === 'in' ? 'default' : 'outline'} className={adjustType === 'in' ? 'bg-emerald-600' : ''} onClick={() => { setAdjustType('in'); setAdjustAccountId('') }}><ArrowUp className="h-4 w-4 mr-1" />Stock In</Button>
+                <Button variant={adjustType === 'out' ? 'default' : 'outline'} className={adjustType === 'out' ? 'bg-orange-600' : ''} onClick={() => { setAdjustType('out'); setAdjustAccountId('') }}><ArrowDown className="h-4 w-4 mr-1" />Stock Out</Button>
               </div>
               <div><Label>Quantity</Label><Input type="number" value={adjustQty || ''} onChange={(e) => setAdjustQty(Number(e.target.value))} min={0.001} step="0.001" /></div>
               <div>
