@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 import { saveTenantGspConfig, clearTenantGspConfig, tenantHasGspCredentials, isEncryptionActive } from '@/lib/gsp-credentials'
 import { db } from '@/lib/db-soft-delete'
 
@@ -26,6 +26,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
+
     const body = await req.json()
     const tenantId = typeof body?.tenantId === 'string' ? body.tenantId : ''
     const access = await requireAuthAndRole(req, tenantId, ADMIN_ROLES)
@@ -63,6 +66,9 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
+
     const body = await req.json()
     const tenantId = typeof body?.tenantId === 'string' ? body.tenantId : ''
     const access = await requireAuthAndRole(req, tenantId, ADMIN_ROLES)
