@@ -52,6 +52,10 @@ test('rail, air, ship and metro rail extensions require transport document detai
   })
   assert.equal(rail.transMode, '2')
   assert.equal(rail.transDocDate, '18/12/2026')
+  const railWithoutVehicle = buildEwbExtensionPayload('123456789012', {
+    ...valid, vehicleNo: '', modeOfTransport: 'RAIL', transDocNo: 'RR123', transDocDate: '2026-12-18',
+  })
+  assert.equal('vehicleNo' in railWithoutVehicle, false)
 })
 
 test('invalid EWB extension input is rejected before provider submission', () => {
@@ -61,6 +65,8 @@ test('invalid EWB extension input is rejected before provider submission', () =>
   assert.throws(() => buildEwbExtensionPayload('123456789012', { ...valid, remainingDistance: 0 }), /positive whole number/)
   assert.throws(() => buildEwbExtensionPayload('123456789012', { ...valid, extensionReasonCode: 3 }), /extension reason/)
   assert.throws(() => buildEwbExtensionPayload('123456789012', { ...valid, extensionRemarks: '' }), /remarks/)
+  assert.throws(() => buildEwbExtensionPayload('123456789012', { ...valid, vehicleNo: '' }), /vehicle number is required/)
+  assert.equal(buildEwbExtensionPayload('123456789012', { ...valid, vehicleNo: 'ABC1234' }).vehicleNo, 'ABC1234')
   assert.throws(() => buildEwbExtensionPayload('123456789012', {
     ...valid, modeOfTransport: 'RAIL', transDocNo: 'RR123', transDocDate: '2026-02-30',
   }), /valid YYYY-MM-DD/)
@@ -90,6 +96,9 @@ test('extended E-Way Bills remain active for another extension and cancellation'
   assert.match(cancel, /\['GENERATED', 'EXTENDED'\]/)
   assert.match(extend, /\['GENERATED', 'EXTENDED'\]/)
   assert.doesNotMatch(extend, /distanceKm: extensionDetails\.remainingDistance/)
+  assert.match(extend, /8 \* 60 \* 60 \* 1000/)
+  assert.match(extend, /remainingDistance > originalDistance/)
+  assert.match(extend, /now < extensionWindowStart \|\| now > extensionWindowEnd/)
 })
 
 test('NIC validity timestamps are normalized from IST to UTC without host timezone dependence', () => {
