@@ -3,10 +3,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const source = readFileSync('src/app/api/sales/route.ts', 'utf8')
+const finalizer = readFileSync('src/lib/sale-finalization.ts', 'utf8')
 const createStart = source.indexOf("if (action === 'create')")
 const updateStart = source.indexOf("if (action === 'update')")
 const deleteStart = source.indexOf("if (action === 'delete')")
-const createBlock = source.slice(createStart, updateStart)
+const createBlock = finalizer
 const updateBlock = source.slice(updateStart, deleteStart)
 
 test('sale creation posts COGS and inventory relief using tenant inventory purchase cost', () => {

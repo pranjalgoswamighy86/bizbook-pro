@@ -2,8 +2,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-const source = readFileSync('src/app/api/sales/route.ts', 'utf8')
-const inventorySection = source.slice(source.indexOf('// 2. Inventory deduction'), source.indexOf('// 3. Receivables update'))
+const inventorySection = readFileSync('src/lib/sale-finalization.ts', 'utf8').slice(readFileSync('src/lib/sale-finalization.ts', 'utf8').indexOf('// 2. Inventory deduction'), readFileSync('src/lib/sale-finalization.ts', 'utf8').indexOf('// 3. Receivables update'))
 
 test('selling a finished product deducts finished stock without consuming its BOM again', () => {
   const start = inventorySection.indexOf("if (existingItem.itemType === 'FINISHED_PRODUCT')")

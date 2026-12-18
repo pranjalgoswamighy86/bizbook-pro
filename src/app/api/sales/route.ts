@@ -7,6 +7,7 @@ import { findInvalidStockTrackedLines } from '@/lib/stock-line-validation'
 import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 // v4.155: Auto Excel backup after every sale create/update/delete
 import { triggerAutoBackup } from '@/lib/auto-backup'
+import { finalizeSaleInTransaction } from '@/lib/sale-finalization'
 // -----------------------------------
 
 /**
@@ -213,337 +214,11 @@ export async function POST(req: NextRequest) {
       const warnings: string[] = []
 
       const sale = await db.$transaction(async (tx) => {
-        // 1. Create the sale
         const sale = await tx.sale.create({ data })
-
-        // 2. Inventory deduction (with BOM support)
-        const items = saleItems
-        let cogsAmount = 0
-        for (const item of items) {
-          // v4.66: Skip inventory operations for SERVICE items (e.g., BizBook Pro subscription, consulting, installation fees)
-          // Services have no physical stock to deduct.
-          if (item.saleItemType === 'SERVICE') continue
-          if (!item.name || !item.qty || item.qty <= 0) continue
-
-          // Use tx for all queries inside transaction
-          let existingItem = await tx.inventoryItem.findFirst({
-            where: { tenantId: access.tenantId, name: { equals: item.name, mode: 'insensitive' }, isDeleted: false },
-          })
-          // Use HSN only as a fallback when the item name did not match; an OR
-          // query can select a different item with a shared HSN and deduct wrong stock.
-          if (!existingItem && item.hsn) {
-            existingItem = await tx.inventoryItem.findFirst({
-              where: { tenantId: access.tenantId, hsnCode: item.hsn, isDeleted: false },
-            })
-          }
-
-          if (existingItem) {
-            const costQuantity = Number(item.qty)
-            const unitCost = Number(existingItem.purchasePrice)
-            if (!Number.isFinite(costQuantity) || costQuantity <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
-              throw new Error(`CRITICAL_BLOCK_422: Invalid inventory cost or quantity for "${existingItem.name}".`)
-            }
-            cogsAmount += roundTo2(existingItem.currentStock * unitCost) - roundTo2((existingItem.currentStock - costQuantity) * unitCost)
-            if (existingItem.itemType === 'FINISHED_PRODUCT') {
-              // Production already consumes BOM raw materials and increases finished stock.
-              // A sale must decrement only the finished-goods item; deducting its BOM here
-              // would consume the same raw materials a second time.
-              const quantity = Number(item.qty)
-              if (!Number.isFinite(quantity) || quantity <= 0) {
-                throw new Error(`CRITICAL_BLOCK_422: Invalid sale quantity for "${existingItem.name}".`)
-              }
-              const decrement = await tx.inventoryItem.updateMany({
-                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: quantity } },
-                data: { currentStock: { decrement: quantity }, version: { increment: 1 } },
-              })
-              if (decrement.count !== 1) {
-                throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for "${existingItem.name}". Requested: ${quantity}, Available: ${existingItem.currentStock}.`)
-              }
-              const updatedItem = await tx.inventoryItem.findFirst({
-                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
-              })
-              if (!updatedItem) throw new Error(`CRITICAL_BLOCK_422: Inventory item "${existingItem.name}" was removed during sale.`)
-              await tx.inventoryItem.update({
-                where: { id: updatedItem.id },
-                data: {
-                  value: roundTo2(updatedItem.currentStock * updatedItem.purchasePrice),
-                  ...(item.rate && item.rate > 0 ? { salePrice: roundTo2(item.rate) } : {}),
-                },
-              })
-            } else {
-              const quantity = Number(item.qty)
-              if (!Number.isFinite(quantity) || quantity <= 0) {
-                throw new Error(`CRITICAL_BLOCK_422: Invalid sale quantity for "${existingItem.name}".`)
-              }
-              const decrement = await tx.inventoryItem.updateMany({
-                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: quantity } },
-                data: { currentStock: { decrement: quantity }, version: { increment: 1 } },
-              })
-              if (decrement.count !== 1) {
-                throw new Error(`CRITICAL_BLOCK_422: Insufficient physical inventory balance for "${existingItem.name}". Requested: ${quantity}, Available: ${existingItem.currentStock}.`)
-              }
-              const updatedItem = await tx.inventoryItem.findFirst({
-                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
-              })
-              if (!updatedItem) throw new Error(`CRITICAL_BLOCK_422: Inventory item "${existingItem.name}" was removed during sale.`)
-              await tx.inventoryItem.update({
-                where: { id: updatedItem.id },
-                data: {
-                  value: roundTo2(updatedItem.currentStock * updatedItem.purchasePrice),
-                  ...(item.rate && item.rate > 0 ? { salePrice: roundTo2(item.rate) } : {}),
-                },
-              })
-            }
-          } else {
-            // Stock-tracked goods must exist in inventory before sale. Auto-creating
-            // a zero-stock row while allowing the sale would bypass stock validation.
-            throw new Error(`CRITICAL_BLOCK_422: Inventory item "${item.name}" is not registered in this tenant. Create it in Inventory and receive stock before selling.`)
-          }
+        // Quotations are non-posting drafts: no stock, debtor, party balance, or GL effects.
+        if (sale.invoiceStatus !== 'QUOTATION') {
+          await finalizeSaleInTransaction(tx, sale, access)
         }
-
-        // 3. Receivables update
-        if (!isCashSale && data.paymentStatus !== 'RECEIVED') {
-          const amountDue = roundTo2(data.totalAmount - (data.amountReceived || 0))
-          if (amountDue > 0) {
-            const existingDebtor = await tx.debtor.findFirst({
-              where: { name: data.partyName, tenantId: access.tenantId, isDeleted: false },
-            })
-            if (existingDebtor) {
-              if ((await tx.debtor.updateMany({
-                where: { id: existingDebtor.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentBalance: { increment: amountDue } },
-              })).count !== 1) {
-                throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
-              }
-            } else {
-              await tx.debtor.create({
-                data: {
-                  name: data.partyName,
-                  address: data.partyAddress || null,
-                  gstNumber: data.partyGst || null,
-                  openingBalance: 0,
-                  currentBalance: amountDue,
-                  tenantId: access.tenantId,
-                },
-              })
-            }
-
-            // Update Party currentBalance
-            const existingParty = await tx.party.findFirst({
-              where: { name: data.partyName, tenantId: access.tenantId, isDeleted: false },
-            })
-            if (existingParty) {
-              if ((await tx.party.updateMany({
-                where: { id: existingParty.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentBalance: { increment: amountDue } },
-              })).count !== 1) {
-                throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
-              }
-            }
-          }
-        }
-
-        // 4. Auto party get-or-create
-        if (!isCashSale) {
-          const existingParty = await tx.party.findFirst({
-            where: { name: data.partyName, tenantId: access.tenantId, isDeleted: false },
-          })
-          if (!existingParty) {
-            await tx.party.create({
-              data: {
-                name: data.partyName,
-                address: data.partyAddress || null,
-                gstNumber: data.partyGst || null,
-                type: 'CUSTOMER',
-                currentBalance: data.paymentStatus !== 'RECEIVED'
-                  ? roundTo2(data.totalAmount - (data.amountReceived || 0))
-                  : 0,
-                tenantId: access.tenantId,
-              },
-            })
-          }
-        }
-
-        // 5. Journal entry (double-entry accounting)
-        // v6.28.6: Removed `if (accounts.length > 0)` guard — it silently skipped
-        // JE posting for new tenants who hadn't seeded the CoA, causing permanent
-        // GL desync. Now we always ensure required accounts exist (create on-the-fly
-        // if missing), matching the pattern used by expenses/receipts/payments.
-        const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId } })
-        {
-          const findAccount = (code: string) => accounts.find(a => a.accountCode === code)
-          let debtorsAccount = findAccount('10300')
-          let cashAccount = findAccount('10100')
-          let salesAccount = findAccount('40100')
-          let cgstPayableAccount = findAccount('20201')
-          let sgstPayableAccount = findAccount('20202')
-          let igstPayableAccount = findAccount('20203')
-          let gstPayableAccount = findAccount('20200')
-
-          if (!debtorsAccount) debtorsAccount = await tx.account.create({ data: { accountCode: '10300', name: 'Accounts Receivable', type: 'Asset', tenantId: access.tenantId } })
-          if (!cashAccount) cashAccount = await tx.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId: access.tenantId } })
-          if (!salesAccount) salesAccount = await tx.account.create({ data: { accountCode: '40100', name: 'Sales Revenue', type: 'Revenue', tenantId: access.tenantId } })
-          if (!cgstPayableAccount) cgstPayableAccount = await tx.account.create({ data: { accountCode: '20201', name: 'CGST Payable', type: 'Liability', tenantId: access.tenantId } })
-          if (!sgstPayableAccount) sgstPayableAccount = await tx.account.create({ data: { accountCode: '20202', name: 'SGST Payable', type: 'Liability', tenantId: access.tenantId } })
-          if (!igstPayableAccount) igstPayableAccount = await tx.account.create({ data: { accountCode: '20203', name: 'IGST Payable', type: 'Liability', tenantId: access.tenantId } })
-          if (!gstPayableAccount) gstPayableAccount = await tx.account.create({ data: { accountCode: '20200', name: 'GST Payable', type: 'Liability', tenantId: access.tenantId } })
-          let cogsAccount = findAccount('50100')
-          let inventoryAccount = findAccount('10400')
-          if (roundTo2(cogsAmount) > 0 && !cogsAccount) cogsAccount = await tx.account.create({ data: { accountCode: '50100', name: 'Cost of Goods Sold', type: 'Expense', tenantId: access.tenantId } })
-          if (roundTo2(cogsAmount) > 0 && !inventoryAccount) inventoryAccount = await tx.account.create({ data: { accountCode: '10400', name: 'Inventory', type: 'Asset', tenantId: access.tenantId } })
-
-          const jeLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = []
-          // v4.159: Split Dr Cash (for amountReceived) + Dr Debtors (for remainder) on partial payments
-          // Was: single Dr line for full totalAmount to either Cash or Debtors
-          const amountReceived = roundTo2(sale.amountReceived || 0)
-          const amountDue = roundTo2(sale.totalAmount - amountReceived)
-          if (isCashSale || amountReceived > 0) {
-            // Dr Cash for the received portion
-            jeLines.push({
-              accountId: cashAccount!.id,
-              debit: amountReceived,
-              credit: 0,
-              description: `Cash received for ${sale.invoiceNumber}`,
-            })
-          }
-          if (!isCashSale && amountDue > 0) {
-            // Dr Debtors for the unpaid portion
-            jeLines.push({
-              accountId: debtorsAccount!.id,
-              debit: amountDue,
-              credit: 0,
-              description: `Receivable from ${sale.partyName} for ${sale.invoiceNumber}`,
-            })
-          }
-          // v6.28.5: CRITICAL FIX — credit the GROSS subtotal to Sales Revenue
-          // and post the sale-level discount as a separate Dr Discount Allowed.
-          // This is the standard GAAP double-entry:
-          //
-          //   Dr Cash            = amountReceived
-          //   Dr Accounts Recv.  = totalAmount - amountReceived
-          //   Dr Discount Allowed = saleDiscountAmount (if discountPercent > 0)
-          //   Cr Sales Revenue   = subtotal (GROSS, before sale-level discount)
-          //   Cr GST Payable     = gstAmount (if > 0)
-          //
-          // Balance check:
-          //   Debits = amountReceived + (totalAmount - amountReceived) + discountAllowed
-          //          = totalAmount + discountAllowed
-          //   Credits = subtotal + gstAmount
-          //           = (taxableAmount + discountAllowed) + gstAmount
-          //           = (totalAmount - gstAmount + discountAllowed) + gstAmount
-          //           = totalAmount + discountAllowed  ✓
-          //
-          // PREVIOUS BUG (v6.28.2): credited `postDiscountRevenue = totalAmount - gstAmount`
-          // (the NET post-discount revenue) AND debited Discount Allowed. This
-          // double-counted the discount, making debits exceed credits by discountAllowed.
-          // For sales without a sale-level discount, it credited totalAmount - gstAmount
-          // instead of subtotal, causing a ₹gstAmount shortfall (the GST line was
-          // posted separately but the Sales credit was reduced by the same amount,
-          // so the net effect was correct ONLY if the GST line was also posted —
-          // but if gstAmount was 0 in the DB while the Sale Register displayed a
-          // tax-inclusive total, the JE was short by the entire tax amount).
-          //
-          // v6.28.7: CRITICAL FIX — when gstAmount = 0 (non-GST / 0% / exempt),
-          // credit the FULL totalAmount to Sales Revenue. When gstAmount > 0,
-          // credit subtotal (= totalAmount - gstAmount) to Sales Revenue and
-          // gstAmount to GST Payable separately.
-          //
-          // For INV-384603 (non-GST): totalAmount=8000, gstAmount=0
-          //   Dr Cash = 2000, Dr AR = 6000, Cr Sales = 8000  ✓
-          //
-          // For a GST sale: totalAmount=8000, gstAmount=950, subtotal=7050
-          //   Dr Cash = 2000, Dr AR = 6000, Cr Sales = 7050, Cr GST = 950  ✓
-          // v6.29.2: CRITICAL FIX — grossSubtotal must use sale.subtotal when
-          // available, NOT totalAmount, so sale-level discounts post correctly.
-          // The v6.28.7 logic (totalAmount when gstAmount=0) was correct only
-          // when discountPercent=0; with a discount it produced an unbalanced
-          // JE (Dr > Cr by the discount amount). See src/lib/gl-posting.ts.
-          const grossSubtotal = sale.subtotal && sale.subtotal > 0
-            ? sale.subtotal
-            : (sale.gstAmount || 0) > 0
-              ? roundTo2(sale.totalAmount - (sale.gstAmount || 0))
-              : sale.totalAmount
-          const saleDiscountAmount = roundTo2(grossSubtotal * (sale.discountPercent || 0) / 100)
-
-          jeLines.push({
-            accountId: salesAccount!.id,
-            debit: 0,
-            credit: grossSubtotal,
-            description: `Sale ${sale.invoiceNumber}`,
-          })
-          // If there's a sale-level discount, post it to Discount Allowed (40150)
-          if (saleDiscountAmount > 0.01) {
-            let discountAllowedAccount = findAccount('40150')
-            if (!discountAllowedAccount) {
-              discountAllowedAccount = await tx.account.create({
-                data: { accountCode: '40150', name: 'Discount Allowed', type: 'Expense', tenantId: access.tenantId, isActive: true }
-              })
-            }
-            jeLines.push({
-              accountId: discountAllowedAccount.id,
-              debit: saleDiscountAmount,
-              credit: 0,
-              description: `Invoice-level discount on ${sale.invoiceNumber}`,
-            })
-          }
-
-          if (sale.gstAmount > 0) {
-            const tenant = await tx.tenant.findUnique({ where: { id: access.tenantId } })
-            const tenantGstin = tenant?.gstNumber || ''
-            const partyGst = sale.partyGst || ''
-
-            if (tenantGstin && partyGst) {
-              const interState = isInterStateSupply(tenantGstin, partyGst)
-              const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, interState)
-              if (interState) {
-                if (igst > 0) jeLines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
-              } else {
-                if (cgst > 0) jeLines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
-                if (sgst > 0) jeLines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
-              }
-            } else {
-              jeLines.push({ accountId: gstPayableAccount!.id, debit: 0, credit: roundTo2(sale.gstAmount), description: `GST on sale ${sale.invoiceNumber} (GSTINs missing)` })
-            }
-          }
-
-          // Inventory relief follows the stock item's purchase-cost valuation. Finished goods
-          // use their weighted-average finished-goods cost; BOM ingredients are not consumed here.
-          const roundedCogsAmount = roundTo2(cogsAmount)
-          if (roundedCogsAmount > 0) {
-            if (!cogsAccount || !inventoryAccount) throw new Error('SALE_COGS_ACCOUNTS_MISSING')
-            jeLines.push({ accountId: cogsAccount.id, debit: roundedCogsAmount, credit: 0, description: `Cost of goods sold for ${sale.invoiceNumber}` })
-            jeLines.push({ accountId: inventoryAccount.id, debit: 0, credit: roundedCogsAmount, description: `Inventory relief for ${sale.invoiceNumber}` })
-          }
-
-          // v6.28.6: Assert JE balances before posting — catches calculation bugs
-          assertJEBalance(jeLines, `Sale CREATE ${sale.invoiceNumber}`)
-
-          await tx.journalEntry.create({
-            data: {
-              entryDate: sale.date,
-              reference: sale.invoiceNumber,
-              description: `Sale invoice ${sale.invoiceNumber} to ${sale.partyName}`,
-              sourceType: 'SALE',
-              sourceId: sale.id,
-              isPosted: true,
-              tenantId: access.tenantId,
-              createdBy: access.userId,
-              lines: { create: jeLines },
-            },
-          })
-        }
-
-        // v6.28.6: REMOVED auto-receipt creation (was Fix C-5).
-        // The Sale JE already records the cash flow (Dr Cash = amountReceived).
-        // Creating a separate Receipt record caused double-counting when the
-        // Receipts API later posted its own JE (Dr Cash / Cr AR). The auto-
-        // receipt also had no JE of its own, making it an "orphan" that could
-        // never be cleanly reversed via the Receipts API.
-        //
-        // Users who want a receipt record should create it explicitly via the
-        // Receipts module, which properly posts the JE and links to the sale.
-
-        // 6. Audit log (inside transaction — commits or rolls back with the sale)
         await tx.auditLog.create({
           data: {
             tenantId: access.tenantId,
@@ -553,15 +228,9 @@ export async function POST(req: NextRequest) {
             entityType: 'Sale',
             entityId: sale.id,
             entityName: sale.invoiceNumber,
-            changes: JSON.stringify({
-              invoiceNumber: sale.invoiceNumber,
-              partyName: sale.partyName,
-              totalAmount: sale.totalAmount,
-              paymentStatus: sale.paymentStatus,
-            }),
+            changes: JSON.stringify({ invoiceNumber: sale.invoiceNumber, partyName: sale.partyName, totalAmount: sale.totalAmount, invoiceStatus: sale.invoiceStatus }),
           },
         })
-
         return sale
       })
 
@@ -735,303 +404,311 @@ export async function POST(req: NextRequest) {
         })
         if (!sale) throw new Error('SALE_NOT_FOUND')
 
-        // v4.159: Reverse old inventory with BOM awareness (was name-only — silently corrupted raw material stock)
-        const oldItems = JSON.parse(oldSale.items || '[]')
-        for (const item of oldItems) {
-          // v4.66: Skip SERVICE items — they were never deducted from inventory at create time
-          if (item.saleItemType === 'SERVICE') continue
-          if (!item.name || !item.qty || item.qty <= 0) continue
-          const existingItem = await tx.inventoryItem.findFirst({
-            where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
-          })
-          if (!existingItem) throw new Error(`SALE_INVENTORY_MISSING: Cannot reverse stock for "${item.name}" because the tenant inventory item is missing or deleted`)
-          {
-            // Restore the finished product / raw material itself
-            const restoreQty = Number(item.qty)
-            if (!Number.isFinite(restoreQty) || restoreQty <= 0) throw new Error(`SALE_INVENTORY_MISSING: Invalid stored quantity for "${existingItem.name}"`)
-            const restored = await tx.inventoryItem.updateMany({
-              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
-              data: { currentStock: { increment: restoreQty }, version: { increment: 1 } },
+        const existingPostedSaleJE = await tx.journalEntry.findFirst({
+          where: { sourceType: 'SALE', sourceId: oldSale.id, tenantId: access.tenantId },
+          select: { id: true },
+        })
+        if (oldSale.invoiceStatus !== 'QUOTATION' || existingPostedSaleJE) {
+  // v4.159: Reverse old inventory with BOM awareness (was name-only — silently corrupted raw material stock)
+          const oldItems = JSON.parse(oldSale.items || '[]')
+          for (const item of oldItems) {
+            // v4.66: Skip SERVICE items — they were never deducted from inventory at create time
+            if (item.saleItemType === 'SERVICE') continue
+            if (!item.name || !item.qty || item.qty <= 0) continue
+            const existingItem = await tx.inventoryItem.findFirst({
+              where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
             })
-            if (restored.count !== 1) throw new Error(`SALE_INVENTORY_MISSING: Cannot restore stock for "${existingItem.name}"`)
-            const restoredItem = await tx.inventoryItem.findFirst({
-              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
-            })
-            if (!restoredItem) throw new Error(`SALE_INVENTORY_MISSING: Inventory item "${existingItem.name}" disappeared during restoration`)
-            await tx.inventoryItem.update({
-              where: { id: restoredItem.id },
-              data: { value: roundTo2(restoredItem.currentStock * restoredItem.purchasePrice) },
-            })
-          }
-        }
-        // v4.159: Apply new inventory with BOM awareness + anti-negative guard
-        const newItems = JSON.parse(sale.items || '[]')
-        let updatedCogsAmount = 0
-        for (const item of newItems) {
-          // v4.66: Skip SERVICE items — do not deduct stock for services
-          if (item.saleItemType === 'SERVICE') continue
-          if (!item.name || !item.qty || item.qty <= 0) continue
-          const existingItem = await tx.inventoryItem.findFirst({
-            where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
-          })
-          if (!existingItem) throw new Error(`CRITICAL_BLOCK_422: Inventory item "${item.name}" is not registered in this tenant. Create it in Inventory and receive stock before selling.`)
-          const costQuantity = Number(item.qty)
-          const unitCost = Number(existingItem.purchasePrice)
-          if (!Number.isFinite(costQuantity) || costQuantity <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
-            throw new Error(`CRITICAL_BLOCK_422: Invalid inventory cost or quantity for "${existingItem.name}".`)
-          }
-          updatedCogsAmount += roundTo2(existingItem.currentStock * unitCost) - roundTo2((existingItem.currentStock - costQuantity) * unitCost)
-          {
-            // Deduct the finished product / raw material itself
-            const consumeQty = Number(item.qty)
-            if (!Number.isFinite(consumeQty) || consumeQty <= 0) throw new Error(`CRITICAL_BLOCK_422: Invalid sale quantity for "${item.name}"`)
-            const consumed = await tx.inventoryItem.updateMany({
-              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: consumeQty } },
-              data: { currentStock: { decrement: consumeQty }, version: { increment: 1 } },
-            })
-            if (consumed.count !== 1) throw new Error(`CRITICAL_BLOCK_422: Insufficient stock for "${item.name}". Requested: ${consumeQty}, available: ${existingItem.currentStock}`)
-            const consumedItem = await tx.inventoryItem.findFirst({
-              where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
-            })
-            if (!consumedItem) throw new Error(`SALE_INVENTORY_MISSING: Inventory item "${item.name}" disappeared during sale update`)
-            await tx.inventoryItem.update({
-              where: { id: consumedItem.id },
-              data: {
-                value: roundTo2(consumedItem.currentStock * consumedItem.purchasePrice),
-                ...(item.rate && item.rate > 0 ? { salePrice: roundTo2(item.rate) } : {}),
-              },
-            })
-          }
-        }
-
-        // v6.26.3: Reverse old debtor balance + add new debtor balance
-        const oldIsCash = oldSale.partyName.trim().toLowerCase() === 'cash'
-        if (!oldIsCash && oldSale.paymentStatus !== 'RECEIVED') {
-          const oldDue = roundTo2(oldSale.totalAmount - (oldSale.amountReceived || oldSale.amountPaid || 0))
-          if (oldDue > 0) {
-            const oldDebtor = await tx.debtor.findFirst({
-              where: { name: oldSale.partyName, tenantId: access.tenantId, isDeleted: false },
-            })
-            if (oldDebtor) {
-              if ((await tx.debtor.updateMany({
-                where: { id: oldDebtor.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentBalance: { decrement: oldDue } },
-              })).count !== 1) {
-                throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
-              }
+            if (!existingItem) throw new Error(`SALE_INVENTORY_MISSING: Cannot reverse stock for "${item.name}" because the tenant inventory item is missing or deleted`)
+            {
+              // Restore the finished product / raw material itself
+              const restoreQty = Number(item.qty)
+              if (!Number.isFinite(restoreQty) || restoreQty <= 0) throw new Error(`SALE_INVENTORY_MISSING: Invalid stored quantity for "${existingItem.name}"`)
+              const restored = await tx.inventoryItem.updateMany({
+                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+                data: { currentStock: { increment: restoreQty }, version: { increment: 1 } },
+              })
+              if (restored.count !== 1) throw new Error(`SALE_INVENTORY_MISSING: Cannot restore stock for "${existingItem.name}"`)
+              const restoredItem = await tx.inventoryItem.findFirst({
+                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+              })
+              if (!restoredItem) throw new Error(`SALE_INVENTORY_MISSING: Inventory item "${existingItem.name}" disappeared during restoration`)
+              await tx.inventoryItem.update({
+                where: { id: restoredItem.id },
+                data: { value: roundTo2(restoredItem.currentStock * restoredItem.purchasePrice) },
+              })
             }
           }
-        }
-        // Reverse the old customer's party-ledger receivable as well as the
-        // debtor sub-ledger. Party.currentBalance is shared with purchase-side
-        // balances, so subtract only this sale's prior outstanding amount.
-        if (!oldIsCash && oldSale.paymentStatus !== 'RECEIVED') {
-          const oldPartyDue = roundTo2(oldSale.totalAmount - (oldSale.amountReceived || oldSale.amountPaid || 0))
-          if (oldPartyDue > 0) {
-            const oldParty = await tx.party.findFirst({
-              where: { name: oldSale.partyName, tenantId: access.tenantId, isDeleted: false },
+          // v4.159: Apply new inventory with BOM awareness + anti-negative guard
+          const newItems = JSON.parse(sale.items || '[]')
+          let updatedCogsAmount = 0
+          for (const item of newItems) {
+            // v4.66: Skip SERVICE items — do not deduct stock for services
+            if (item.saleItemType === 'SERVICE') continue
+            if (!item.name || !item.qty || item.qty <= 0) continue
+            const existingItem = await tx.inventoryItem.findFirst({
+              where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
             })
-            if (oldParty) {
-              if ((await tx.party.updateMany({
-                where: { id: oldParty.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentBalance: { decrement: oldPartyDue } },
-              })).count !== 1) {
-                throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
-              }
+            if (!existingItem) throw new Error(`CRITICAL_BLOCK_422: Inventory item "${item.name}" is not registered in this tenant. Create it in Inventory and receive stock before selling.`)
+            const costQuantity = Number(item.qty)
+            const unitCost = Number(existingItem.purchasePrice)
+            if (!Number.isFinite(costQuantity) || costQuantity <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+              throw new Error(`CRITICAL_BLOCK_422: Invalid inventory cost or quantity for "${existingItem.name}".`)
             }
-          }
-        }
-
-        // Add new debtor balance
-        const newIsCash = sale.partyName.trim().toLowerCase() === 'cash'
-        if (!newIsCash && sale.paymentStatus !== 'RECEIVED') {
-          const newDue = roundTo2(sale.totalAmount - (sale.amountReceived || 0))
-          if (newDue > 0) {
-            const existingDebtor = await tx.debtor.findFirst({
-              where: { name: sale.partyName, tenantId: access.tenantId, isDeleted: false },
-            })
-            if (existingDebtor) {
-              if ((await tx.debtor.updateMany({
-                where: { id: existingDebtor.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentBalance: { increment: newDue } },
-              })).count !== 1) {
-                throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
-              }
-            } else {
-              await tx.debtor.create({
+            updatedCogsAmount += roundTo2(existingItem.currentStock * unitCost) - roundTo2((existingItem.currentStock - costQuantity) * unitCost)
+            {
+              // Deduct the finished product / raw material itself
+              const consumeQty = Number(item.qty)
+              if (!Number.isFinite(consumeQty) || consumeQty <= 0) throw new Error(`CRITICAL_BLOCK_422: Invalid sale quantity for "${item.name}"`)
+              const consumed = await tx.inventoryItem.updateMany({
+                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false, currentStock: { gte: consumeQty } },
+                data: { currentStock: { decrement: consumeQty }, version: { increment: 1 } },
+              })
+              if (consumed.count !== 1) throw new Error(`CRITICAL_BLOCK_422: Insufficient stock for "${item.name}". Requested: ${consumeQty}, available: ${existingItem.currentStock}`)
+              const consumedItem = await tx.inventoryItem.findFirst({
+                where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+              })
+              if (!consumedItem) throw new Error(`SALE_INVENTORY_MISSING: Inventory item "${item.name}" disappeared during sale update`)
+              await tx.inventoryItem.update({
+                where: { id: consumedItem.id },
                 data: {
-                  name: sale.partyName,
-                  address: sale.partyAddress || null,
-                  gstNumber: sale.partyGst || null,
-                  openingBalance: 0,
-                  currentBalance: newDue,
-                  tenantId: access.tenantId,
+                  value: roundTo2(consumedItem.currentStock * consumedItem.purchasePrice),
+                  ...(item.rate && item.rate > 0 ? { salePrice: roundTo2(item.rate) } : {}),
                 },
               })
             }
-            // Update Party currentBalance
-            const existingParty = await tx.party.findFirst({
-              where: { name: sale.partyName, tenantId: access.tenantId, isDeleted: false },
-            })
-            if (existingParty) {
-              if ((await tx.party.updateMany({
-                where: { id: existingParty.id, tenantId: access.tenantId, isDeleted: false },
-                data: { currentBalance: { increment: newDue } },
-              })).count !== 1) {
-                throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
-              }
-            }
           }
-        }
 
-        // v6.28.0: CRITICAL FIX — reverse the original auto-posted Journal Entry
-        // and post a new one with the updated sale amounts. Previously the UPDATE
-        // action reversed inventory + debtor balances but left the original JE in
-        // the GL forever, so the Trial Balance showed pre-edit amounts while P&L
-        // showed post-edit amounts — they could never reconcile.
-        //
-        // This mirrors the Sale DELETE pattern (lines ~716-740) for the reversal,
-        // then re-runs the same JE-creation logic as CREATE (lines ~300-382) with
-        // the updated sale record.
-        // v6.28.6: CRITICAL FIX — reverse ALL existing SALE JEs for this sale
-        // (not just the first one). Previously `findFirst` only reversed the
-        // OLDEST JE, leaving stale JEs from prior edits to accumulate in the GL.
-        // Now we use `findMany` and reverse every matching JE.
-        // v6.28.6: CRITICAL FIX — reverse ALL existing SALE JEs for this sale
-        // (not just the first one). Previously `findFirst` only reversed the
-        // OLDEST JE, leaving stale JEs from prior edits to accumulate in the GL.
-        // Now we use `findMany` and reverse every matching JE.
-        const existingSaleJEs = await tx.journalEntry.findMany({
-          where: { sourceType: 'SALE', sourceId: sale.id, tenantId: access.tenantId },
-          include: { lines: true },
-        })
-        for (const existingJE of existingSaleJEs) {
-          await tx.journalEntry.create({
-            data: {
-              entryDate: new Date(),
-              reference: `REVERSAL-${existingJE.reference || sale.id.slice(0, 8)}`,
-              description: `Reversal of sale ${sale.invoiceNumber} (edited)`,
-              sourceType: 'MANUAL',
-              isPosted: true,
-              tenantId: access.tenantId,
-              createdBy: access.userId,
-              lines: {
-                create: existingJE.lines.map(l => ({
-                  accountId: l.accountId,
-                  debit: l.credit,
-                  credit: l.debit,
-                  description: `Reversal: ${l.description || ''}`,
-                })),
-              },
-            },
-          })
-          const claimed = await tx.journalEntry.updateMany({
-            where: { id: existingJE.id, sourceType: 'SALE', sourceId: sale.id, tenantId: access.tenantId },
-            data: { sourceType: 'SALE_REVERSED' },
-          })
-          if (claimed.count !== 1) throw new Error('SALE_JOURNAL_ALREADY_REVERSED')
-        }
-
-        // v6.28.6: Fix C-3 — ALWAYS post a new JE (even if no existing JEs were
-        // found to reverse). Previously this was nested inside `if (originalJE)`,
-        // so sales created before the CoA was seeded could never get a JE even
-        // after editing.
-        {
-          // Step 2: Post a new JE with the updated sale amounts (same logic as CREATE)
-          const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId } })
-          const findAccount = (code: string) => accounts.find(a => a.accountCode === code)
-          let debtorsAccount = findAccount('10300')
-          let cashAccount = findAccount('10100')
-          let salesAccount = findAccount('40100')
-          let cgstPayableAccount = findAccount('20201')
-          let sgstPayableAccount = findAccount('20202')
-          let igstPayableAccount = findAccount('20203')
-          let gstPayableAccount = findAccount('20200')
-
-          if (!debtorsAccount) debtorsAccount = await tx.account.create({ data: { accountCode: '10300', name: 'Accounts Receivable', type: 'Asset', tenantId: access.tenantId } })
-          if (!cashAccount) cashAccount = await tx.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId: access.tenantId } })
-          if (!salesAccount) salesAccount = await tx.account.create({ data: { accountCode: '40100', name: 'Sales Revenue', type: 'Revenue', tenantId: access.tenantId } })
-          if (!cgstPayableAccount) cgstPayableAccount = await tx.account.create({ data: { accountCode: '20201', name: 'CGST Payable', type: 'Liability', tenantId: access.tenantId } })
-          if (!sgstPayableAccount) sgstPayableAccount = await tx.account.create({ data: { accountCode: '20202', name: 'SGST Payable', type: 'Liability', tenantId: access.tenantId } })
-          if (!igstPayableAccount) igstPayableAccount = await tx.account.create({ data: { accountCode: '20203', name: 'IGST Payable', type: 'Liability', tenantId: access.tenantId } })
-          if (!gstPayableAccount) gstPayableAccount = await tx.account.create({ data: { accountCode: '20200', name: 'GST Payable', type: 'Liability', tenantId: access.tenantId } })
-          let cogsAccount = findAccount('50100')
-          let inventoryAccount = findAccount('10400')
-          if (roundTo2(updatedCogsAmount) > 0 && !cogsAccount) cogsAccount = await tx.account.create({ data: { accountCode: '50100', name: 'Cost of Goods Sold', type: 'Expense', tenantId: access.tenantId } })
-          if (roundTo2(updatedCogsAmount) > 0 && !inventoryAccount) inventoryAccount = await tx.account.create({ data: { accountCode: '10400', name: 'Inventory', type: 'Asset', tenantId: access.tenantId } })
-
-          const newJELines: Array<{ accountId: string; debit: number; credit: number; description: string }> = []
-          const isCashSaleUpdated = (sale.partyName || '').trim().toLowerCase() === 'cash'
-          const amountReceivedUpdated = roundTo2(sale.amountReceived || 0)
-          const amountDueUpdated = roundTo2(sale.totalAmount - amountReceivedUpdated)
-          if (isCashSaleUpdated || amountReceivedUpdated > 0) {
-            newJELines.push({ accountId: cashAccount!.id, debit: amountReceivedUpdated, credit: 0, description: `Cash received for ${sale.invoiceNumber}` })
-          }
-          if (!isCashSaleUpdated && amountDueUpdated > 0) {
-            newJELines.push({ accountId: debtorsAccount!.id, debit: amountDueUpdated, credit: 0, description: `Receivable from ${sale.partyName} for ${sale.invoiceNumber}` })
-          }
-          // v6.28.7: Same fix as CREATE — when gstAmount=0, credit full totalAmount
-          // Keep UPDATE accounting identical to CREATE: subtotal is the gross
-          // taxable/revenue base even when GST is zero (non-GST, exempt or 0%).
-          // The invoice-level discount is then debited separately to Discount Allowed.
-          const grossSubtotalUpd = sale.subtotal && sale.subtotal > 0
-            ? sale.subtotal
-            : (sale.gstAmount || 0) > 0
-              ? roundTo2(sale.totalAmount - (sale.gstAmount || 0))
-              : sale.totalAmount
-          const saleDiscountAmountUpd = roundTo2(grossSubtotalUpd * (sale.discountPercent || 0) / 100)
-          newJELines.push({ accountId: salesAccount!.id, debit: 0, credit: grossSubtotalUpd, description: `Sale ${sale.invoiceNumber} (updated)` })
-          if (saleDiscountAmountUpd > 0.01) {
-            let discountAllowedAccountUpd = findAccount('40150')
-            if (!discountAllowedAccountUpd) {
-              discountAllowedAccountUpd = await tx.account.create({
-                data: { accountCode: '40150', name: 'Discount Allowed', type: 'Expense', tenantId: access.tenantId, isActive: true }
+          // v6.26.3: Reverse old debtor balance + add new debtor balance
+          const oldIsCash = oldSale.partyName.trim().toLowerCase() === 'cash'
+          if (!oldIsCash && oldSale.paymentStatus !== 'RECEIVED') {
+            const oldDue = roundTo2(oldSale.totalAmount - (oldSale.amountReceived || oldSale.amountPaid || 0))
+            if (oldDue > 0) {
+              const oldDebtor = await tx.debtor.findFirst({
+                where: { name: oldSale.partyName, tenantId: access.tenantId, isDeleted: false },
               })
-            }
-            newJELines.push({ accountId: discountAllowedAccountUpd.id, debit: saleDiscountAmountUpd, credit: 0, description: `Invoice-level discount on ${sale.invoiceNumber} (updated)` })
-          }
-
-          if (sale.gstAmount > 0) {
-            const tenant = await tx.tenant.findUnique({ where: { id: access.tenantId } })
-            const tenantGstin = tenant?.gstNumber || ''
-            const partyGst = sale.partyGst || ''
-            if (tenantGstin && partyGst) {
-              const interState = isInterStateSupply(tenantGstin, partyGst)
-              const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, interState)
-              if (interState) {
-                if (igst > 0) newJELines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
-              } else {
-                if (cgst > 0) newJELines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
-                if (sgst > 0) newJELines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
+              if (oldDebtor) {
+                if ((await tx.debtor.updateMany({
+                  where: { id: oldDebtor.id, tenantId: access.tenantId, isDeleted: false },
+                  data: { currentBalance: { decrement: oldDue } },
+                })).count !== 1) {
+                  throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
+                }
               }
-            } else {
-              newJELines.push({ accountId: gstPayableAccount!.id, debit: 0, credit: roundTo2(sale.gstAmount), description: `GST on sale ${sale.invoiceNumber} (GSTINs missing)` })
+            }
+          }
+          // Reverse the old customer's party-ledger receivable as well as the
+          // debtor sub-ledger. Party.currentBalance is shared with purchase-side
+          // balances, so subtract only this sale's prior outstanding amount.
+          if (!oldIsCash && oldSale.paymentStatus !== 'RECEIVED') {
+            const oldPartyDue = roundTo2(oldSale.totalAmount - (oldSale.amountReceived || oldSale.amountPaid || 0))
+            if (oldPartyDue > 0) {
+              const oldParty = await tx.party.findFirst({
+                where: { name: oldSale.partyName, tenantId: access.tenantId, isDeleted: false },
+              })
+              if (oldParty) {
+                if ((await tx.party.updateMany({
+                  where: { id: oldParty.id, tenantId: access.tenantId, isDeleted: false },
+                  data: { currentBalance: { decrement: oldPartyDue } },
+                })).count !== 1) {
+                  throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
+                }
+              }
             }
           }
 
-          const roundedUpdatedCogsAmount = roundTo2(updatedCogsAmount)
-          if (roundedUpdatedCogsAmount > 0) {
-            if (!cogsAccount || !inventoryAccount) throw new Error('SALE_COGS_ACCOUNTS_MISSING')
-            newJELines.push({ accountId: cogsAccount.id, debit: roundedUpdatedCogsAmount, credit: 0, description: `Cost of goods sold for ${sale.invoiceNumber} (updated)` })
-            newJELines.push({ accountId: inventoryAccount.id, debit: 0, credit: roundedUpdatedCogsAmount, description: `Inventory relief for ${sale.invoiceNumber} (updated)` })
+          // Add new debtor balance
+          const newIsCash = sale.partyName.trim().toLowerCase() === 'cash'
+          if (!newIsCash && sale.paymentStatus !== 'RECEIVED') {
+            const newDue = roundTo2(sale.totalAmount - (sale.amountReceived || 0))
+            if (newDue > 0) {
+              const existingDebtor = await tx.debtor.findFirst({
+                where: { name: sale.partyName, tenantId: access.tenantId, isDeleted: false },
+              })
+              if (existingDebtor) {
+                if ((await tx.debtor.updateMany({
+                  where: { id: existingDebtor.id, tenantId: access.tenantId, isDeleted: false },
+                  data: { currentBalance: { increment: newDue } },
+                })).count !== 1) {
+                  throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
+                }
+              } else {
+                await tx.debtor.create({
+                  data: {
+                    name: sale.partyName,
+                    address: sale.partyAddress || null,
+                    gstNumber: sale.partyGst || null,
+                    openingBalance: 0,
+                    currentBalance: newDue,
+                    tenantId: access.tenantId,
+                  },
+                })
+              }
+              // Update Party currentBalance
+              const existingParty = await tx.party.findFirst({
+                where: { name: sale.partyName, tenantId: access.tenantId, isDeleted: false },
+              })
+              if (existingParty) {
+                if ((await tx.party.updateMany({
+                  where: { id: existingParty.id, tenantId: access.tenantId, isDeleted: false },
+                  data: { currentBalance: { increment: newDue } },
+                })).count !== 1) {
+                  throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
+                }
+              }
+            }
           }
 
-          // v6.28.6: Assert the re-posted JE balances
-          assertJEBalance(newJELines, `Sale UPDATE ${sale.invoiceNumber}`)
-
-          await tx.journalEntry.create({
-            data: {
-              entryDate: sale.date,
-              reference: `${sale.invoiceNumber}-R`,
-              description: `Sale invoice ${sale.invoiceNumber} to ${sale.partyName} (re-posted after edit)`,
-              sourceType: 'SALE',
-              sourceId: sale.id,
-              isPosted: true,
-              tenantId: access.tenantId,
-              createdBy: access.userId,
-              lines: { create: newJELines },
-            },
+          // v6.28.0: CRITICAL FIX — reverse the original auto-posted Journal Entry
+          // and post a new one with the updated sale amounts. Previously the UPDATE
+          // action reversed inventory + debtor balances but left the original JE in
+          // the GL forever, so the Trial Balance showed pre-edit amounts while P&L
+          // showed post-edit amounts — they could never reconcile.
+          //
+          // This mirrors the Sale DELETE pattern (lines ~716-740) for the reversal,
+          // then re-runs the same JE-creation logic as CREATE (lines ~300-382) with
+          // the updated sale record.
+          // v6.28.6: CRITICAL FIX — reverse ALL existing SALE JEs for this sale
+          // (not just the first one). Previously `findFirst` only reversed the
+          // OLDEST JE, leaving stale JEs from prior edits to accumulate in the GL.
+          // Now we use `findMany` and reverse every matching JE.
+          // v6.28.6: CRITICAL FIX — reverse ALL existing SALE JEs for this sale
+          // (not just the first one). Previously `findFirst` only reversed the
+          // OLDEST JE, leaving stale JEs from prior edits to accumulate in the GL.
+          // Now we use `findMany` and reverse every matching JE.
+          const existingSaleJEs = await tx.journalEntry.findMany({
+            where: { sourceType: 'SALE', sourceId: sale.id, tenantId: access.tenantId },
+            include: { lines: true },
           })
+          for (const existingJE of existingSaleJEs) {
+            await tx.journalEntry.create({
+              data: {
+                entryDate: new Date(),
+                reference: `REVERSAL-${existingJE.reference || sale.id.slice(0, 8)}`,
+                description: `Reversal of sale ${sale.invoiceNumber} (edited)`,
+                sourceType: 'MANUAL',
+                isPosted: true,
+                tenantId: access.tenantId,
+                createdBy: access.userId,
+                lines: {
+                  create: existingJE.lines.map(l => ({
+                    accountId: l.accountId,
+                    debit: l.credit,
+                    credit: l.debit,
+                    description: `Reversal: ${l.description || ''}`,
+                  })),
+                },
+              },
+            })
+            const claimed = await tx.journalEntry.updateMany({
+              where: { id: existingJE.id, sourceType: 'SALE', sourceId: sale.id, tenantId: access.tenantId },
+              data: { sourceType: 'SALE_REVERSED' },
+            })
+            if (claimed.count !== 1) throw new Error('SALE_JOURNAL_ALREADY_REVERSED')
+          }
+
+          // v6.28.6: Fix C-3 — ALWAYS post a new JE (even if no existing JEs were
+          // found to reverse). Previously this was nested inside `if (originalJE)`,
+          // so sales created before the CoA was seeded could never get a JE even
+          // after editing.
+          {
+            // Step 2: Post a new JE with the updated sale amounts (same logic as CREATE)
+            const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId } })
+            const findAccount = (code: string) => accounts.find(a => a.accountCode === code)
+            let debtorsAccount = findAccount('10300')
+            let cashAccount = findAccount('10100')
+            let salesAccount = findAccount('40100')
+            let cgstPayableAccount = findAccount('20201')
+            let sgstPayableAccount = findAccount('20202')
+            let igstPayableAccount = findAccount('20203')
+            let gstPayableAccount = findAccount('20200')
+
+            if (!debtorsAccount) debtorsAccount = await tx.account.create({ data: { accountCode: '10300', name: 'Accounts Receivable', type: 'Asset', tenantId: access.tenantId } })
+            if (!cashAccount) cashAccount = await tx.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId: access.tenantId } })
+            if (!salesAccount) salesAccount = await tx.account.create({ data: { accountCode: '40100', name: 'Sales Revenue', type: 'Revenue', tenantId: access.tenantId } })
+            if (!cgstPayableAccount) cgstPayableAccount = await tx.account.create({ data: { accountCode: '20201', name: 'CGST Payable', type: 'Liability', tenantId: access.tenantId } })
+            if (!sgstPayableAccount) sgstPayableAccount = await tx.account.create({ data: { accountCode: '20202', name: 'SGST Payable', type: 'Liability', tenantId: access.tenantId } })
+            if (!igstPayableAccount) igstPayableAccount = await tx.account.create({ data: { accountCode: '20203', name: 'IGST Payable', type: 'Liability', tenantId: access.tenantId } })
+            if (!gstPayableAccount) gstPayableAccount = await tx.account.create({ data: { accountCode: '20200', name: 'GST Payable', type: 'Liability', tenantId: access.tenantId } })
+            let cogsAccount = findAccount('50100')
+            let inventoryAccount = findAccount('10400')
+            if (roundTo2(updatedCogsAmount) > 0 && !cogsAccount) cogsAccount = await tx.account.create({ data: { accountCode: '50100', name: 'Cost of Goods Sold', type: 'Expense', tenantId: access.tenantId } })
+            if (roundTo2(updatedCogsAmount) > 0 && !inventoryAccount) inventoryAccount = await tx.account.create({ data: { accountCode: '10400', name: 'Inventory', type: 'Asset', tenantId: access.tenantId } })
+
+            const newJELines: Array<{ accountId: string; debit: number; credit: number; description: string }> = []
+            const isCashSaleUpdated = (sale.partyName || '').trim().toLowerCase() === 'cash'
+            const amountReceivedUpdated = roundTo2(sale.amountReceived || 0)
+            const amountDueUpdated = roundTo2(sale.totalAmount - amountReceivedUpdated)
+            if (isCashSaleUpdated || amountReceivedUpdated > 0) {
+              newJELines.push({ accountId: cashAccount!.id, debit: amountReceivedUpdated, credit: 0, description: `Cash received for ${sale.invoiceNumber}` })
+            }
+            if (!isCashSaleUpdated && amountDueUpdated > 0) {
+              newJELines.push({ accountId: debtorsAccount!.id, debit: amountDueUpdated, credit: 0, description: `Receivable from ${sale.partyName} for ${sale.invoiceNumber}` })
+            }
+            // v6.28.7: Same fix as CREATE — when gstAmount=0, credit full totalAmount
+            // Keep UPDATE accounting identical to CREATE: subtotal is the gross
+            // taxable/revenue base even when GST is zero (non-GST, exempt or 0%).
+            // The invoice-level discount is then debited separately to Discount Allowed.
+            const grossSubtotalUpd = sale.subtotal && sale.subtotal > 0
+              ? sale.subtotal
+              : (sale.gstAmount || 0) > 0
+                ? roundTo2(sale.totalAmount - (sale.gstAmount || 0))
+                : sale.totalAmount
+            const saleDiscountAmountUpd = roundTo2(grossSubtotalUpd * (sale.discountPercent || 0) / 100)
+            newJELines.push({ accountId: salesAccount!.id, debit: 0, credit: grossSubtotalUpd, description: `Sale ${sale.invoiceNumber} (updated)` })
+            if (saleDiscountAmountUpd > 0.01) {
+              let discountAllowedAccountUpd = findAccount('40150')
+              if (!discountAllowedAccountUpd) {
+                discountAllowedAccountUpd = await tx.account.create({
+                  data: { accountCode: '40150', name: 'Discount Allowed', type: 'Expense', tenantId: access.tenantId, isActive: true }
+                })
+              }
+              newJELines.push({ accountId: discountAllowedAccountUpd.id, debit: saleDiscountAmountUpd, credit: 0, description: `Invoice-level discount on ${sale.invoiceNumber} (updated)` })
+            }
+
+            if (sale.gstAmount > 0) {
+              const tenant = await tx.tenant.findUnique({ where: { id: access.tenantId } })
+              const tenantGstin = tenant?.gstNumber || ''
+              const partyGst = sale.partyGst || ''
+              if (tenantGstin && partyGst) {
+                const interState = isInterStateSupply(tenantGstin, partyGst)
+                const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, interState)
+                if (interState) {
+                  if (igst > 0) newJELines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
+                } else {
+                  if (cgst > 0) newJELines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
+                  if (sgst > 0) newJELines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
+                }
+              } else {
+                newJELines.push({ accountId: gstPayableAccount!.id, debit: 0, credit: roundTo2(sale.gstAmount), description: `GST on sale ${sale.invoiceNumber} (GSTINs missing)` })
+              }
+            }
+
+            const roundedUpdatedCogsAmount = roundTo2(updatedCogsAmount)
+            if (roundedUpdatedCogsAmount > 0) {
+              if (!cogsAccount || !inventoryAccount) throw new Error('SALE_COGS_ACCOUNTS_MISSING')
+              newJELines.push({ accountId: cogsAccount.id, debit: roundedUpdatedCogsAmount, credit: 0, description: `Cost of goods sold for ${sale.invoiceNumber} (updated)` })
+              newJELines.push({ accountId: inventoryAccount.id, debit: 0, credit: roundedUpdatedCogsAmount, description: `Inventory relief for ${sale.invoiceNumber} (updated)` })
+            }
+
+            // v6.28.6: Assert the re-posted JE balances
+            assertJEBalance(newJELines, `Sale UPDATE ${sale.invoiceNumber}`)
+
+            await tx.journalEntry.create({
+              data: {
+                entryDate: sale.date,
+                reference: `${sale.invoiceNumber}-R`,
+                description: `Sale invoice ${sale.invoiceNumber} to ${sale.partyName} (re-posted after edit)`,
+                sourceType: 'SALE',
+                sourceId: sale.id,
+                isPosted: true,
+                tenantId: access.tenantId,
+                createdBy: access.userId,
+                lines: { create: newJELines },
+              },
+            })
+          }
+
+          
         }
 
         await tx.auditLog.create({
@@ -1075,89 +752,97 @@ export async function POST(req: NextRequest) {
 
       // ---- SECURITY PATCH v1: transaction-wrapped reversal ----
       await db.$transaction(async (tx) => {
-        // v4.159: Reverse inventory with BOM awareness (was name-only — raw materials stayed consumed forever)
-        const items = JSON.parse(sale.items || '[]')
-        for (const item of items) {
-          // v4.66: Skip SERVICE items — they were never deducted from inventory at create time
-          if (item.saleItemType === 'SERVICE') continue
-          if (!item.name || !item.qty || item.qty <= 0) continue
-          const existingItem = await tx.inventoryItem.findFirst({
-            where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
-          })
-          if (existingItem) {
-            // Restore the finished product / raw material itself
-            const newStock = existingItem.currentStock + (item.qty || 0)
-            await tx.inventoryItem.update({
-              where: { id: existingItem.id },
-              data: { currentStock: newStock, value: roundTo2(newStock * existingItem.purchasePrice), version: { increment: 1 } },
-            })
-          }
-        }
-
-        // Reverse the outstanding receivable from both customer ledgers.
-        // Derive the amount from the invoice/payment figures, not the status
-        // label: legacy records can have a stale PAID/RECEIVED status.
-        const isCash = sale.partyName.trim().toLowerCase() === 'cash'
-        const due = roundTo2(sale.totalAmount - (sale.amountReceived ?? sale.amountPaid ?? 0))
-        if (!isCash && due > 0) {
-          const debtors = await tx.debtor.findMany({
-            where: { name: { equals: sale.partyName, mode: 'insensitive' }, tenantId: access.tenantId, isDeleted: false },
-          })
-          if (debtors.length > 1) throw new Error('SALES_PARTY_LEDGER_AMBIGUOUS: multiple debtor records match this customer')
-          const debtor = debtors[0]
-          if (debtor && (await tx.debtor.updateMany({
-            where: { id: debtor.id, tenantId: access.tenantId, isDeleted: false },
-            data: { currentBalance: { decrement: due } },
-          })).count !== 1) {
-            throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
-          }
-
-          const parties = await tx.party.findMany({
-            where: { name: { equals: sale.partyName, mode: 'insensitive' }, tenantId: access.tenantId, isDeleted: false },
-          })
-          if (parties.length > 1) throw new Error('SALES_PARTY_LEDGER_AMBIGUOUS: multiple party records match this customer')
-          const party = parties[0]
-          if (party && (await tx.party.updateMany({
-            where: { id: party.id, tenantId: access.tenantId, isDeleted: false },
-            data: { currentBalance: { decrement: due } },
-          })).count !== 1) {
-            throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
-          }
-        }
-
-        // v6.28.6: Reverse ALL existing SALE JEs (not just the first one)
-        const allSaleJEs = await tx.journalEntry.findMany({
+        const existingPostedSaleJE = await tx.journalEntry.findFirst({
           where: { sourceType: 'SALE', sourceId: sale.id, tenantId: access.tenantId },
-          include: { lines: true },
+          select: { id: true },
         })
-        for (const originalJE of allSaleJEs) {
-          assertJEBalance(originalJE.lines, `Sale DELETE source ${sale.invoiceNumber}`)
-          const reversalLines = originalJE.lines.map(l => ({
-            accountId: l.accountId,
-            debit: l.credit,
-            credit: l.debit,
-            description: `Reversal: ${l.description || ''}`,
-          }))
-          assertJEBalance(reversalLines, `Sale DELETE reversal ${sale.invoiceNumber}`)
-          await tx.journalEntry.create({
-            data: {
-              entryDate: new Date(),
-              reference: `REVERSAL-${originalJE.reference || sale.id.slice(0, 8)}`,
-              description: `Reversal of sale ${sale.invoiceNumber} (deleted)`,
-              sourceType: 'MANUAL',
-              isPosted: true,
-              tenantId: access.tenantId,
-              createdBy: access.userId,
-              lines: {
-                create: reversalLines,
+        if (sale.invoiceStatus !== 'QUOTATION' || existingPostedSaleJE) {
+  // v4.159: Reverse inventory with BOM awareness (was name-only — raw materials stayed consumed forever)
+          const items = JSON.parse(sale.items || '[]')
+          for (const item of items) {
+            // v4.66: Skip SERVICE items — they were never deducted from inventory at create time
+            if (item.saleItemType === 'SERVICE') continue
+            if (!item.name || !item.qty || item.qty <= 0) continue
+            const existingItem = await tx.inventoryItem.findFirst({
+              where: { name: { equals: item.name }, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (existingItem) {
+              // Restore the finished product / raw material itself
+              const newStock = existingItem.currentStock + (item.qty || 0)
+              await tx.inventoryItem.update({
+                where: { id: existingItem.id },
+                data: { currentStock: newStock, value: roundTo2(newStock * existingItem.purchasePrice), version: { increment: 1 } },
+              })
+            }
+          }
+
+          // Reverse the outstanding receivable from both customer ledgers.
+          // Derive the amount from the invoice/payment figures, not the status
+          // label: legacy records can have a stale PAID/RECEIVED status.
+          const isCash = sale.partyName.trim().toLowerCase() === 'cash'
+          const due = roundTo2(sale.totalAmount - (sale.amountReceived ?? sale.amountPaid ?? 0))
+          if (!isCash && due > 0) {
+            const debtors = await tx.debtor.findMany({
+              where: { name: { equals: sale.partyName, mode: 'insensitive' }, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (debtors.length > 1) throw new Error('SALES_PARTY_LEDGER_AMBIGUOUS: multiple debtor records match this customer')
+            const debtor = debtors[0]
+            if (debtor && (await tx.debtor.updateMany({
+              where: { id: debtor.id, tenantId: access.tenantId, isDeleted: false },
+              data: { currentBalance: { decrement: due } },
+            })).count !== 1) {
+              throw new Error('SALES_LEDGER_CONFLICT: debtor balance changed during transaction')
+            }
+
+            const parties = await tx.party.findMany({
+              where: { name: { equals: sale.partyName, mode: 'insensitive' }, tenantId: access.tenantId, isDeleted: false },
+            })
+            if (parties.length > 1) throw new Error('SALES_PARTY_LEDGER_AMBIGUOUS: multiple party records match this customer')
+            const party = parties[0]
+            if (party && (await tx.party.updateMany({
+              where: { id: party.id, tenantId: access.tenantId, isDeleted: false },
+              data: { currentBalance: { decrement: due } },
+            })).count !== 1) {
+              throw new Error('SALES_LEDGER_CONFLICT: party balance changed during transaction')
+            }
+          }
+
+          // v6.28.6: Reverse ALL existing SALE JEs (not just the first one)
+          const allSaleJEs = await tx.journalEntry.findMany({
+            where: { sourceType: 'SALE', sourceId: sale.id, tenantId: access.tenantId },
+            include: { lines: true },
+          })
+          for (const originalJE of allSaleJEs) {
+            assertJEBalance(originalJE.lines, `Sale DELETE source ${sale.invoiceNumber}`)
+            const reversalLines = originalJE.lines.map(l => ({
+              accountId: l.accountId,
+              debit: l.credit,
+              credit: l.debit,
+              description: `Reversal: ${l.description || ''}`,
+            }))
+            assertJEBalance(reversalLines, `Sale DELETE reversal ${sale.invoiceNumber}`)
+            await tx.journalEntry.create({
+              data: {
+                entryDate: new Date(),
+                reference: `REVERSAL-${originalJE.reference || sale.id.slice(0, 8)}`,
+                description: `Reversal of sale ${sale.invoiceNumber} (deleted)`,
+                sourceType: 'MANUAL',
+                isPosted: true,
+                tenantId: access.tenantId,
+                createdBy: access.userId,
+                lines: {
+                  create: reversalLines,
+                },
               },
-            },
-          })
-          const claimed = await tx.journalEntry.updateMany({
-            where: { id: originalJE.id, sourceType: 'SALE', sourceId: sale.id, tenantId: access.tenantId },
-            data: { sourceType: 'SALE_REVERSED' },
-          })
-          if (claimed.count !== 1) throw new Error('SALE_JOURNAL_ALREADY_REVERSED')
+            })
+            const claimed = await tx.journalEntry.updateMany({
+              where: { id: originalJE.id, sourceType: 'SALE', sourceId: sale.id, tenantId: access.tenantId },
+              data: { sourceType: 'SALE_REVERSED' },
+            })
+            if (claimed.count !== 1) throw new Error('SALE_JOURNAL_ALREADY_REVERSED')
+          }
+
+          
         }
 
         // Soft-delete the sale
@@ -1195,24 +880,17 @@ export async function POST(req: NextRequest) {
 
       const { id } = body
       const sale = await db.sale.findFirst({ where: { id, tenantId: access.tenantId, isDeleted: false } })
-      if (!sale) {
-        return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
+      if (!sale) return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
+      if (sale.invoiceStatus !== 'QUOTATION') {
+        return NextResponse.json({ error: 'This sale is already confirmed.', code: 'SALE_ALREADY_CONFIRMED' }, { status: 409 })
       }
 
-      // v6.18: CASH CUSTOMER RULE — can only confirm if balance due = 0.
-      // A cash sale means full payment was received at the time of sale.
-      // If there's an outstanding balance, it's not really a cash sale —
-      // the user must either enter the full amount received or change the
-      // customer name to a real name (credit sale).
-      // (Previously: blocked ALL cash customers unconditionally — that was
-      //  wrong because the create/update flow already forces amountReceived
-      //  = totalAmount for cash customers, so balance due is always 0.)
-      const isCashCustomer = (sale.partyName || '').trim().toLowerCase() === 'cash'
+      const isCashCustomer = String(sale.partyName || '').trim().toLowerCase() === 'cash'
       if (isCashCustomer) {
         const balanceDue = roundTo2(sale.totalAmount - (sale.amountReceived || sale.amountPaid || 0))
         if (balanceDue > 0) {
           return NextResponse.json({
-            error: `Cannot confirm a cash sale with an outstanding balance of ₹${balanceDue.toFixed(2)}. A cash sale must be fully paid at the time of confirmation. Either edit the sale to enter the full amount received, or change the customer name to a real name to process it as a credit sale.`,
+            error: `Cannot confirm a cash sale with an outstanding balance of ₹${balanceDue.toFixed(2)}. A cash sale must be fully paid at the time of confirmation.`,
             code: 'CASH_CUSTOMER_BALANCE_DUE',
             balanceDue,
           }, { status: 422 })
@@ -1220,16 +898,34 @@ export async function POST(req: NextRequest) {
       }
 
       await db.$transaction(async (tx) => {
-        await tx.sale.update({ where: { id }, data: { invoiceStatus: 'CONFIRMED' } })
+        const claimed = await tx.sale.updateMany({
+          where: { id, tenantId: access.tenantId, isDeleted: false, invoiceStatus: 'QUOTATION' },
+          data: { invoiceStatus: 'CONFIRMED' },
+        })
+        if (claimed.count !== 1) throw new Error('SALE_CONFIRM_CONFLICT')
+        const confirmedSale = await tx.sale.findFirst({
+          where: { id, tenantId: access.tenantId, isDeleted: false },
+        })
+        if (!confirmedSale) throw new Error('SALE_NOT_FOUND')
+
+        const existingPostedSaleJE = await tx.journalEntry.findFirst({
+          where: { sourceType: 'SALE', sourceId: id, tenantId: access.tenantId },
+          select: { id: true },
+        })
+        // Older quotations were incorrectly posted when created. Do not duplicate their
+        // stock, receivable, or journal effects when converting those historical records.
+        if (!existingPostedSaleJE) await finalizeSaleInTransaction(tx, confirmedSale, access)
+
         await tx.auditLog.create({
           data: {
             tenantId: access.tenantId, userId: access.userId, userName: access.user.name,
-            action: 'UPDATE', entityType: 'Sale', entityId: sale.id, entityName: sale.invoiceNumber,
-            changes: JSON.stringify({ invoiceStatus: 'QUOTATION → CONFIRMED' }),
+            action: 'UPDATE', entityType: 'Sale', entityId: confirmedSale.id, entityName: confirmedSale.invoiceNumber,
+            changes: JSON.stringify({ invoiceStatus: 'QUOTATION → CONFIRMED', legacyAlreadyPosted: Boolean(existingPostedSaleJE) }),
           },
         })
       })
 
+      triggerAutoBackup(tenantId, 'sale:confirm')
       return NextResponse.json({ success: true, message: 'Sale confirmed' })
     }
 
@@ -1276,6 +972,9 @@ export async function POST(req: NextRequest) {
         },
         { status: 422 }
       )
+    }
+    if (error?.message === 'SALE_CONFIRM_CONFLICT') {
+      return NextResponse.json({ error: 'This quotation was confirmed or changed by another request. Refresh the sale and try again.', code: 'SALE_CONFIRM_CONFLICT' }, { status: 409 })
     }
     if (error?.message === 'SALE_NOT_FOUND') {
       return NextResponse.json({ error: 'Sale not found' }, { status: 404 })

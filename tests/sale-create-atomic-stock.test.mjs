@@ -3,9 +3,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const source = readFileSync('src/app/api/sales/route.ts', 'utf8')
+const finalizer = readFileSync('src/lib/sale-finalization.ts', 'utf8')
 const start = source.indexOf("if (action === 'create')")
 const end = source.indexOf("if (action === 'update')", start)
-const block = source.slice(start, end)
+const block = finalizer
 const catchStart = source.indexOf("} catch (error: any) {", source.indexOf('export async function POST'))
 const catchEnd = source.indexOf("\n  }\n}", catchStart)
 const catchBlock = source.slice(catchStart, catchEnd)
