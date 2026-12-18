@@ -134,6 +134,6 @@ Results: ${JSON.stringify(results.slice(0, 10))}`;
     }
   } catch (error: any) {
     console.error('[AI-Smart-Search] Error:', error);
-    return NextResponse.json({ error: error.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Search could not be completed. Please retry.', code: 'AI_SMART_SEARCH_FAILED' }, { status: 500 });
   }
 }
