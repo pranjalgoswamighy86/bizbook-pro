@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
         const n = typeof v === 'number' ? v : Number(v)
         return Number.isFinite(n) ? n : fallback
       }
-      const data = { ...pickPurchaseWriteData(body.data), tenantId: access.tenantId, createdBy: access.userId }
+      const data: Record<string, any> = { ...pickPurchaseWriteData(body.data), tenantId: access.tenantId, createdBy: access.userId }
       // BUG FIX: Round all monetary values to 2 decimal places
       data.subtotal = roundTo2(sanitize(data.subtotal))
       data.gstAmount = roundTo2(sanitize(data.gstAmount))
