@@ -55,6 +55,9 @@ export function Inventory() {
   const [adjustId, setAdjustId] = useState<string | null>(null)
   const [adjustQty, setAdjustQty] = useState(0)
   const [adjustType, setAdjustType] = useState<'in' | 'out'>('in')
+  const [adjustAccountId, setAdjustAccountId] = useState('')
+  const [adjustReason, setAdjustReason] = useState('')
+  const [adjustmentAccounts, setAdjustmentAccounts] = useState<Array<{ id: string; name: string; accountCode: string; type: string; isActive: boolean }>>([])
   const [totalValue, setTotalValue] = useState(0)
   const [lowStockItems, setLowStockItems] = useState(0)
   const [activeTab, setActiveTab] = useState('raw-materials')
@@ -104,6 +107,16 @@ export function Inventory() {
     const data = await res.json()
     setProducts(data.products || [])
   }, [tenant, searchQuery])
+
+  const fetchAdjustmentAccounts = async () => {
+    if (!tenant) return
+    const res = await authFetch('/api/accounts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'list', tenantId: tenant.id }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (res.ok) setAdjustmentAccounts(Array.isArray(data.accounts) ? data.accounts : [])
+  }
 
   useEffect(() => { fetchItems(); fetchProducts() }, [fetchItems, fetchProducts])
 
@@ -161,7 +174,7 @@ export function Inventory() {
     try {
       const res = await authFetch('/api/inventory', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'adjust-stock', id: adjustId, quantity: adjustQty, type: adjustType, tenantId: tenant?.id }),
+        body: JSON.stringify({ action: 'adjust-stock', id: adjustId, quantity: adjustQty, type: adjustType, offsetAccountId: adjustAccountId, reason: adjustReason, tenantId: tenant?.id }),
       })
       const payload = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -175,6 +188,8 @@ export function Inventory() {
       toast({ title: 'Stock adjusted', description: 'Inventory quantity and valuation have been updated.' })
       setShowAdjust(false)
       setAdjustQty(0)
+      setAdjustAccountId('')
+      setAdjustReason('')
       await fetchItems()
     } catch {
       toast({ title: 'Stock adjustment failed', description: 'Could not reach the server. No successful adjustment was confirmed.', variant: 'destructive' })
@@ -410,7 +425,7 @@ export function Inventory() {
                                 <span className="ml-1 hidden sm:inline">Barcode</span>
                               </Button>
                               {canEdit(user?.role || 'VIEW_ONLY') && (
-                                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setAdjustId(i.id); setAdjustQty(0); setAdjustType('in'); setShowAdjust(true) }}>
+                                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setAdjustId(i.id); setAdjustQty(0); setAdjustType('in'); setAdjustAccountId(''); setAdjustReason(''); fetchAdjustmentAccounts(); setShowAdjust(true) }}>
                                   <ArrowUp className="h-4 w-4 text-emerald-600" />
                                 </Button>
                               )}
@@ -639,14 +654,27 @@ export function Inventory() {
             <DialogHeader><DialogTitle>Adjust Stock - {adjustType === 'in' ? 'Stock In' : 'Stock Out'}</DialogTitle></DialogHeader>
             <div className="space-y-3">
               <div className="flex gap-2">
-                <Button variant={adjustType === 'in' ? 'default' : 'outline'} className={adjustType === 'in' ? 'bg-emerald-600' : ''} onClick={() => setAdjustType('in')}><ArrowUp className="h-4 w-4 mr-1" />Stock In</Button>
-                <Button variant={adjustType === 'out' ? 'default' : 'outline'} className={adjustType === 'out' ? 'bg-orange-600' : ''} onClick={() => setAdjustType('out')}><ArrowDown className="h-4 w-4 mr-1" />Stock Out</Button>
+                <Button variant={adjustType === 'in' ? 'default' : 'outline'} className={adjustType === 'in' ? 'bg-emerald-600' : ''} onClick={() => { setAdjustType('in'); setAdjustAccountId('') }}><ArrowUp className="h-4 w-4 mr-1" />Stock In</Button>
+                <Button variant={adjustType === 'out' ? 'default' : 'outline'} className={adjustType === 'out' ? 'bg-orange-600' : ''} onClick={() => { setAdjustType('out'); setAdjustAccountId('') }}><ArrowDown className="h-4 w-4 mr-1" />Stock Out</Button>
               </div>
-              <div><Label>Quantity</Label><Input type="number" value={adjustQty || ''} onChange={(e) => setAdjustQty(Number(e.target.value))} min={1} /></div>
+              <div><Label>Quantity</Label><Input type="number" value={adjustQty || ''} onChange={(e) => setAdjustQty(Number(e.target.value))} min={0.001} step="0.001" /></div>
+              <div>
+                <Label>{adjustType === 'in' ? 'Stock gain credited to' : 'Stock write-off charged to'}</Label>
+                <Select value={adjustAccountId} onValueChange={setAdjustAccountId}>
+                  <SelectTrigger><SelectValue placeholder={`Select ${adjustType === 'in' ? 'income' : 'expense'} account`} /></SelectTrigger>
+                  <SelectContent>
+                    {adjustmentAccounts.filter(a => a.type === (adjustType === 'in' ? 'Revenue' : 'Expense') && a.isActive).map(a => (
+                      <SelectItem key={a.id} value={a.id}>{a.accountCode} — {a.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground mt-1">The selected account will be posted against Inventory at the item's purchase cost.</p>
+              </div>
+              <div><Label>Reason *</Label><Input value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)} maxLength={240} placeholder="e.g. physical count gain, expiry, damage" /></div>
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setShowAdjust(false)}>Cancel</Button>
-              <Button className={adjustType === 'in' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-orange-600 hover:bg-orange-700'} onClick={handleAdjustStock}>Confirm</Button>
+              <Button className={adjustType === 'in' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-orange-600 hover:bg-orange-700'} onClick={handleAdjustStock} disabled={!adjustAccountId || !adjustReason.trim()}>Confirm</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
