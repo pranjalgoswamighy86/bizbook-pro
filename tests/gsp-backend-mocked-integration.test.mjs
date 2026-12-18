@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { submitToIrp } from '../.test-build/irp-integration.js'
-import { generateEwbDirect } from '../.test-build/ewb-integration.js'
+import { generateEwbDirect, TRANSPORT_MODE, toNicTransportMode } from '../.test-build/ewb-integration.js'
 
 const originalFetch = globalThis.fetch
 const validIrn = 'a'.repeat(64)
@@ -180,4 +180,38 @@ test('EWB returns MANUAL mode without configured tenant credentials and makes no
   } finally {
     globalThis.fetch = originalFetch
   }
+})
+
+
+test('EWB transport modes map semantic and legacy values to NIC master codes', () => {
+  assert.deepEqual(TRANSPORT_MODE, {
+    ROAD: 'ROAD',
+    RAIL: 'RAIL',
+    AIR: 'AIR',
+    SHIP: 'SHIP',
+    IN_TRANSIT: 'IN_TRANSIT',
+    METRO_RAIL: 'METRO_RAIL',
+  })
+  assert.equal(toNicTransportMode(TRANSPORT_MODE.ROAD), '1')
+  assert.equal(toNicTransportMode(TRANSPORT_MODE.RAIL), '2')
+  assert.equal(toNicTransportMode(TRANSPORT_MODE.AIR), '3')
+  assert.equal(toNicTransportMode(TRANSPORT_MODE.SHIP), '4')
+  assert.equal(toNicTransportMode(TRANSPORT_MODE.IN_TRANSIT), '5')
+  assert.equal(toNicTransportMode(TRANSPORT_MODE.METRO_RAIL), '6')
+  // Existing stored values must keep their previous meanings.
+  assert.equal(toNicTransportMode('2'), '1')
+  assert.equal(toNicTransportMode('R'), '2')
+  assert.equal(toNicTransportMode('1'), '3')
+  assert.equal(toNicTransportMode('S'), '4')
+  assert.equal(toNicTransportMode('I'), '5')
+})
+
+test('EWB direct payload emits NIC transport code, not the UI semantic value', async () => {
+  const result = await generateEwbDirect(sale, {
+    modeOfTransport: TRANSPORT_MODE.RAIL,
+    distanceKm: 120,
+    transDocNo: 'RR12345',
+  }, null)
+  assert.equal(result.mode, 'MANUAL')
+  assert.equal(result.ewbPayload.transMode, '2')
 })
