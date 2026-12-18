@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { streamWithLocalAI } from '@/lib/multi-ai'
-import { requireAuthAndTenant } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndTenant } from '@/lib/api-helpers'
 import { checkPersistentRateLimit } from '@/lib/rate-limit-persistent'
 import { APP_VERSION } from '@/lib/version'
 import { HELP_FAQS, HELP_GUIDES } from '@/lib/help-knowledge'
