@@ -189,6 +189,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, provider: response.provider, answer: response.result })
   } catch (error: any) {
     console.error('[AI-Import Chat] Local inference failed:', error)
-    return NextResponse.json({ error: error?.message || 'Local file chat failed.' }, { status: 503 })
+    return NextResponse.json({ error: 'Local file chat is temporarily unavailable. Please retry.', code: 'LOCAL_IMPORT_CHAT_UNAVAILABLE' }, { status: 503 })
   }
 }
