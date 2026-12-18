@@ -41,7 +41,7 @@ export default function Error({
             An unexpected error occurred in BizBook Pro. This has been logged for review.
           </p>
           {cleared ? (
-            <p className="text-sm text-emerald-600 font-medium">Data cleared. Redirecting to login...</p>
+            <p className="text-sm text-emerald-600 font-medium">Session cleared. Redirecting to login...</p>
           ) : (
             <div className="space-y-2">
               <div className="flex gap-2 justify-center">
