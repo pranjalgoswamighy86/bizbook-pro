@@ -8,6 +8,25 @@ import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } 
 // v4.155: Auto Excel backup after every sale create/update/delete
 import { triggerAutoBackup } from '@/lib/auto-backup'
 import { finalizeSaleInTransaction } from '@/lib/sale-finalization'
+
+// Client-controlled sale fields only. Tenant ownership, creator identity, soft-delete
+// state, optimistic version and government-issued identifiers are server-managed.
+const SALE_CREATE_FIELDS = [
+  'invoiceNumber', 'date', 'partyName', 'partyAddress', 'partyGst', 'items',
+  'subtotal', 'gstAmount', 'totalAmount', 'paymentStatus', 'paymentMode',
+  'invoiceStatus', 'upiAmount', 'amountReceived', 'amountPaid',
+  'discountPercent', 'notes', 'invoiceFile',
+] as const
+
+function pickSaleCreateData(value: unknown): Record<string, any> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const source = value as Record<string, unknown>
+  return Object.fromEntries(
+    SALE_CREATE_FIELDS
+      .filter((field) => Object.prototype.hasOwnProperty.call(source, field))
+      .map((field) => [field, source[field]])
+  )
+}
 // -----------------------------------
 
 /**
@@ -46,7 +65,10 @@ export async function POST(req: NextRequest) {
         const n = typeof v === 'number' ? v : Number(v)
         return Number.isFinite(n) ? n : fallback
       }
-      const data = { ...body.data, tenantId: access.tenantId }
+      if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) {
+        return NextResponse.json({ error: 'Invalid sale data' }, { status: 400 })
+      }
+      const data = { ...pickSaleCreateData(body.data), tenantId: access.tenantId }
       data.subtotal = roundTo2(sanitize(data.subtotal))
       data.gstAmount = roundTo2(sanitize(data.gstAmount))
       data.totalAmount = roundTo2(sanitize(data.totalAmount))
