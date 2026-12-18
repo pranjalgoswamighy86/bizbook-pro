@@ -425,11 +425,11 @@ export async function POST(req: NextRequest) {
         } catch (error) {
           skipped++
           totalSkipped++
-          if (!errorMsg) errorMsg = error instanceof Error ? error.message.slice(0, 200) : 'Unknown error'
+          if (!errorMsg) errorMsg = 'One or more records could not be restored.'
         }
       }
 
-      results.push({ table: label, imported, updated, skipped, error: errorMsg })
+      results.push({ table: label, imported, updated, skipped, ...(errorMsg ? { error: errorMsg, code: 'RESTORE_RECORDS_SKIPPED' } : {}) })
     }
 
     try {
