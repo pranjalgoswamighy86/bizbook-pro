@@ -991,7 +991,7 @@ export async function POST(req: NextRequest) {
         {
           error: 'Insufficient physical inventory balance. Transaction aborted to prevent data corruption.',
           code: 'INSUFFICIENT_STOCK',
-          details: error.message.replace('CRITICAL_BLOCK_422: ', ''),
+          
         },
         { status: 422 }
       )
@@ -1009,14 +1009,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid sale payment status.', code: 'SALE_INVALID_PAYMENT_STATUS' }, { status: 422 })
     }
     if (error?.message?.startsWith('SALE_INVENTORY_MISSING:') || error?.message?.startsWith('SALE_BOM_INVENTORY_MISSING:')) {
-      return NextResponse.json({ error: 'Sale inventory references are no longer valid. Refresh inventory and correct the sale before retrying.', code: 'SALE_INVENTORY_INTEGRITY_CONFLICT', details: error.message }, { status: 409 })
+      return NextResponse.json({ error: 'Sale inventory references are no longer valid. Refresh inventory and correct the sale before retrying.', code: 'SALE_INVENTORY_INTEGRITY_CONFLICT' }, { status: 409 })
     }
     const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
     if (code === 'P2034') {
       return NextResponse.json({ error: 'Inventory changed concurrently. Refresh stock and retry the sale.', code: 'SALE_STOCK_CONCURRENCY_CONFLICT' }, { status: 409 })
     }
-    // v4.159: Return actual error message for debugging (was hiding behind "Internal server error")
-    const errMsg = error?.message || 'Internal server error'
-    return NextResponse.json({ error: errMsg, stack: error?.stack?.slice(0, 300) }, { status: 500 })
+    // Keep implementation details in server logs only; never expose exception text or stacks to clients.
+    return NextResponse.json({ error: 'Unable to process the sale request. Please retry or contact support.', code: 'SALE_REQUEST_FAILED' }, { status: 500 })
   }
 }
