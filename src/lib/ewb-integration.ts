@@ -43,13 +43,15 @@ const EWB_CANCEL = '/einvoice/api/v1/ewayapi/ewaybill/cancel'
 const EWB_EXTEND = '/einvoice/api/v1/ewayapi/ewaybill/extendvalidity'
 const EWB_UPDATE_VEHICLE = '/einvoice/api/v1/ewayapi/ewaybill/updatevehicle'
 
-// Mode of transport codes per NIC spec
+// GSTN/NIC E-Way Bill master codes. Keep numeric values aligned with
+// the portal and API master list; labels must never be used as API values.
 export const TRANSPORT_MODE = {
-  ROAD: '2',
-  RAIL: 'R',
-  AIR: '1',
-  SHIP: 'S',
-  IN_TRANSIT: 'I',
+  ROAD: '1',
+  RAIL: '2',
+  AIR: '3',
+  SHIP: '4',
+  IN_TRANSIT: '5',
+  METRO_RAIL: '6',
 } as const
 
 // Supply type codes
@@ -114,6 +116,17 @@ export async function generateEwbByIrn(
   transporter: TransporterDetails,
   config: TenantGspConfig | null
 ): Promise<EwbResult> {
+  // Metro Rail is available on the portal and sandbox APIs, but production
+  // API rollout is not yet confirmed. Never send code 6 to a production GSP.
+  if (config?.irpEnv === 'production' && transporter.modeOfTransport === TRANSPORT_MODE.METRO_RAIL) {
+    return {
+      success: false,
+      mode: 'MANUAL',
+      errorMessage: 'Metro Rail is not confirmed for production GSP API submission yet. Submit this payload through the GST E-Way Bill portal.',
+      ewbPayload: buildEwbByIrnPayload(irn, transporter),
+    }
+  }
+
   if (!config || !isIrpConfigured(config)) {
     return {
       success: false,
@@ -215,6 +228,17 @@ export async function generateEwbDirect(
   transporter: TransporterDetails,
   config: TenantGspConfig | null
 ): Promise<EwbResult> {
+  // Metro Rail is available on the portal and sandbox APIs, but production
+  // API rollout is not yet confirmed. Never send code 6 to a production GSP.
+  if (config?.irpEnv === 'production' && transporter.modeOfTransport === TRANSPORT_MODE.METRO_RAIL) {
+    return {
+      success: false,
+      mode: 'MANUAL',
+      errorMessage: 'Metro Rail is not confirmed for production GSP API submission yet. Submit this payload through the GST E-Way Bill portal.',
+      ewbPayload: buildEwbDirectPayload(saleData, transporter),
+    }
+  }
+
   if (!config || !isIrpConfigured(config)) {
     return {
       success: false,
