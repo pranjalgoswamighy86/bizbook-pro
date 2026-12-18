@@ -156,6 +156,22 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
       }
 
+      const requiresTransportDocument = transporter.modeOfTransport !== TRANSPORT_MODE.ROAD
+      const transportDocumentNumber = String(transporter.transDocNo || '').trim()
+      const transportDocumentDate = String(transporter.transDocDate || '').trim()
+      if (requiresTransportDocument && (!transportDocumentNumber || !transportDocumentDate)) {
+        return NextResponse.json({ error: 'Transport document number and date are required for the selected mode of transport.' }, { status: 422 })
+      }
+      if (transportDocumentNumber.length > 15) {
+        return NextResponse.json({ error: 'Transport document number cannot exceed 15 characters.' }, { status: 422 })
+      }
+      if (transportDocumentDate) {
+        const parsedDocumentDate = new Date(`${transportDocumentDate}T00:00:00.000Z`)
+        if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(transportDocumentDate) || Number.isNaN(parsedDocumentDate.getTime()) || parsedDocumentDate.toISOString().slice(0, 10) !== transportDocumentDate) {
+          return NextResponse.json({ error: 'Transport document date must be a valid YYYY-MM-DD date.' }, { status: 422 })
+        }
+      }
+
       if (transporter.vehicleNo && !/^[A-Z]{2}\d{1,2}[A-Z]{1,2}\d{3,4}$/.test(transporter.vehicleNo.replace(/\s+/g, '').toUpperCase())) {
         return NextResponse.json({
           error: 'Vehicle number must follow Indian format, e.g. WB12AB1234.',
