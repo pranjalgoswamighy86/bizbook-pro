@@ -291,6 +291,7 @@ export function AIImportPage() {
       id: uid(), file, status: 'pending' as const, category,
     }))
 
+    setSelectedCategory('auto')
     setFileQueue(prev => [...prev, ...newEntries])
     setMergedAnalysis(null)
     setImportResults(null)
