@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid action. Use "audit" or "remediate".' }, { status: 400 })
   } catch (error: any) {
     console.error('[RECONCILE] Error:', error)
-    return NextResponse.json({ error: error.message || 'Internal server error' }, { status: 500 })
+    return NextResponse.json({ error: 'Reconciliation could not be completed. Please retry.', code: 'RECONCILIATION_FAILED' }, { status: 500 })
   }
 }
 
