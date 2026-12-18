@@ -215,7 +215,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error: unknown) {
     console.error('Ledger error:', error)
-    const message = error instanceof Error ? error.message : 'Internal server error'
-    return NextResponse.json({ error: message }, { status: 500 })
+    return NextResponse.json({ error: 'The ledger request could not be completed. Please retry.', code: 'LEDGER_REQUEST_FAILED' }, { status: 500 })
   }
 }
