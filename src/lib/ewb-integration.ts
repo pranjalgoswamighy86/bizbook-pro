@@ -519,11 +519,11 @@ export async function extendEwb(
     return { success: false, mode: 'MANUAL', errorMessage: err?.message || 'Invalid EWB extension details.' }
   }
 
-  if (details.modeOfTransport === TRANSPORT_MODE.METRO_RAIL || !config || !isIrpConfigured(config)) {
+  if (String(details.modeOfTransport || '').trim().toUpperCase() === TRANSPORT_MODE.METRO_RAIL || !config || !isIrpConfigured(config)) {
     return {
       success: false,
       mode: 'MANUAL',
-      errorMessage: details.modeOfTransport === TRANSPORT_MODE.METRO_RAIL
+      errorMessage: String(details.modeOfTransport || '').trim().toUpperCase() === TRANSPORT_MODE.METRO_RAIL
         ? 'Metro Rail extension API support is not confirmed. Submit the extension through the GST E-Way Bill portal.'
         : 'GSP not configured. Extend the EWB manually on the selected E-Way Bill portal.',
       ewbPayload: payload,
