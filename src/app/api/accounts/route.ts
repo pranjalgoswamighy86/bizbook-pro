@@ -12,16 +12,6 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { action, tenantId } = body
 
-    if (!tenantId) {
-      return NextResponse.json({ error: 'No business selected' }, { status: 400 })
-    }
-
-    // Validate tenant
-    const tenantExists = await db.tenant.findUnique({ where: { id: tenantId } })
-    if (!tenantExists) {
-      return NextResponse.json({ error: 'Invalid business session' }, { status: 401 })
-    }
-
     if (action === 'create') {
       // ---- SECURITY PATCH v1: auth + tenant access ----
       const access = await requireAuthAndRole(req, tenantId, ['JUNIOR_ADMIN', 'MAIN_ADMIN'])
@@ -37,8 +27,18 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `Type must be one of: ${validTypes.join(', ')}` }, { status: 400 })
       }
 
-      // Check for duplicate account code within tenant
-      const existing = await db.account.findFirst({ where: { accountCode, tenantId } })
+      if (parentId) {
+        const parent = await db.account.findFirst({
+          where: { id: parentId, tenantId: access.tenantId },
+          select: { id: true },
+        })
+        if (!parent) {
+          return NextResponse.json({ error: 'Parent account must belong to the selected business.' }, { status: 422 })
+        }
+      }
+
+      // Check for duplicate account code within the authenticated tenant.
+      const existing = await db.account.findFirst({ where: { accountCode, tenantId: access.tenantId } })
       if (existing) {
         return NextResponse.json({ error: `Account code ${accountCode} already exists` }, { status: 409 })
       }
@@ -53,6 +53,8 @@ export async function POST(req: NextRequest) {
           tenantId,
         }
       })
+      if (update.count !== 1) return NextResponse.json({ error: 'Account not found' }, { status: 404 })
+      const account = await db.account.findFirst({ where: { id, tenantId: access.tenantId } })
       return NextResponse.json({ account })
     }
 
@@ -74,6 +76,36 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Account not found' }, { status: 404 })
       }
 
+      if (data.parentId) {
+        if (data.parentId === id) {
+          return NextResponse.json({ error: 'An account cannot be its own parent.' }, { status: 422 })
+        }
+        const parent = await db.account.findFirst({
+          where: { id: data.parentId, tenantId: access.tenantId },
+          select: { id: true },
+        })
+        if (!parent) {
+          return NextResponse.json({ error: 'Parent account must belong to the selected business.' }, { status: 422 })
+        }
+        // Prevent a hierarchy cycle by walking the proposed parent's ancestors.
+        let ancestorId: string | null = parent.id
+        const visited = new Set<string>()
+        while (ancestorId) {
+          if (ancestorId === id) {
+            return NextResponse.json({ error: 'This parent would create an account hierarchy cycle.' }, { status: 422 })
+          }
+          if (visited.has(ancestorId)) {
+            return NextResponse.json({ error: 'The existing account hierarchy contains a cycle; reconcile it before editing.' }, { status: 409 })
+          }
+          visited.add(ancestorId)
+          const ancestor = await db.account.findFirst({
+            where: { id: ancestorId, tenantId: access.tenantId },
+            select: { parentId: true },
+          })
+          ancestorId = ancestor?.parentId ?? null
+        }
+      }
+
       // If changing accountCode, check for duplicate
       if (data.accountCode) {
         const existing = await db.account.findFirst({
@@ -84,8 +116,8 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const account = await db.account.update({
-        where: { id },
+      const update = await db.account.updateMany({
+        where: { id, tenantId: access.tenantId },
         data: {
           ...(data.accountCode ? { accountCode: data.accountCode } : {}),
           ...(data.name ? { name: data.name } : {}),
@@ -124,14 +156,14 @@ export async function POST(req: NextRequest) {
       }
 
       // Check for child accounts
-      const childCount = await db.account.count({ where: { parentId: id } })
+      const childCount = await db.account.count({ where: { parentId: id, tenantId: access.tenantId } })
       if (childCount > 0) {
         return NextResponse.json({
           error: `Cannot delete account — it has ${childCount} sub-account(s). Remove or reassign them first.`
         }, { status: 400 })
       }
 
-      await db.account.delete({ where: { id } })
+      await db.account.deleteMany({ where: { id, tenantId: access.tenantId } })
       return NextResponse.json({ success: true })
     }
 
