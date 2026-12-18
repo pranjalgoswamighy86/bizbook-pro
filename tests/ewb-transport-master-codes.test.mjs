@@ -31,9 +31,10 @@ test('direct E-Way Bill payload separates taxable value from invoice value', () 
     supplierName: 'Supplier',
     supplierStateCode: '18',
     items: [{ hsnCode: '12345678', name: 'Item', quantity: 1, unit: 'PCS', taxableValue: 1000, gstRate: 18 }],
-  }, { modeOfTransport: TRANSPORT_MODE.ROAD, distanceKm: 20 })
+  }, { modeOfTransport: TRANSPORT_MODE.RAIL, distanceKm: 20, transDocNo: 'RR-123', transDocDate: '2026-12-18' })
   assert.equal(payload.totalValue, '1000.00')
   assert.equal(payload.totInvValue, '1180.00')
+  assert.equal(payload.transDocDate, '18/12/2026')
 })
 
 test('sale UI exposes the official numeric transport mode values', () => {
