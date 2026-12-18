@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
 import { assertJEBalance } from '@/lib/je-balance'
@@ -68,7 +69,7 @@ export async function POST(req: NextRequest) {
       if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) {
         return NextResponse.json({ error: 'Invalid sale data' }, { status: 400 })
       }
-      const data = { ...pickSaleCreateData(body.data), tenantId: access.tenantId }
+      const data = { ...pickSaleCreateData(body.data), tenantId: access.tenantId } as Prisma.SaleUncheckedCreateInput
       data.subtotal = roundTo2(sanitize(data.subtotal))
       data.gstAmount = roundTo2(sanitize(data.gstAmount))
       data.totalAmount = roundTo2(sanitize(data.totalAmount))
