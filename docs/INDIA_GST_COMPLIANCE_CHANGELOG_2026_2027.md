@@ -1,6 +1,6 @@
 # India GST compliance change register
 
-**Last verified:** 15 December 2026  
+**Last verified:** 18 December 2026  
 **Purpose:** Versioned reference for BizBook Pro's local assistant, pre-save checks and future statutory configuration.  
 **Important:** This is an implementation reference, not legal or tax advice. Eligibility and exceptions must be validated against the current notification, GST portal enablement status and the taxpayer's facts. Never infer a tenant's statutory applicability only from its invoice total or a GSTIN format check.
 
@@ -59,6 +59,24 @@ The GSTN E-Way Bill API developer portal's 21 November 2026 release notes state 
 - Keep EWB number and consolidated EWB number as separate validated types. Do not apply the EWB length to a consolidated number.
 - Test old and new values through UI forms, API routes, exports, imports, search, audit logs and database storage before 1 January 2027.
 - Ensure manual EWB entry accepts only formats supported by the selected service and shows the correct validation message.
+
+## Effective now: Metro Rail transport mode
+
+CBIC Notification No. **05/2026-Central Tax**, dated 26 October 2026, brought Metro Rail within Rule 138(2A) of the CGST Rules with effect from **1 November 2026**. GSTN's 20 November 2026 advisory states that the Metro Rail option is available to web users in production, while API availability was released to the E-Way Bill 2 sandbox for integration testing; API production rollout is to be announced separately.
+
+The GSTN master-code list identifies **Transportation Mode code 6** for Metro Rail. A Transport Document Number is mandatory when Metro Rail is selected.
+
+**Product requirements**
+- Keep Metro Rail distinct from ordinary Rail; do not reuse the Rail code or its railway-receipt validation.
+- Validate the Transport Document Number whenever Metro Rail is selected.
+- Enable the mode in manual/web workflows only where the selected workflow can lawfully submit it.
+- Do not send Metro Rail through a production GSP/API integration until that provider confirms production support; sandbox availability is not production authorization.
+- Preserve the exact transport mode and transport-document metadata in the EWB record and audit trail.
+
+**Primary sources**
+- GSTN, Advisory: Introduction of Metro Rail as an Additional Mode of Transport in the E-Way Bill System, 20 November 2026: https://docs.ewaybillgst.gov.in/Documents/ewb_metrorail_advisory.pdf
+- GSTN E-Way Bill API Developer Portal, Master Codes List (Transportation Mode code 6): https://docs.ewaybillgst.gov.in/apidocs/master-codes-list.html
+- GSTN E-Way Bill API Developer Portal, Release Notes (21 November 2026): https://docs.ewaybillgst.gov.in/apidocs/release-notes.html
 
 ## Rules-engine design principles
 
