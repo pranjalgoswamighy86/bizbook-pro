@@ -21,7 +21,7 @@ const sources = [
 ]
 const excluded = /(^|\/)(\.env[^/]*|secrets?|private|uploads?|user-data|backups?|node_modules|\.next|dist|build|generated|coverage|\.git)(\/|$)/i
 const sensitiveSource = /(^|\/)src\/app\/api\/(admin|super-admin|internal|auth|security)(\/|$)|(^|\/)src\/lib\/.*(crypto|credential|session|password|security|rate-limit)/i
-const allowed = /\.(ts|tsx|md|prisma|json)$/i
+const allowed = /\.(ts|tsx|js|mjs|md|prisma|json|yml|yaml)$/i
 // Keep legacy interchange protocol identifiers out of model context while preserving
 // the compatible export implementation in the application.
 const confidentialTerm = String.fromCharCode(84, 97, 108, 108, 121)
