@@ -424,6 +424,50 @@ export async function cancelEwb(
 }
 
 /**
+ * Normalize provider/NIC validity timestamps to UTC ISO strings. NIC portal
+ * timestamps without an offset are India Standard Time (UTC+05:30).
+ */
+export function normalizeEwbValidityDate(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  const text = value.trim()
+  const makeIstDate = (year: number, month: number, day: number, hour: number, minute: number, second: number): string | null => {
+    const local = new Date(Date.UTC(year, month - 1, day, hour, minute, second))
+    if (local.getUTCFullYear() !== year || local.getUTCMonth() !== month - 1 ||
+        local.getUTCDate() !== day || local.getUTCHours() !== hour ||
+        local.getUTCMinutes() !== minute || local.getUTCSeconds() !== second) return null
+    return new Date(local.getTime() - 330 * 60 * 1000).toISOString()
+  }
+
+  const dmy = /^(\\d{2})\\/(\\d{2})\\/(\\d{4})(?:\\s+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?\\s*(AM|PM)?)?$/i.exec(text)
+  if (dmy) {
+    const [, dayText, monthText, yearText, hourText, minuteText, secondText, meridiem] = dmy
+    let hour = hourText === undefined ? 0 : Number(hourText)
+    const minute = minuteText === undefined ? 0 : Number(minuteText)
+    const second = secondText === undefined ? 0 : Number(secondText)
+    if (meridiem) {
+      if (hour < 1 || hour > 12) return null
+      hour = hour % 12 + (meridiem.toUpperCase() === 'PM' ? 12 : 0)
+    }
+    if (hour > 23 || minute > 59 || second > 59) return null
+    return makeIstDate(Number(yearText), Number(monthText), Number(dayText), hour, minute, second)
+  }
+
+  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(text)) {
+    const [year, month, day] = text.split('-').map(Number)
+    return makeIstDate(year, month, day, 0, 0, 0)
+  }
+  if (/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:?\\d{2})$/i.test(text)) {
+    const parsed = new Date(text)
+    return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null
+  }
+  if (/^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?$/.test(text)) {
+    const parsed = new Date(text.replace(' ', 'T') + '+05:30')
+    return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null
+  }
+  return null
+}
+
+/**
  * Build the NIC EXTENDVALIDITY body. The extension reason, current location,
  * pincode, remaining distance and movement/transit state are mandatory.
  * The values are validated before any GSP request is attempted.
@@ -547,8 +591,8 @@ export async function extendEwb(
     if (data.Status === 1 || data.Status === '1' || data.status === '1') {
       const result = data.Result || data.result || data
       const returnedEwbNo = String(result.EwbNo || result.ewayBillNo || ewbNo)
-      const validUpto = String(result.EwbValidUpto || result.validUpto || '')
-      if (!isValidEwbNo(returnedEwbNo) || !validUpto.trim()) {
+      const validUpto = normalizeEwbValidityDate(result.EwbValidUpto || result.validUpto)
+      if (!isValidEwbNo(returnedEwbNo) || !validUpto) {
         return { success: false, mode: 'LIVE', errorMessage: 'E-Way Bill service returned success without a valid EWB number and updated validity.' }
       }
       return {
