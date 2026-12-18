@@ -41,8 +41,8 @@ function getItemGstRate(item: Record<string, any>): number {
 export async function POST(req: NextRequest) {
   try {
     // Authenticate before consuming request JSON.
-    const auth = await requireAuth(req)
-    if (auth instanceof NextResponse) return auth
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
 
     const body = await req.json()
     const { action } = body
