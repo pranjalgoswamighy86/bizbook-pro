@@ -417,9 +417,11 @@ export async function POST(req: NextRequest) {
           if (!sale) throw new BankApiError('Sale not found', 404)
           // Multiple bank deposits may settle one invoice in partial instalments.
           // The Sale compare-and-swap below serializes concurrent allocations.
-          const received = Number(sale.amountReceived ?? 0)
-          const paid = Number(sale.amountPaid ?? 0)
-          const outstanding = Math.max(0, Number(sale.totalAmount) - Math.max(received, paid))
+          // Older/imported sales may have only one of the compatibility payment fields.
+          // Normalize both to the greatest recorded settlement before applying a new bank receipt.
+          const received = Math.max(Number(sale.amountReceived ?? 0), Number(sale.amountPaid ?? 0))
+          const paid = received
+          const outstanding = Math.max(0, Number(sale.totalAmount) - received)
           if (outstanding <= 0.01 || transaction.deposit > outstanding + 0.01) {
             throw new BankApiError(`Bank deposit ₹${transaction.deposit.toFixed(2)} exceeds the outstanding sale balance ₹${outstanding.toFixed(2)}`, 400)
           }
@@ -485,11 +487,11 @@ export async function POST(req: NextRequest) {
         if (transaction.matchedSaleId) {
           const sale = await tx.sale.findFirst({ where: { id: transaction.matchedSaleId, tenantId: tenant, isDeleted: false } })
           if (!sale) throw new BankApiError('Linked sale is missing or archived; reconciliation was not reversed', 409)
-          const received = Number(sale.amountReceived ?? 0)
-          const paid = Number(sale.amountPaid ?? 0)
-          const nextReceived = received - transaction.deposit
-          const nextPaid = paid - transaction.deposit
-          if (nextReceived < -0.01 || nextPaid < -0.01) throw new BankApiError('Sale payment totals changed; manual review is required before unreconciling', 409)
+          // Keep legacy amountReceived/amountPaid fields aligned when reversing a settlement.
+          const recordedSettlement = Math.max(Number(sale.amountReceived ?? 0), Number(sale.amountPaid ?? 0))
+          const nextReceived = recordedSettlement - transaction.deposit
+          const nextPaid = nextReceived
+          if (nextReceived < -0.01) throw new BankApiError('Sale payment totals changed; manual review is required before unreconciling', 409)
           const updated = await tx.sale.updateMany({
             where: { id: sale.id, tenantId: tenant, isDeleted: false, version: sale.version, amountReceived: sale.amountReceived, amountPaid: sale.amountPaid },
             data: {
