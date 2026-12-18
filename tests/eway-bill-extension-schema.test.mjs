@@ -71,9 +71,9 @@ test('API validates the full NIC extension payload and returns manual payload wi
   for (const field of ['fromPincode', 'extensionReasonCode', 'extensionRemarks', 'remainingDistance', 'transitType']) {
     assert.match(extend, new RegExp(field))
   }
-  assert.match(extend, /mode === 'MANUAL'[\\s\\S]*?payload:/)
+  assert.match(extend, /mode === 'MANUAL'[\s\S]*?payload:/)
   assert.match(extend, /buildEwbExtensionPayload/)
-  assert.match(extend, /ewayBillValidUpto: result\\.ewbValidUpto/)
+  assert.match(extend, /ewayBillValidUpto: result\.ewbValidUpto/)
 })
 
 test('unconfigured GSP returns a complete manual extension payload without claiming success', async () => {
