@@ -455,6 +455,18 @@ export async function extendEwb(
 // Internal: Payload builders
 // ============================================================
 
+// GSTN/NIC E-Way Bill APIs require transport document dates as DD/MM/YYYY.
+// The browser date input and API validation use ISO YYYY-MM-DD.
+export function formatEwbTransportDocumentDate(value: string | null | undefined): string {
+  const date = String(value || '').trim()
+  if (!date) return ''
+  const iso = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(date)
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`
+  // Preserve legacy/manual values already stored in the portal's date format.
+  if (/^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(date)) return date
+  return date
+}
+
 function buildEwbByIrnPayload(irn: string, t: TransporterDetails): Record<string, unknown> {
   return {
     Irn: irn,
@@ -462,7 +474,7 @@ function buildEwbByIrnPayload(irn: string, t: TransporterDetails): Record<string
     TransMode: t.modeOfTransport || TRANSPORT_MODE.ROAD,
     VehicleNo: (t.vehicleNo || '').replace(/\s+/g, '').toUpperCase(),
     TransDocNo: t.transDocNo || '',
-    TransDocDate: t.transDocDate || '',
+    TransDocDate: formatEwbTransportDocumentDate(t.transDocDate),
     // If transporter is registered (has GSTIN), assign to them
     // (they will generate the EWB themselves from their dashboard)
     TransId: t.transporterId || '',
@@ -548,7 +560,7 @@ function buildEwbDirectPayload(
     transporterName: t.transporterName || '',
     transporterId: t.transporterId || '',
     transDocNo: t.transDocNo || '',
-    transDocDate: t.transDocDate || '',
+    transDocDate: formatEwbTransportDocumentDate(t.transDocDate),
   }
 }
 
