@@ -474,16 +474,13 @@ export function buildEwbExtensionPayload(ewbNo: string, details: EwbExtensionDet
   if (transDocDate) {
     const iso = /^\\d{4}-\\d{2}-\\d{2}$/.test(transDocDate)
     const portal = /^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(transDocDate)
-    const parsed = iso ? new Date(transDocDate + 'T00:00:00.000Z') : portal
-      ? new Date(transDocDate.slice(6, 10) + '-' + transDocDate.slice(3, 5) + '-' + transDocDate.slice(0, 2) + 'T00:00:00.000Z')
-      : new Date(NaN)
-    const expected = iso ? parsed.toISOString?.().slice(0, 10) : portal
-      ? parsed.toISOString?.().slice(0, 10)
-      : ''
     const actual = iso ? transDocDate : portal
       ? transDocDate.slice(6, 10) + '-' + transDocDate.slice(3, 5) + '-' + transDocDate.slice(0, 2)
       : ''
-    if (!Number.isFinite(parsed.getTime()) || expected !== actual) throw new Error('Transport document date must be a valid YYYY-MM-DD or DD/MM/YYYY date.')
+    const parsed = new Date(actual + 'T00:00:00.000Z')
+    if (!actual || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== actual) {
+      throw new Error('Transport document date must be a valid YYYY-MM-DD or DD/MM/YYYY date.')
+    }
   }
 
   return {
