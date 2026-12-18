@@ -743,8 +743,8 @@ export function SaleRegister() {
       return
     }
     const requiresTransportDocument = ['RAIL', 'AIR', 'SHIP', 'METRO_RAIL'].includes(ewbModeOfTransport)
-    if (requiresTransportDocument && !ewbTransDocNo.trim()) {
-      toast({ title: 'Transport document required', description: 'Enter the transport document number for rail, air, ship, or metro rail.', variant: 'destructive' })
+    if (requiresTransportDocument && (!ewbTransDocNo.trim() || !ewbTransDocDate)) {
+      toast({ title: 'Transport document required', description: 'Rail, Air, Ship and Metro Rail require the transport document number and date.', variant: 'destructive' })
       return
     }
     if (!!ewbTransDocNo.trim() !== !!ewbTransDocDate) {
@@ -1784,6 +1784,7 @@ export function SaleRegister() {
                       <SelectItem value="AIR">Air</SelectItem>
                       <SelectItem value="SHIP">Ship</SelectItem>
                       <SelectItem value="IN_TRANSIT">In transit</SelectItem>
+                      <SelectItem value="METRO_RAIL">Metro Rail</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
