@@ -50,11 +50,9 @@ export async function POST(req: NextRequest) {
           type,
           description: description || null,
           parentId: parentId || null,
-          tenantId,
+          tenantId: access.tenantId,
         }
       })
-      if (update.count !== 1) return NextResponse.json({ error: 'Account not found' }, { status: 404 })
-      const account = await db.account.findFirst({ where: { id, tenantId: access.tenantId } })
       return NextResponse.json({ account })
     }
 
@@ -127,6 +125,8 @@ export async function POST(req: NextRequest) {
           ...(data.parentId !== undefined ? { parentId: data.parentId } : {}),
         }
       })
+      if (update.count !== 1) return NextResponse.json({ error: 'Account not found' }, { status: 404 })
+      const account = await db.account.findFirst({ where: { id, tenantId: access.tenantId } })
       return NextResponse.json({ account })
     }
 
