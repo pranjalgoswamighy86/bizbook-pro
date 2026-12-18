@@ -99,3 +99,21 @@ The GSTN master-code list identifies **Transportation Mode code 6** for Metro Ra
 ## Review discipline
 
 Review this register against official Gazette notifications, GSTN portal announcements and API release notes before each statutory release. A newer official amendment supersedes this register. Never let the local assistant present this document as a substitute for current legal review.
+
+
+## E-Way Bill transport mode code correction — 18 December 2026
+
+BizBook Pro stores transport mode as a semantic value and converts it to the NIC E-Way Bill master code only when constructing an API payload. This avoids coupling persisted business records to external numeric codes and preserves legacy values already stored by earlier releases.
+
+| Mode | NIC master code |
+|---|---:|
+| Road | 1 |
+| Rail | 2 |
+| Air | 3 |
+| Ship | 4 |
+| In transit | 5 |
+| Metro Rail | 6 |
+
+Transport document number is mandatory for Rail, Air, Ship, and Metro Rail; Road permits a vehicle number without a transport document number. Metro Rail remains disabled in the current user interface until the selected GSP confirms production API support. The code mapping alone is not authorization to submit Metro Rail through a production provider.
+
+Primary source: GSTN E-Way Bill API documentation, Generate E-Way Bill schema and transport-mode enum: https://docs.ewaybillgst.gov.in/apidocs/version1.03/generate-eway-bill.html
