@@ -108,7 +108,7 @@ export function SaleRegister() {
   const [ewbDistanceKm, setEwbDistanceKm] = useState('')
   const [ewbTransporterId, setEwbTransporterId] = useState('')
   const [ewbTransporterName, setEwbTransporterName] = useState('')
-  const [ewbModeOfTransport, setEwbModeOfTransport] = useState('2')
+  const [ewbModeOfTransport, setEwbModeOfTransport] = useState('1')
   const [ewbTransDocNo, setEwbTransDocNo] = useState('')
   const [ewbTransDocDate, setEwbTransDocDate] = useState('')
   const [manualEwbNo, setManualEwbNo] = useState('')
@@ -742,8 +742,12 @@ export function SaleRegister() {
       toast({ title: 'Invalid transporter GSTIN', description: 'Enter a valid 15-character transporter GSTIN or leave it blank.', variant: 'destructive' })
       return
     }
-    if (ewbModeOfTransport !== '2' && (!!ewbTransDocNo.trim() !== !!ewbTransDocDate)) {
-      toast({ title: 'Transport document details incomplete', description: 'Enter both the transport document number and date, or leave both blank.', variant: 'destructive' })
+    if (!!ewbTransDocNo.trim() !== !!ewbTransDocDate) {
+      toast({ title: 'Transport document details incomplete', description: 'Enter both the transport document number and date.', variant: 'destructive' })
+      return
+    }
+    if (ewbModeOfTransport !== '1' && (!ewbTransDocNo.trim() || !ewbTransDocDate)) {
+      toast({ title: 'Transport document required', description: 'Rail, Air, Ship, In-transit and Metro Rail require the transport document number and date.', variant: 'destructive' })
       return
     }
 
@@ -1774,11 +1778,12 @@ export function SaleRegister() {
                   <Select value={ewbModeOfTransport} onValueChange={setEwbModeOfTransport}>
                     <SelectTrigger><SelectValue placeholder="Select transport mode" /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="2">Road</SelectItem>
-                      <SelectItem value="1">Air</SelectItem>
-                      <SelectItem value="R">Rail</SelectItem>
-                      <SelectItem value="S">Ship</SelectItem>
-                      <SelectItem value="I">In transit</SelectItem>
+                      <SelectItem value="1">Road</SelectItem>
+                      <SelectItem value="2">Rail</SelectItem>
+                      <SelectItem value="3">Air</SelectItem>
+                      <SelectItem value="4">Ship</SelectItem>
+                      <SelectItem value="5">In transit</SelectItem>
+                      <SelectItem value="6">Metro Rail</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
