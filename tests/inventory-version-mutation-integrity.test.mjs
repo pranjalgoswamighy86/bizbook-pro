@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
-const sales = read('../src/app/api/sales/route.ts')
+const sales = read('../src/app/api/sales/route.ts') + read('../src/lib/sale-finalization.ts')
 const production = read('../src/app/api/products/route.ts')
 const purchases = read('../src/app/api/purchases/route.ts')
 const inventory = read('../src/app/api/inventory/route.ts')
