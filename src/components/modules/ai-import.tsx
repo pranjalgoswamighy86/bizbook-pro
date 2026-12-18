@@ -241,7 +241,7 @@ async function safeParseJson(res: Response): Promise<any> {
 }
 
 export function AIImportPage() {
-  const { tenant, user, pendingImportFile, setPendingImportFile } = useAppStore()
+  const { tenant, user, pendingImportFile, setPendingImportFile, pendingImportCategory, setPendingImportCategory } = useAppStore()
   const { toast } = useToast()
 
   const [fileQueue, setFileQueue] = useState<FileEntry[]>([])
@@ -261,7 +261,7 @@ export function AIImportPage() {
   // v6.19: Preferences dialog — ask user how to categorize each file BEFORE AI analysis
   const [pendingFiles, setPendingFiles] = useState<File[]>([])
   const [showPreferences, setShowPreferences] = useState(false)
-  const [selectedCategory, setSelectedCategory] = useState<string>('auto')
+  const [selectedCategory, setSelectedCategory] = useState<string>(pendingImportCategory || 'auto')
 
   const canImport = canEdit(user?.role || 'VIEW_ONLY')
 
@@ -279,7 +279,6 @@ export function AIImportPage() {
     if (fileArray.length === 0) return
     // Store pending files and show preferences dialog
     setPendingFiles(fileArray)
-    setSelectedCategory('auto') // reset to default
     setShowPreferences(true)
   }, [tenant, toast])
 
@@ -319,6 +318,13 @@ export function AIImportPage() {
       }
     }
   }, [tenant, pendingFiles, toast])
+
+  // Consume an import category requested by another module before the user chooses a file.
+  useEffect(() => {
+    if (!pendingImportCategory) return
+    setSelectedCategory(pendingImportCategory)
+    setPendingImportCategory(null)
+  }, [pendingImportCategory, setPendingImportCategory])
 
   // Handle pending import file from external components (e.g., BackupImportDialog)
   useEffect(() => {
