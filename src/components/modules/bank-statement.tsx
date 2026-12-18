@@ -155,6 +155,10 @@ export function BankStatement() {
   }
 
   const handleDelete = async (id: string) => {
+    if (!tenant) {
+      toast({ title: 'Unable to archive transaction', description: 'Select a business before archiving.', variant: 'destructive' })
+      return
+    }
     if (!confirm('Archive this transaction?')) return
     setDeletingId(id)
     try {
