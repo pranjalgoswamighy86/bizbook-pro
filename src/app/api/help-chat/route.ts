@@ -125,8 +125,8 @@ function requiresHumanReview(message: string): boolean {
 export async function POST(req: NextRequest) {
   try {
     // Authenticate before consuming potentially large or malformed request bodies.
-    const auth = await requireAuth(req)
-    if (auth instanceof NextResponse) return auth
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
 
     const body = await req.json()
     const tenantId = typeof body?.tenantId === 'string' ? body.tenantId : ''
