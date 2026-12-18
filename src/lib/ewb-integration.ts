@@ -450,10 +450,6 @@ export function buildEwbExtensionPayload(ewbNo: string, details: EwbExtensionDet
   if (!remarks || remarks.length > 50) throw new Error('Extension remarks are required and must not exceed 50 characters.')
 
   const transportMode = toNicTransportMode(normalizedMode)
-  if (normalizedMode === TRANSPORT_MODE.METRO_RAIL) {
-    // The NIC extension schema's current movement rules do not document mode 6.
-    // Keep the generated payload available for portal use; do not guess API support.
-  }
   const isTransit = transportMode === '5'
   const transitType = String(details.transitType || '').trim().toUpperCase()
   if (isTransit && !['R', 'W', 'O'].includes(transitType)) {
