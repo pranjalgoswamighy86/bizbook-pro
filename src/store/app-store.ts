@@ -93,6 +93,7 @@ interface AppState {
   sidebarOpen: boolean
   isAuthenticated: boolean
   pendingImportFile: File | null
+  pendingImportCategory: string | null
   sessionToken: string | null  // Bearer token for API calls (fallback when cookies blocked)
 
   setView: (view: ViewType) => void
@@ -106,6 +107,7 @@ interface AppState {
   logout: () => void
   switchCompany: (tenant: Tenant) => void
   setPendingImportFile: (file: File | null) => void
+  setPendingImportCategory: (category: string | null) => void
 }
 
 export const useAppStore = create<AppState>()(
@@ -120,6 +122,7 @@ export const useAppStore = create<AppState>()(
       sidebarOpen: true,
       isAuthenticated: false,
       pendingImportFile: null,
+      pendingImportCategory: null,
       sessionToken: null,
 
       setView: (view) => set({ currentView: view }),
@@ -169,6 +172,8 @@ export const useAppStore = create<AppState>()(
         }),
       setPendingImportFile: (file) =>
         set({ pendingImportFile: file }),
+      setPendingImportCategory: (category) =>
+        set({ pendingImportCategory: category }),
     }),
     {
       name: 'bizbook-auth',
