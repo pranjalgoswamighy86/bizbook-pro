@@ -18,6 +18,7 @@ import {
   cancelEwb,
   extendEwb,
   buildEwbExtensionPayload,
+  normalizeEwbValidityDate,
   isValidEwbNo,
   calculateEwbValidityDays,
   TRANSPORT_MODE,
@@ -500,7 +501,8 @@ export async function POST(req: NextRequest) {
 
       // Check validity window
       const now = Date.now()
-      const validUpto = new Date(sale.ewayBillValidUpto).getTime()
+      const normalizedValidity = normalizeEwbValidityDate(sale.ewayBillValidUpto)
+      const validUpto = normalizedValidity ? new Date(normalizedValidity).getTime() : Number.NaN
       if (!Number.isFinite(validUpto) || now > validUpto) {
         return NextResponse.json({
           error: 'The EWB validity has expired. Expired EWBs cannot be cancelled; generate a new one if needed.',
@@ -559,7 +561,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'EWB validity date is missing.' }, { status: 400 })
       }
 
-      const validUpto = new Date(sale.ewayBillValidUpto).getTime()
+      const normalizedValidity = normalizeEwbValidityDate(sale.ewayBillValidUpto)
+      const validUpto = normalizedValidity ? new Date(normalizedValidity).getTime() : Number.NaN
       const now = Date.now()
       const extensionWindowStart = validUpto - 8 * 60 * 60 * 1000
       const extensionWindowEnd = validUpto + 8 * 60 * 60 * 1000
