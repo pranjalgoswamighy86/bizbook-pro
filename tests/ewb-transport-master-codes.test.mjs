@@ -54,7 +54,7 @@ test('sale UI exposes the official numeric transport mode values', () => {
 
 test('E-Way Bill API validates non-road document details and document dates', () => {
   const source = readFileSync('src/app/api/eway-bill/route.ts', 'utf8')
-  assert.match(source, /requiresTransportDocument = \\[TRANSPORT_MODE\\.RAIL, TRANSPORT_MODE\\.AIR, TRANSPORT_MODE\\.SHIP, TRANSPORT_MODE\\.METRO_RAIL\\]/)
+  assert.ok(source.includes('const requiresTransportDocument = [TRANSPORT_MODE.RAIL, TRANSPORT_MODE.AIR, TRANSPORT_MODE.SHIP, TRANSPORT_MODE.METRO_RAIL]'))
   assert.match(source, /Transport document number and date are required/)
   assert.match(source, /transportDocumentNumber\.length > 15/)
   assert.match(source, /valid YYYY-MM-DD date/)
