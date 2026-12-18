@@ -9,7 +9,7 @@ import {
 } from '@/lib/auto-backup'
 import { parseExcelBackup, restoreFromExcelData, generateExcelBackup } from '@/lib/excel-backup'
 import { readFile } from 'fs/promises'
-import { requireAuthAndTenant, requireAuthAndRole } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndTenant, requireAuthAndRole } from '@/lib/api-helpers'
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 const MAX_MULTIPART_REQUEST_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024
@@ -69,6 +69,11 @@ async function readLimitedFormData(req: NextRequest): Promise<FormData> {
  * fields are never treated as proof of access.
  */
 export async function POST(req: NextRequest) {
+  // Authenticate before consuming attacker-controlled JSON or multipart bodies.
+  // This prevents unauthenticated callers from forcing up to 100 MB of buffering.
+  const auth = await requireAuth(req)
+  if (auth instanceof NextResponse) return auth
+
   const contentType = req.headers.get('content-type') || ''
   if (contentType.includes('multipart/form-data')) {
     return handleFileUpload(req)
