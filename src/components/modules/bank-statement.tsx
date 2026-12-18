@@ -56,6 +56,8 @@ export function BankStatement() {
   const [matches, setMatches] = useState<MatchResult[]>([])
   const [matchLoading, setMatchLoading] = useState(false)
   const [reconcileLoading, setReconcileLoading] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   // Upload history is presented in a mobile-safe dialog.
   const [showUploads, setShowUploads] = useState(false)
@@ -127,27 +129,56 @@ export function BankStatement() {
   }
 
   const handleSave = async () => {
-    if (!tenant) return
-    const lastBalance = transactions.length > 0 ? transactions[0].balance : 0
-    const balance = lastBalance + form.deposit - form.withdrawal
-    const payload = { ...form, date: new Date(form.date).toISOString(), balance }
-    const res = await authFetch('/api/bank', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(editingId ? { action: 'update', id: editingId, data: payload } : { action: 'create', tenantId: tenant.id, data: payload }),
-    })
-    if (res.ok) { toast({ title: editingId ? 'Updated' : 'Created' }); setShowForm(false); resetForm(); fetchTxns() }
-    else { toast({ title: 'Error', variant: 'destructive' }) }
+    if (!tenant || saving) return
+    setSaving(true)
+    try {
+      const lastBalance = transactions.length > 0 ? transactions[0].balance : 0
+      const balance = lastBalance + form.deposit - form.withdrawal
+      const payload = { ...form, date: new Date(form.date).toISOString(), balance }
+      const res = await authFetch('/api/bank', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editingId ? { action: 'update', id: editingId, data: payload } : { action: 'create', tenantId: tenant.id, data: payload }),
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        throw new Error(typeof data?.error === 'string' ? data.error : 'The transaction could not be saved. Please retry.')
+      }
+      toast({ title: editingId ? 'Updated' : 'Created', description: 'Bank transaction saved successfully.' })
+      setShowForm(false)
+      resetForm()
+      await fetchTxns()
+    } catch (error) {
+      toast({ title: 'Unable to save transaction', description: error instanceof Error ? error.message : 'Please retry.', variant: 'destructive' })
+    } finally {
+      setSaving(false)
+    }
   }
 
   const handleDelete = async (id: string) => {
     if (!confirm('Archive this transaction?')) return
-    await authFetch('/api/bank', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'delete', id }) })
-    toast({ title: 'Archived' }); fetchTxns()
+    setDeletingId(id)
+    try {
+      const res = await authFetch('/api/bank', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', id }),
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        throw new Error(typeof data?.error === 'string' ? data.error : 'The transaction could not be archived. Please retry.')
+      }
+      toast({ title: 'Archived', description: 'Bank transaction archived successfully.' })
+      await fetchTxns()
+    } catch (error) {
+      toast({ title: 'Unable to archive transaction', description: error instanceof Error ? error.message : 'Please retry.', variant: 'destructive' })
+    } finally {
+      setDeletingId(null)
+    }
   }
 
   const handleMatchTransaction = async (transactionId: string) => {
-    if (!tenant) return
+    if (!tenant || matchLoading) return
     setMatchTransactionId(transactionId)
+    setMatches([])
     setMatchLoading(true)
     setShowMatch(true)
     try {
@@ -155,17 +186,20 @@ export function BankStatement() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'match-transactions', tenantId: tenant.id, transactionId }),
       })
-      if (res.ok) {
-        const data = await res.json()
-        setMatches(data.matches || [])
-      } else {
-        setMatches([])
-        toast({ title: 'No matches found', description: 'Could not find matching invoices for this transaction.' })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        throw new Error(typeof data?.error === 'string' ? data.error : 'Could not find matching invoices for this transaction.')
       }
-    } catch {
+      setMatches(Array.isArray(data?.matches) ? data.matches : [])
+      if (!Array.isArray(data?.matches) || data.matches.length === 0) {
+        toast({ title: 'No matches found', description: 'No matching invoices were found for this transaction.' })
+      }
+    } catch (error) {
       setMatches([])
+      toast({ title: 'Unable to match transaction', description: error instanceof Error ? error.message : 'Please retry.', variant: 'destructive' })
+    } finally {
+      setMatchLoading(false)
     }
-    setMatchLoading(false)
   }
 
   const handleReconcile = async (matchType: 'sale' | 'purchase', matchId: string) => {
@@ -332,7 +366,7 @@ export function BankStatement() {
                             </Button>
                           )}
                           {canCorrect(user?.role || 'VIEW_ONLY') && <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleEdit(t)}><Pencil className="h-4 w-4" /></Button>}
-                          {canCorrect(user?.role || 'VIEW_ONLY') && <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => handleDelete(t.id)}><Trash2 className="h-4 w-4" /></Button>}
+                          {canCorrect(user?.role || 'VIEW_ONLY') && <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => handleDelete(t.id)} disabled={deletingId === t.id} aria-label="Archive transaction" title={deletingId === t.id ? "Archiving…" : "Archive transaction"}>{deletingId === t.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}</Button>}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -364,7 +398,7 @@ export function BankStatement() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setShowForm(false)}>Cancel</Button>
-              <Button className="bg-emerald-600 hover:bg-emerald-700" onClick={handleSave}>{editingId ? 'Update' : 'Save'}</Button>
+              <Button className="bg-emerald-600 hover:bg-emerald-700" onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : editingId ? 'Update' : 'Save'}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
