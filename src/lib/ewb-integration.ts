@@ -432,8 +432,8 @@ export function buildEwbExtensionPayload(ewbNo: string, details: EwbExtensionDet
   const normalizedMode = String(details.modeOfTransport || '').trim().toUpperCase()
   if (!isSupportedTransportMode(normalizedMode)) throw new Error('Select a supported mode of transport.')
   if (!isValidEwbNo(String(ewbNo || ''))) throw new Error('A valid 12- or 14-digit E-Way Bill number is required.')
-  const vehicleNo = String(details.vehicleNo || '').replace(/\\s+/g, '').toUpperCase()
-  if (!vehicleNo || !/^[A-Z]{2}\\d{1,2}[A-Z]{1,2}\\d{3,4}$/.test(vehicleNo)) {
+  const vehicleNo = String(details.vehicleNo || '').replace(/\s+/g, '').toUpperCase()
+  if (!vehicleNo || !/^[A-Z]{2}\d{1,2}[A-Z]{1,2}\d{3,4}$/.test(vehicleNo)) {
     throw new Error('Enter a valid Indian vehicle number for the E-Way Bill extension.')
   }
   const fromPlace = String(details.fromPlace || '').trim()
@@ -441,7 +441,7 @@ export function buildEwbExtensionPayload(ewbNo: string, details: EwbExtensionDet
   const fromState = Number(details.fromState)
   if (!Number.isInteger(fromState) || fromState < 1 || fromState > 99) throw new Error('Enter a valid current state code.')
   const fromPincode = String(details.fromPincode || '').trim()
-  if (!/^\\d{6}$/.test(fromPincode)) throw new Error('Enter the six-digit PIN code for the current location.')
+  if (!/^\d{6}$/.test(fromPincode)) throw new Error('Enter the six-digit PIN code for the current location.')
   const remainingDistance = Number(details.remainingDistance)
   if (!Number.isInteger(remainingDistance) || remainingDistance <= 0) throw new Error('Remaining distance must be a positive whole number of kilometres.')
   const reasonCode = Number(details.extensionReasonCode)
@@ -468,8 +468,8 @@ export function buildEwbExtensionPayload(ewbNo: string, details: EwbExtensionDet
   if (!!transDocNo !== !!transDocDate) throw new Error('Provide both the transport document number and date, or leave both blank.')
   if (transDocNo.length > 15) throw new Error('Transport document number must not exceed 15 characters.')
   if (transDocDate) {
-    const iso = /^\\d{4}-\\d{2}-\\d{2}$/.test(transDocDate)
-    const portal = /^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(transDocDate)
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(transDocDate)
+    const portal = /^\d{2}\/\d{2}\/\d{4}$/.test(transDocDate)
     const actual = iso ? transDocDate : portal
       ? transDocDate.slice(6, 10) + '-' + transDocDate.slice(3, 5) + '-' + transDocDate.slice(0, 2)
       : ''
