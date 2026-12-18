@@ -36,6 +36,7 @@ test('E-Way Bill API validates non-road document details and document dates', ()
   assert.match(source, /Transport document number and date are required/)
   assert.match(source, /transportDocumentNumber\.length > 15/)
   assert.match(source, /valid YYYY-MM-DD date/)
+  assert.ok(source.includes(String.raw`if (!/^\\d{4}-\\d{2}-\\d{2}$/.test`), 'date format validator must match digits, not literal backslash sequences')
 })
 
 test('Metro Rail production API requests are routed to manual portal submission', () => {
