@@ -150,6 +150,10 @@ async function reverseOriginalExpenseJE(tx: any, tenantId: string, userId: strin
 
 export async function POST(req: NextRequest) {
   try {
+    // Authenticate before consuming potentially large or malformed request bodies.
+    const auth = await requireAuth(req)
+    if (auth instanceof NextResponse) return auth
+
     const body = await req.json()
     const { action, tenantId } = body
 
