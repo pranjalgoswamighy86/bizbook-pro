@@ -32,10 +32,12 @@ The GSTN/NIC E-Way Bill API's EXTENDVALIDITY schema requires the current place, 
 
 - Extension reason codes are master values; accept only 1 (natural calamity), 2 (law and order), 4 (transshipment), 5 (accident), and 99 (others), subject to the selected provider's current master.
 - For transport modes 1–4, NIC specifies `consignmentStatus: "M"` and a blank `transitType`. For mode 5 (in transit), NIC specifies `consignmentStatus: "T"` and a `transitType` of R (road), W (warehouse), or O (others).
-- Transport-document number and date are required for Rail, Air and Ship; the application also requires them for Metro Rail.
+- Road movement requires a valid vehicle number. Rail, Air, Ship and Metro Rail require transport-document number and date; a vehicle number is optional for those non-road modes when the selected service permits it. Accept the NIC vehicle-number formats, including temporary, defence and neighbouring-country formats where applicable.
 - Serialize transport-document dates as DD/MM/YYYY at the NIC boundary. Keep input validation strict and reject impossible calendar dates.
 - Metro Rail extension mode 6 is not assumed to be supported by a provider's production extension API merely because the web portal or sandbox supports the mode. Use manual portal submission until the selected provider confirms production support.
 - Do not update the stored original journey distance with the remaining distance entered for an extension. Preserve the extension request in the audit trail.
+- NIC permits an extension from 8 hours before until 8 hours after the current validity expiry; validate this bounded window instead of rejecting every post-expiry request.
+- Remaining distance must not exceed the original journey distance. Preserve the original journey distance when recording an extension.
 - An EWB with status GENERATED or EXTENDED remains active for a later extension or cancellation while its current validity remains in force.
 
 **Official NIC references**
