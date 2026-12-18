@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 // ---- SECURITY PATCH v2 imports ----
-import { requireAuthAndTenant, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 // -----------------------------------
 // NOTE: `fs` and `path` imports REMOVED — we no longer leak filesystem paths.
 
@@ -102,14 +102,26 @@ export async function POST(req: NextRequest) {
     // you'd want a platform-level admin role for this.
     // ============================================================
     if (action === 'update-subscription') {
-      // ---- SECURITY PATCH v2: auth + role check ----
-      const access = await requireAuthAndRole(req, body.tenantId || body.id, ['MAIN_ADMIN'])
-      if (access instanceof NextResponse) return access
-      // ------------------------------------------------
+      // Subscription entitlements are platform-controlled. A tenant owner
+      // must never be able to grant their own plan or expiry through this route.
+      const auth = await requireAuth(req)
+      if (auth instanceof NextResponse) return auth
+      const { isSuperAdminEmail } = await import('@/lib/rbac/enforce-v2')
+      if (!isSuperAdminEmail(auth.email) || auth.user.role !== 'SUPER_ADMIN') {
+        return NextResponse.json({ error: 'Platform administrator access is required.' }, { status: 403 })
+      }
 
-      const { id, plan, planExpires } = body
-      if (id !== access.tenantId) {
-        return NextResponse.json({ error: 'Cannot update another business' }, { status: 403 })
+      const id = typeof body.id === 'string' ? body.id.trim() : ''
+      const plan = typeof body.plan === 'string' ? body.plan.trim() : ''
+      if (!id || !plan) {
+        return NextResponse.json({ error: 'A valid tenant ID and subscription plan are required.' }, { status: 400 })
+      }
+      let planExpires: Date | null = null
+      if (body.planExpires !== undefined && body.planExpires !== null && body.planExpires !== '') {
+        planExpires = new Date(body.planExpires)
+        if (Number.isNaN(planExpires.getTime())) {
+          return NextResponse.json({ error: 'A valid subscription expiry date is required.' }, { status: 400 })
+        }
       }
 
       const existing = await db.tenant.findFirst({ where: { id, isDeleted: false } })
@@ -117,20 +129,24 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Tenant not found or has been deleted' }, { status: 404 })
       }
 
-      const tenant = await db.tenant.update({
-        where: { id },
-        data: { plan, planExpires: planExpires ? new Date(planExpires) : null },
-      })
-
-      await writeAuditLog({
-        tenantId: access.tenantId,
-        userId: access.userId,
-        userName: access.user.name,
-        action: 'UPDATE',
-        entityType: 'Tenant',
-        entityId: id,
-        entityName: tenant.name,
-        changes: { plan, planExpires },
+      const tenant = await db.$transaction(async (tx) => {
+        const updated = await tx.tenant.update({
+          where: { id },
+          data: { plan, planExpires },
+        })
+        await tx.auditLog.create({
+          data: {
+            tenantId: existing.id,
+            userId: auth.userId,
+            userName: auth.user.name || null,
+            action: 'UPDATE',
+            entityType: 'Tenant',
+            entityId: id,
+            entityName: updated.name,
+            changes: JSON.stringify({ plan, planExpires: planExpires?.toISOString() ?? null }),
+          },
+        })
+        return updated
       })
 
       return NextResponse.json({ tenant })
