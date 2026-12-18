@@ -180,9 +180,17 @@ export async function POST(req: NextRequest) {
       // not whether a user may voluntarily generate one for a lower-value
       // consignment. This action is an explicit user request, so do not block it.
 
+      const gspConfig = await getEffectiveGspConfig(tenantId)
+      if (transporter.modeOfTransport === TRANSPORT_MODE.METRO_RAIL && gspConfig?.irpEnv === 'production') {
+        return NextResponse.json({
+          error: 'Metro Rail is not enabled for this production GSP integration until the provider confirms production support. Use the supported manual workflow or contact the provider.',
+          code: 'EWB_METRO_RAIL_PROVIDER_UNAVAILABLE',
+        }, { status: 409 })
+      }
+
       // If the sale has an IRN, generate Part-B-only payload (by IRN)
       if (sale.einvoiceIrn && sale.einvoiceStatus === 'GENERATED') {
-        const result = await generateEwbByIrn(sale.einvoiceIrn, transporter, await getEffectiveGspConfig(tenantId))
+        const result = await generateEwbByIrn(sale.einvoiceIrn, transporter, gspConfig)
         if (result.mode === 'MANUAL') {
           await db.sale.update({
             where: { id: saleId, tenantId, isDeleted: false },
@@ -314,7 +322,7 @@ export async function POST(req: NextRequest) {
         items: itemDetails,
       }
 
-      const result = await generateEwbDirect(saleData, transporter, await getEffectiveGspConfig(tenantId))
+      const result = await generateEwbDirect(saleData, transporter, gspConfig)
 
       if (result.mode === 'MANUAL') {
         await db.sale.update({
@@ -396,6 +404,10 @@ export async function POST(req: NextRequest) {
       const sale = await db.sale.findFirst({ where: { id: saleId, tenantId, isDeleted: false } })
       if (!sale) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
+      }
+
+      if (modeOfTransport != null && !isSupportedTransportMode(modeOfTransport)) {
+        return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
       }
 
       if (typeof ewbNo !== 'string' || !isValidEwbNo(ewbNo)) {
@@ -494,7 +506,7 @@ export async function POST(req: NextRequest) {
         }, { status: 400 })
       }
 
-      const result = await cancelEwb(sale.ewayBillNo, reasonCode, String(cancelRemark || 'Cancelled via BizBook Pro'), await getEffectiveGspConfig(tenantId))
+      const result = await cancelEwb(sale.ewayBillNo, reasonCode, String(cancelRemark || 'Cancelled via BizBook Pro'), gspConfig)
 
       if (!result.success) {
         return NextResponse.json({
@@ -567,15 +579,19 @@ export async function POST(req: NextRequest) {
         }, { status: 400 })
       }
 
+      const selectedMode = modeOfTransport || TRANSPORT_MODE.ROAD
+      if (!isSupportedTransportMode(selectedMode)) {
+        return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
+      }
       const transporter: TransporterDetails = {
         vehicleNo: String(vehicleNo).replace(/\s+/g, '').toUpperCase(),
-        modeOfTransport: modeOfTransport || TRANSPORT_MODE.ROAD,
+        modeOfTransport: selectedMode,
         distanceKm: Number(distanceKm) || 0,
         fromPlace,
         fromState,
       }
 
-      const result = await extendEwb(sale.ewayBillNo, transporter, await getEffectiveGspConfig(tenantId))
+      const result = await extendEwb(sale.ewayBillNo, transporter, gspConfig)
 
       if (!result.success) {
         return NextResponse.json({
