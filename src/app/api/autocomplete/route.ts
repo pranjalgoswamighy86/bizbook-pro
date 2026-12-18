@@ -42,9 +42,9 @@ export async function GET(req: NextRequest) {
   // Query the autocomplete index
   // Filter by tenantId + fieldType + value starts with query (case-insensitive)
   // Order by lastUsedAt desc (most recent first), then useCount desc
-  const where: any = { tenantId, fieldType }
+  const where: any = { tenantId: auth.tenantId, fieldType }
   if (query) {
-    where.value = { startsWith: query }
+    where.value = { startsWith: query, mode: 'insensitive' }
   }
 
   const entries = await db.autocompleteIndex.findMany({
@@ -65,8 +65,11 @@ export async function POST(req: NextRequest) {
     const sessionAuth = await requireAuth(req)
     if (sessionAuth instanceof NextResponse) return sessionAuth
 
-    const body = await req.json()
-    const { action, tenantId } = body
+    const body: unknown = await req.json()
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
+    }
+    const { action, tenantId } = body as Record<string, any>
 
     if (!tenantId) {
       return NextResponse.json({ error: 'tenantId is required' }, { status: 400 })
@@ -152,8 +155,8 @@ export async function POST(req: NextRequest) {
 
     // === LIST all entries for a field type ===
     if (action === 'list') {
-      const { fieldType } = body
-      if (!fieldType) {
+      const { fieldType } = body as Record<string, any>
+      if (typeof fieldType !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(fieldType)) {
         return NextResponse.json({ error: 'fieldType is required' }, { status: 400 })
       }
 
