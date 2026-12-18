@@ -34,10 +34,12 @@ interface MatchResult {
 }
 
 export function BankStatement() {
-  const { tenant, user, dateFilter, searchQuery } = useAppStore()
+  const { tenant, user, dateFilter, searchQuery, setView, setPendingImportCategory } = useAppStore()
   const { toast } = useToast()
   const [transactions, setTransactions] = useState<BankTransaction[]>([])
   const [uploads, setUploads] = useState<BankStatementUploadRecord[]>([])
+  const [uploadsLoading, setUploadsLoading] = useState(false)
+  const [uploadsError, setUploadsError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -59,28 +61,60 @@ export function BankStatement() {
   const [showUploads, setShowUploads] = useState(false)
 
   const fetchTxns = useCallback(async () => {
-    if (!tenant) return
-    const range = getDateFilterRange(dateFilter)
-    const res = await authFetch('/api/bank', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'list', tenantId: tenant.id, startDate: range.start.toISOString(), endDate: range.end.toISOString(), search: searchQuery || undefined }),
-    })
-    const data = await res.json()
-    setTransactions(data.transactions || [])
-    setLoading(false)
-  }, [tenant, dateFilter, searchQuery])
+    if (!tenant) {
+      setTransactions([])
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    try {
+      const range = getDateFilterRange(dateFilter)
+      const res = await authFetch('/api/bank', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'list', tenantId: tenant.id, startDate: range.start.toISOString(), endDate: range.end.toISOString(), search: searchQuery || undefined }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Unable to load bank transactions')
+      setTransactions(Array.isArray(data.transactions) ? data.transactions : [])
+    } catch (error) {
+      toast({ title: 'Unable to load bank transactions', description: error instanceof Error ? error.message : 'Please retry.', variant: 'destructive' })
+    } finally {
+      setLoading(false)
+    }
+  }, [tenant, dateFilter, searchQuery, toast])
 
   const fetchUploads = useCallback(async () => {
-    if (!tenant) return
-    const res = await authFetch('/api/bank', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'list-uploads', tenantId: tenant.id }),
-    })
-    const data = await res.json()
-    setUploads(data.uploads || [])
+    if (!tenant) {
+      setUploads([])
+      setUploadsError('Select a company to view upload history.')
+      setUploadsLoading(false)
+      return
+    }
+    setUploadsLoading(true)
+    setUploadsError(null)
+    try {
+      const res = await authFetch('/api/bank', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'list-uploads', tenantId: tenant.id }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Unable to load statement upload history')
+      setUploads(Array.isArray(data.uploads) ? data.uploads : [])
+    } catch (error) {
+      setUploads([])
+      setUploadsError(error instanceof Error ? error.message : 'Unable to load statement upload history. Please retry.')
+    } finally {
+      setUploadsLoading(false)
+    }
   }, [tenant])
 
-  useEffect(() => { fetchTxns(); fetchUploads() }, [fetchTxns, fetchUploads])
+  const handleToggleUploadHistory = () => {
+    const nextOpen = !showUploads
+    setShowUploads(nextOpen)
+    if (nextOpen) void fetchUploads()
+  }
+
+  useEffect(() => { void fetchTxns() }, [fetchTxns])
 
   const resetForm = () => {
     setForm({ date: new Date().toISOString().split('T')[0], description: '', reference: '', deposit: 0, withdrawal: 0, category: '', bankName: '', accountNumber: '' })
@@ -196,20 +230,42 @@ export function BankStatement() {
           {canEdit(user?.role || 'VIEW_ONLY') && (
             <Button onClick={() => { resetForm(); setShowForm(true) }} className="bg-emerald-600 hover:bg-emerald-700"><Plus className="h-4 w-4 mr-2" />Add Transaction</Button>
           )}
-          <Button variant="outline" onClick={() => setShowUploads(!showUploads)}>
+          <Button type="button" variant="outline" onClick={handleToggleUploadHistory} aria-expanded={showUploads} aria-controls="bank-upload-history">
             <FileText className="h-4 w-4 mr-2" />Upload History
           </Button>
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-violet-50 dark:bg-violet-950/20 border border-violet-200 dark:border-violet-800">
-            <Sparkles className="h-3.5 w-3.5 text-violet-600" />
-            <span className="text-xs text-violet-700 dark:text-violet-300">Upload statements via <strong>AI Smart Import</strong></span>
-          </div>
+          <Button
+            type="button"
+            variant="outline"
+            className="border-violet-200 text-violet-700 hover:bg-violet-50 dark:border-violet-800 dark:text-violet-300"
+            onClick={() => { setPendingImportCategory('bank_statement'); setView('ai-import') }}
+          >
+            <Sparkles className="h-3.5 w-3.5 mr-2" />
+            Upload statements via AI Smart Import
+          </Button>
         </div>
 
         {/* Upload History Panel */}
-        {showUploads && uploads.length > 0 && (
-          <Card className="border-0 shadow-sm">
+        {showUploads && (
+          <Card id="bank-upload-history" className="border-0 shadow-sm">
             <CardContent className="p-4">
-              <h3 className="font-medium mb-2">Statement Upload History</h3>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="font-medium">Statement Upload History</h3>
+                <Button type="button" variant="ghost" size="sm" onClick={() => void fetchUploads()} disabled={uploadsLoading}>
+                  {uploadsLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Refresh'}
+                </Button>
+              </div>
+              {uploadsLoading ? (
+                <div role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />Loading upload history…
+                </div>
+              ) : uploadsError ? (
+                <div role="alert" className="space-y-2 py-2 text-sm text-destructive">
+                  <p>{uploadsError}</p>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void fetchUploads()}>Try again</Button>
+                </div>
+              ) : uploads.length === 0 ? (
+                <p className="py-4 text-sm text-muted-foreground">No bank statement uploads found for this company yet.</p>
+              ) : (
               <div className="space-y-2">
                 {uploads.map((upload) => (
                   <div key={upload.id} className="flex items-center justify-between text-sm p-2 bg-muted rounded-md">
@@ -227,6 +283,7 @@ export function BankStatement() {
                   </div>
                 ))}
               </div>
+              )}
             </CardContent>
           </Card>
         )}
