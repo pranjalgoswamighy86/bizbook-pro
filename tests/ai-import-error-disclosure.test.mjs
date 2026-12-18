@@ -13,4 +13,7 @@ test('AI Import API does not expose raw exceptions or internal provider details'
   assert.ok(!route.includes('aiError.message'))
   assert.ok(!route.includes('err.message'))
   assert.ok(!route.includes('stack:'))
+  assert.ok(!route.includes('error?.message'))
+  assert.ok(!route.includes('String(error)'))
+  assert.ok(route.includes("lastBatchError = 'AI response could not be validated'"))
 })
