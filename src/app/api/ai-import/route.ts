@@ -89,8 +89,8 @@ function parseDelimitedText(input: string, delimiter: string): string[][] {
 export async function POST(req: NextRequest) {
   try {
     // Authenticate before multipart parsing or file buffering.
-    const auth = await requireAuth(req)
-    if (auth instanceof NextResponse) return auth
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
 
     const contentType = req.headers.get('content-type') || ''
 
