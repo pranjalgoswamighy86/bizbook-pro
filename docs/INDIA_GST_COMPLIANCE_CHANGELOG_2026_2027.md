@@ -114,6 +114,6 @@ BizBook Pro stores transport mode as a semantic value and converts it to the NIC
 | In transit | 5 |
 | Metro Rail | 6 |
 
-Transport document number is mandatory for Rail, Air, Ship, and Metro Rail; Road permits a vehicle number without a transport document number. Metro Rail remains disabled in the current user interface until the selected GSP confirms production API support. The code mapping alone is not authorization to submit Metro Rail through a production provider.
+Transport document number is mandatory for Rail, Air, Ship, and Metro Rail; Road permits a vehicle number without a transport document number. Metro Rail is available in the UI for manual and sandbox workflows. When a production GSP is configured, BizBook Pro routes Metro Rail generation to manual portal submission until that provider confirms production API support. The code mapping alone is not authorization to submit Metro Rail through a production provider.
 
 Primary source: GSTN E-Way Bill API documentation, Generate E-Way Bill schema and transport-mode enum: https://docs.ewaybillgst.gov.in/apidocs/version1.03/generate-eway-bill.html
