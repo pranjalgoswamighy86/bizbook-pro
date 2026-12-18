@@ -40,12 +40,6 @@ export default function Error({
           <p className="text-sm text-muted-foreground">
             An unexpected error occurred in BizBook Pro. This has been logged for review.
           </p>
-          {error.message && (
-            <details className="text-left text-xs text-muted-foreground bg-muted p-2 rounded">
-              <summary className="cursor-pointer font-medium">Error details</summary>
-              <pre className="mt-1 whitespace-pre-wrap break-all">{error.message}</pre>
-            </details>
-          )}
           {cleared ? (
             <p className="text-sm text-emerald-600 font-medium">Data cleared. Redirecting to login...</p>
           ) : (
