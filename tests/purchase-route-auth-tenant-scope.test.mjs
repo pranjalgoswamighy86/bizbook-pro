@@ -20,7 +20,7 @@ test('purchase API authenticates before parsing request JSON or looking up tenan
 
 test('purchase writes use an explicit client-editable field allowlist', () => {
   assert.match(source, /function pickPurchaseWriteData\(value: unknown\)/)
-  assert.match(source, /const data = \{ \.\.\.pickPurchaseWriteData\(body\.data\), tenantId: access\.tenantId, createdBy: access\.userId \}/)
+  assert.match(source, /const data = \{ \.\.\.pickPurchaseWriteData\(body\.data\), tenantId: access\.tenantId, createdBy: access\.userId \} as Prisma\.PurchaseUncheckedCreateInput/)
   assert.match(source, /const data = pickPurchaseWriteData\(body\.data\)/)
   assert.doesNotMatch(source, /const \{ id, data \} = body/)
 })
