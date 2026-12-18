@@ -742,7 +742,12 @@ export function SaleRegister() {
       toast({ title: 'Invalid transporter GSTIN', description: 'Enter a valid 15-character transporter GSTIN or leave it blank.', variant: 'destructive' })
       return
     }
-    if (ewbModeOfTransport !== 'ROAD' && (!!ewbTransDocNo.trim() !== !!ewbTransDocDate)) {
+    const requiresTransportDocument = ['RAIL', 'AIR', 'SHIP', 'METRO_RAIL'].includes(ewbModeOfTransport)
+    if (requiresTransportDocument && !ewbTransDocNo.trim()) {
+      toast({ title: 'Transport document required', description: 'Enter the transport document number for rail, air, ship, or metro rail.', variant: 'destructive' })
+      return
+    }
+    if (!!ewbTransDocNo.trim() !== !!ewbTransDocDate) {
       toast({ title: 'Transport document details incomplete', description: 'Enter both the transport document number and date, or leave both blank.', variant: 'destructive' })
       return
     }
