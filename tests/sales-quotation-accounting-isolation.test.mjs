@@ -35,3 +35,10 @@ test('shared finalizer posts inventory, receivables and a balanced journal withi
   assert.match(finalizer, /assertJEBalance\(jeLines/)
   assert.match(finalizer, /tx\.journalEntry\.create/)
 })
+
+
+test('local assistant knowledge explains quotation draft accounting semantics', () => {
+  const knowledge = readFileSync('src/lib/bizbook-system-knowledge.ts', 'utf8')
+  assert.match(knowledge, /New sales quotations are non-posting drafts/)
+  assert.match(knowledge, /never duplicate them during confirmation/)
+})
