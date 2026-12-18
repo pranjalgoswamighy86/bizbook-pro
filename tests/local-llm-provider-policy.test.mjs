@@ -6,6 +6,8 @@ const source = readFileSync('src/lib/multi-ai.ts', 'utf8')
 const policy = readFileSync('src/lib/ai-provider-policy.ts', 'utf8')
 const envExample = readFileSync('.env.example', 'utf8')
 const packageJson = readFileSync('package.json', 'utf8')
+const assistantPrompt = readFileSync('src/lib/bizbook-system-knowledge.ts', 'utf8')
+const helpChat = readFileSync('src/components/app/help-chat.tsx', 'utf8')
 
 test('Local LLM is the only provider and is the default', () => {
   assert.ok(source.includes('resolveAIProviderMode(process.env.AI_PROVIDER_MODE)'))
@@ -55,4 +57,12 @@ test('image inputs require validated payloads and an explicitly configured priva
 test('local inference errors expose only safe status and error-code summaries', () => {
   assert.ok(source.includes("console.error('[LocalLLM] Inference request failed:', detail)"))
   assert.ok(!/console\.error\([^\n]*response\.data/.test(source))
+})
+
+test('PranBhai is the customer-facing name of the private assistant', () => {
+  assert.ok(assistantPrompt.includes('You are PranBhai'))
+  assert.ok(helpChat.includes("I'm PranBhai, your BizBook Pro AI assistant"))
+  assert.ok(helpChat.includes("provider: 'PranBhai'"))
+  assert.ok(helpChat.includes('                    PranBhai'))
+  assert.ok(source.includes("provider: 'PranBhai'"))
 })
