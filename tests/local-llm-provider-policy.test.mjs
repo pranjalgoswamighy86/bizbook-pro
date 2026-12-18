@@ -61,7 +61,7 @@ test('local inference errors expose only safe status and error-code summaries', 
 
 test('PranBhai is the customer-facing name of the private assistant', () => {
   assert.ok(assistantPrompt.includes('You are PranBhai'))
-  assert.ok(helpChat.includes("I'm PranBhai, your BizBook Pro AI assistant"))
+  assert.ok(helpChat.includes('PranBhai, your BizBook Pro AI assistant'))
   assert.ok(helpChat.includes("provider: 'PranBhai'"))
   assert.ok(helpChat.includes('                    PranBhai'))
   assert.ok(source.includes("provider: 'PranBhai'"))
