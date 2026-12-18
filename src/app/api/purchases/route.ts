@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
 import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
         const n = typeof v === 'number' ? v : Number(v)
         return Number.isFinite(n) ? n : fallback
       }
-      const data: Record<string, any> = { ...pickPurchaseWriteData(body.data), tenantId: access.tenantId, createdBy: access.userId }
+      const data = { ...pickPurchaseWriteData(body.data), tenantId: access.tenantId, createdBy: access.userId } as Prisma.PurchaseUncheckedCreateInput
       // BUG FIX: Round all monetary values to 2 decimal places
       data.subtotal = roundTo2(sanitize(data.subtotal))
       data.gstAmount = roundTo2(sanitize(data.gstAmount))
