@@ -21,3 +21,9 @@ test('tenant subscription changes validate target and expiry without trusting te
   assert.match(subscriptionBlock, /Number\.isNaN\(planExpires\.getTime\(\)\)/)
   assert.match(subscriptionBlock, /where: \{ id, isDeleted: false \}/)
 })
+
+test('tenant plan and audit record commit or roll back together', () => {
+  assert.match(subscriptionBlock, /db\.\$transaction\(async \(tx\) =>/)
+  assert.match(subscriptionBlock, /tx\.tenant\.update\(/)
+  assert.match(subscriptionBlock, /tx\.auditLog\.create\(/)
+})
