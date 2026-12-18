@@ -460,10 +460,14 @@ export async function extendEwb(
 export function formatEwbTransportDocumentDate(value: string | null | undefined): string {
   const date = String(value || '').trim()
   if (!date) return ''
-  const iso = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(date)
-  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`
+  const digits = (part: string) => part.length > 0 && [...part].every(char => char >= '0' && char <= '9')
+  if (date.length === 10 && date[4] === '-' && date[7] === '-' &&
+      digits(date.slice(0, 4)) && digits(date.slice(5, 7)) && digits(date.slice(8, 10))) {
+    return `${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`
+  }
   // Preserve legacy/manual values already stored in the portal's date format.
-  if (/^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(date)) return date
+  if (date.length === 10 && date[2] === '/' && date[5] === '/' &&
+      digits(date.slice(0, 2)) && digits(date.slice(3, 5)) && digits(date.slice(6, 10))) return date
   return date
 }
 
