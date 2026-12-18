@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuthAndTenant } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndTenant } from '@/lib/api-helpers'
 
 /**
  * Autocomplete Index API
@@ -57,6 +57,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
+
     const body = await req.json()
     const { action, tenantId } = body
 
