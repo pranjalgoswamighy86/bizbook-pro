@@ -137,7 +137,7 @@ export function BankStatement() {
       const payload = { ...form, date: new Date(form.date).toISOString(), balance }
       const res = await authFetch('/api/bank', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editingId ? { action: 'update', id: editingId, data: payload } : { action: 'create', tenantId: tenant.id, data: payload }),
+        body: JSON.stringify(editingId ? { action: 'update', tenantId: tenant.id, id: editingId, data: payload } : { action: 'create', tenantId: tenant.id, data: payload }),
       })
       if (!res.ok) {
         const data = await res.json().catch(() => null)
@@ -160,7 +160,7 @@ export function BankStatement() {
     try {
       const res = await authFetch('/api/bank', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'delete', id }),
+        body: JSON.stringify({ action: 'delete', tenantId: tenant.id, id }),
       })
       if (!res.ok) {
         const data = await res.json().catch(() => null)
@@ -210,6 +210,7 @@ export function BankStatement() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'reconcile',
+          tenantId: tenant.id,
           transactionId: matchTransactionId,
           matchType,
           matchId,
