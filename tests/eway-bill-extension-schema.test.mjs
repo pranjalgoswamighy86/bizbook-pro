@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildEwbExtensionPayload } from '../.test-build/ewb-integration.js'
+import { buildEwbExtensionPayload, extendEwb } from '../.test-build/ewb-integration.js'
 import { readFileSync } from 'node:fs'
 
 const route = readFileSync('src/app/api/eway-bill/route.ts', 'utf8')
@@ -74,4 +74,20 @@ test('API validates the full NIC extension payload and returns manual payload wi
   assert.match(extend, /mode === 'MANUAL'[\\s\\S]*?payload:/)
   assert.match(extend, /buildEwbExtensionPayload/)
   assert.match(extend, /ewayBillValidUpto: result\\.ewbValidUpto/)
+})
+
+test('unconfigured GSP returns a complete manual extension payload without claiming success', async () => {
+  const result = await extendEwb('123456789012', valid, null)
+  assert.equal(result.success, false)
+  assert.equal(result.mode, 'MANUAL')
+  assert.equal(result.ewbPayload?.ewbNo, 123456789012)
+  assert.equal(result.ewbPayload?.extnRsnCode, 4)
+})
+
+test('extended E-Way Bills remain active for another extension and cancellation', () => {
+  const cancel = route.slice(route.indexOf("if (action === 'cancel')"), route.indexOf("if (action === 'extend')"))
+  const extend = route.slice(route.indexOf("if (action === 'extend')"), route.indexOf("// Action: status"))
+  assert.match(cancel, /\['GENERATED', 'EXTENDED'\]/)
+  assert.match(extend, /\['GENERATED', 'EXTENDED'\]/)
+  assert.doesNotMatch(extend, /distanceKm: extensionDetails\.remainingDistance/)
 })
