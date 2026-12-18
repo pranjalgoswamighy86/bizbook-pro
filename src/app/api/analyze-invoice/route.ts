@@ -150,7 +150,7 @@ export async function POST(req: NextRequest) {
 Read small text carefully. If a field is unreadable or absent, use an empty string or zero and do not guess. Copy printed totals exactly. Flag uncertainty in a concise field only if the schema permits; never invent values. JSON only.`
     } else {
       try { pdfText = await extractPdfText(invoiceMatch[2]) }
-      catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Unable to extract searchable PDF text.' }, { status: 415 }) }
+      catch (error) { console.error('[analyze-invoice] PDF text extraction failed:', error); return NextResponse.json({ error: 'Unable to extract searchable PDF text. Verify the PDF and try again.', code: 'PDF_TEXT_EXTRACTION_FAILED' }, { status: 415 }) }
       if (!pdfText.trim()) return NextResponse.json({ error: 'This PDF contains no searchable text. Scanned PDFs require a private page-rendering and OCR pipeline and cannot be sent to a hosted provider.' }, { status: 415 })
       prompt = `Extract invoice information from the supplied searchable PDF text. Return only valid JSON:
 {"invoiceNumber":"","date":"YYYY-MM-DD","supplierName":"","supplierAddress":"","supplierGST":"","subtotal":0,"totalTax":0,"totalAmount":0,"items":[{"name":"","category":"","hsn":"","unit":"PCS","qty":0,"rate":0,"gstPercent":0,"taxAmount":0,"mrp":0,"discount":0}]}
@@ -685,7 +685,7 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
     console.error('[analyze-invoice] Invoice analysis error:', error)
     return NextResponse.json({
       error: 'Invoice analysis failed. Please check the file and try again.',
-      details: error instanceof Error ? error.message : 'Unknown error'
+      code: 'INVOICE_ANALYSIS_FAILED'
     }, { status: 500 })
   }
 }
