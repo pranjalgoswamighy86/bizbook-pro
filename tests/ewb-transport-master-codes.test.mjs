@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { TRANSPORT_MODE } from '../.test-build/ewb-integration.js'
+import { TRANSPORT_MODE, formatEwbTransportDocumentDate } from '../.test-build/ewb-integration.js'
 
 test('E-Way Bill transport modes match the current GSTN master codes', () => {
   assert.deepEqual(TRANSPORT_MODE, {
@@ -12,6 +12,13 @@ test('E-Way Bill transport modes match the current GSTN master codes', () => {
     IN_TRANSIT: '5',
     METRO_RAIL: '6',
   })
+})
+
+test('E-Way Bill transport document dates are serialized in NIC DD/MM/YYYY format', () => {
+  assert.equal(formatEwbTransportDocumentDate('2026-12-18'), '18/12/2026')
+  assert.equal(formatEwbTransportDocumentDate('18/12/2026'), '18/12/2026')
+  assert.equal(formatEwbTransportDocumentDate(''), '')
+  assert.equal(formatEwbTransportDocumentDate(null), '')
 })
 
 test('sale UI exposes the official numeric transport mode values', () => {
