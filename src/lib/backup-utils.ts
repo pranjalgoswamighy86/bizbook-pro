@@ -108,11 +108,11 @@ export async function buildBackupRecords(tenantId: string | null, take = 100000)
         take,
       })
       data[table.label] = sanitizeBackupRows(table.model, rows)
-    } catch (error) {
+    } catch {
       data[table.label] = []
       tableErrors.push({
         table: table.label,
-        error: error instanceof Error ? error.message.slice(0, 200) : 'Unknown error',
+        error: 'This table could not be exported.',
       })
     }
   }
