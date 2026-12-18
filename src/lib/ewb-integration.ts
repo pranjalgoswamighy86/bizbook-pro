@@ -43,14 +43,48 @@ const EWB_CANCEL = '/einvoice/api/v1/ewayapi/ewaybill/cancel'
 const EWB_EXTEND = '/einvoice/api/v1/ewayapi/ewaybill/extendvalidity'
 const EWB_UPDATE_VEHICLE = '/einvoice/api/v1/ewayapi/ewaybill/updatevehicle'
 
-// Mode of transport codes per NIC spec
+// Persist semantic transport modes; translate to NIC master codes only at the API boundary.
+// Legacy values remain readable so existing Sale.modeOfTransport records are not reinterpreted.
 export const TRANSPORT_MODE = {
-  ROAD: '2',
-  RAIL: 'R',
-  AIR: '1',
-  SHIP: 'S',
-  IN_TRANSIT: 'I',
+  ROAD: 'ROAD',
+  RAIL: 'RAIL',
+  AIR: 'AIR',
+  SHIP: 'SHIP',
+  IN_TRANSIT: 'IN_TRANSIT',
+  METRO_RAIL: 'METRO_RAIL',
 } as const
+
+const NIC_TRANSPORT_MODE_CODES: Record<string, string> = {
+  ROAD: '1',
+  RAIL: '2',
+  AIR: '3',
+  SHIP: '4',
+  IN_TRANSIT: '5',
+  METRO_RAIL: '6',
+}
+
+const LEGACY_TRANSPORT_MODE_CODES: Record<string, string> = {
+  '2': '1', // Previous Road
+  R: '2',   // Previous Rail
+  '1': '3', // Previous Air
+  S: '4',   // Previous Ship
+  I: '5',   // Previous in-transit
+}
+
+export function isSupportedTransportMode(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const normalized = value.trim().toUpperCase()
+  return Object.prototype.hasOwnProperty.call(NIC_TRANSPORT_MODE_CODES, normalized)
+    || Object.prototype.hasOwnProperty.call(LEGACY_TRANSPORT_MODE_CODES, normalized)
+}
+
+export function toNicTransportMode(value?: string): string {
+  if (!value) return NIC_TRANSPORT_MODE_CODES.ROAD
+  const normalized = value.trim().toUpperCase()
+  return NIC_TRANSPORT_MODE_CODES[normalized]
+    || LEGACY_TRANSPORT_MODE_CODES[normalized]
+    || NIC_TRANSPORT_MODE_CODES.ROAD
+}
 
 // Supply type codes
 export const SUPPLY_TYPE = {
@@ -379,7 +413,7 @@ export async function extendEwb(
       body: JSON.stringify({
         ewbNo,
         vehicleNo: transporter.vehicleNo,
-        transMode: transporter.modeOfTransport || TRANSPORT_MODE.ROAD,
+        transMode: toNicTransportMode(transporter.modeOfTransport),
         fromPlace: transporter.fromPlace || 'Location',
         fromState: transporter.fromState,
         remainingDistance: String(transporter.distanceKm || 0),
@@ -435,7 +469,7 @@ function buildEwbByIrnPayload(irn: string, t: TransporterDetails): Record<string
   return {
     Irn: irn,
     Distance: String(t.distanceKm || 0),
-    TransMode: t.modeOfTransport || TRANSPORT_MODE.ROAD,
+    TransMode: toNicTransportMode(t.modeOfTransport),
     VehicleNo: (t.vehicleNo || '').replace(/\s+/g, '').toUpperCase(),
     TransDocNo: t.transDocNo || '',
     TransDocDate: t.transDocDate || '',
