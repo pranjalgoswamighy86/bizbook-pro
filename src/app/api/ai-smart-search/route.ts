@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db-soft-delete';
 import { analyzeWithAI } from '@/lib/multi-ai';
-import { requireAuthAndTenant } from '@/lib/api-helpers';
+import { requireAuth, requireAuthAndTenant } from '@/lib/api-helpers';
 
 export async function POST(req: NextRequest) { // v6.30.1: was `Request` (missing cookies/nextUrl props that requireAuthAndTenant expects)
   try {
+    const sessionAuth = await requireAuth(req);
+    if (sessionAuth instanceof NextResponse) return sessionAuth;
+
     let body: unknown;
     try {
       body = await req.json();
