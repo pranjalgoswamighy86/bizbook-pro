@@ -552,7 +552,7 @@ function buildEwbDirectPayload(
     cessValue: String((sale.cessAmount || 0).toFixed(2)),
     nonTaxableValue: '0',
     // Transporter (Part B)
-    transMode: t.modeOfTransport || TRANSPORT_MODE.ROAD,
+    transMode: toNicTransportMode(t.modeOfTransport),
     vehicleNo: (t.vehicleNo || '').replace(/\s+/g, '').toUpperCase(),
     transDistance: String(t.distanceKm || 0),
     transporterName: t.transporterName || '',
