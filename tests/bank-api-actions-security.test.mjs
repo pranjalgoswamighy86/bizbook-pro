@@ -85,3 +85,11 @@ test('sale bank unreconciliation reverses the normalized settlement without null
   assert.match(route, /const nextReceived = recordedSettlement - transaction\.deposit\s+const nextPaid = nextReceived/)
   assert.match(route, /if \(nextReceived < -0\.01\)/)
 })
+
+test('bank reconciliation UI guards a missing tenant and clears its in-flight state', () => {
+  const screen = readFileSync('src/components/modules/bank-statement.tsx', 'utf8')
+  const handler = screen.slice(screen.indexOf('const handleReconcile'), screen.indexOf('const totalDeposits'))
+  assert.match(handler, /if \(!tenant \|\| !matchTransactionId \|\| reconcileLoading\)/)
+  assert.match(handler, /Unable to reconcile/)
+  assert.match(handler, /finally\s*\{\s*setReconcileLoading\(null\)/)
+})
