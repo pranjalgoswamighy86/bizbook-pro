@@ -1,0 +1,77 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { buildEwbExtensionPayload } from '../.test-build/ewb-integration.js'
+import { readFileSync } from 'node:fs'
+
+const route = readFileSync('src/app/api/eway-bill/route.ts', 'utf8')
+
+const valid = {
+  vehicleNo: 'WB12AB1234',
+  modeOfTransport: 'ROAD',
+  fromPlace: 'Guwahati',
+  fromState: '18',
+  fromPincode: '781001',
+  remainingDistance: 125,
+  extensionReasonCode: 4,
+  extensionRemarks: 'Transshipment delay',
+}
+
+test('NIC extension payload includes mandatory location, distance, reason and movement fields', () => {
+  const payload = buildEwbExtensionPayload('123456789012', valid)
+  assert.equal(payload.ewbNo, 123456789012)
+  assert.equal(payload.fromState, 18)
+  assert.equal(payload.fromPincode, 781001)
+  assert.equal(payload.remainingDistance, 125)
+  assert.equal(payload.extnRsnCode, 4)
+  assert.equal(payload.extnRemarks, 'Transshipment delay')
+  assert.equal(payload.consignmentStatus, 'M')
+  assert.equal(payload.transitType, '')
+  assert.equal(payload.transMode, '1')
+})
+
+test('in-transit extensions require a valid transit type and serialize NIC status T', () => {
+  const payload = buildEwbExtensionPayload('123456789012', {
+    ...valid, modeOfTransport: 'IN_TRANSIT', transitType: 'W',
+  })
+  assert.equal(payload.transMode, '5')
+  assert.equal(payload.consignmentStatus, 'T')
+  assert.equal(payload.transitType, 'W')
+  assert.throws(() => buildEwbExtensionPayload('123456789012', {
+    ...valid, modeOfTransport: 'IN_TRANSIT',
+  }), /transit type/)
+})
+
+test('rail, air, ship and metro rail extensions require transport document details', () => {
+  for (const mode of ['RAIL', 'AIR', 'SHIP', 'METRO_RAIL']) {
+    assert.throws(() => buildEwbExtensionPayload('123456789012', {
+      ...valid, modeOfTransport: mode,
+    }), /Transport document number and date/)
+  }
+  const rail = buildEwbExtensionPayload('123456789012', {
+    ...valid, modeOfTransport: 'RAIL', transDocNo: 'RR123', transDocDate: '2026-12-18',
+  })
+  assert.equal(rail.transMode, '2')
+  assert.equal(rail.transDocDate, '18/12/2026')
+})
+
+test('invalid EWB extension input is rejected before provider submission', () => {
+  assert.throws(() => buildEwbExtensionPayload('bad-ewb', valid), /12- or 14-digit/)
+  assert.throws(() => buildEwbExtensionPayload('123456789012', { ...valid, fromPincode: '12345' }), /six-digit PIN/)
+  assert.throws(() => buildEwbExtensionPayload('123456789012', { ...valid, fromState: 'XX' }), /state code/)
+  assert.throws(() => buildEwbExtensionPayload('123456789012', { ...valid, remainingDistance: 0 }), /positive whole number/)
+  assert.throws(() => buildEwbExtensionPayload('123456789012', { ...valid, extensionReasonCode: 3 }), /extension reason/)
+  assert.throws(() => buildEwbExtensionPayload('123456789012', { ...valid, extensionRemarks: '' }), /remarks/)
+  assert.throws(() => buildEwbExtensionPayload('123456789012', {
+    ...valid, modeOfTransport: 'RAIL', transDocNo: 'RR123', transDocDate: '2026-02-30',
+  }), /valid YYYY-MM-DD/)
+})
+
+test('API validates the full NIC extension payload and returns manual payload without falsely updating the sale', () => {
+  const extend = route.slice(route.indexOf("if (action === 'extend')"), route.indexOf("// Action: status"))
+  for (const field of ['fromPincode', 'extensionReasonCode', 'extensionRemarks', 'remainingDistance', 'transitType']) {
+    assert.match(extend, new RegExp(field))
+  }
+  assert.match(extend, /mode === 'MANUAL'[\\s\\S]*?payload:/)
+  assert.match(extend, /buildEwbExtensionPayload/)
+  assert.match(extend, /ewayBillValidUpto: result\\.ewbValidUpto/)
+})
