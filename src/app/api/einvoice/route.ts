@@ -724,7 +724,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error: unknown) {
     console.error('E-Invoice error:', error)
-    const message = error instanceof Error ? error.message : 'Internal server error'
-    return NextResponse.json({ error: message }, { status: 500 })
+    return NextResponse.json({
+      error: 'The e-invoice request could not be completed. Please retry.',
+      code: 'EINVOICE_REQUEST_FAILED',
+    }, { status: 500 })
   }
 }
