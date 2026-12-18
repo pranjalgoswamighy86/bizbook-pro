@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 const source = readFileSync('src/app/api/sales/route.ts', 'utf8')
+const finalizer = readFileSync('src/lib/sale-finalization.ts', 'utf8')
 const createStart = source.indexOf("if (action === 'create')")
 const createEnd = source.indexOf("if (action === 'update')", createStart)
 const block = source.slice(createStart, createEnd)
@@ -20,7 +21,7 @@ test('sale line items are normalized before Prisma persistence', () => {
 })
 
 test('inventory deduction reuses the validated normalized sale items', () => {
-  assert.ok(block.includes('const items = saleItems'))
+  assert.ok(finalizer.includes('const items = saleItems'))
   assert.ok(!block.includes("JSON.parse(body.data.items || '[]')"))
 })
 
