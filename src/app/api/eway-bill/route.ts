@@ -552,7 +552,7 @@ export async function POST(req: NextRequest) {
 
       const sale = await db.sale.findFirst({ where: { id: saleId, tenantId, isDeleted: false } })
       if (!sale) return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
-      if (!sale.ewayBillNo || sale.ewayBillStatus !== 'GENERATED') {
+      if (!sale.ewayBillNo || !['GENERATED', 'EXTENDED'].includes(sale.ewayBillStatus)) {
         return NextResponse.json({ error: 'Only an active EWB can be extended.' }, { status: 400 })
       }
       if (!sale.ewayBillValidUpto) {
