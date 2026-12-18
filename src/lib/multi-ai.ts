@@ -128,7 +128,7 @@ export async function streamWithLocalAI(
     pending = normalizeSseNewlines(pending, true)
     if (pending.trim()) consumeFrame(pending)
     if (!result.trim()) throw new Error('Local LLM returned an empty response')
-    return { provider: 'Local LLM', result: result.trim() }
+    return { provider: 'PranBhai', result: result.trim() }
   } catch (error: any) {
     const status = Number(error?.status) || 0
     const timedOut = controller.signal.aborted
