@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuthAndTenant, requireAuthAndRole } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndTenant, requireAuthAndRole } from '@/lib/api-helpers'
 import { validateTdsInput, postTdsJournal, reverseOriginalTdsJE, applyTdsSupplierSettlement, runTdsSerializableTransaction } from '@/lib/tds-accounting'
 
 function toInput(data: any) {
@@ -36,6 +36,10 @@ function legacyRecord(je: any) {
 
 export async function POST(req: NextRequest) {
   try {
+    // Authenticate before consuming potentially large or malformed request bodies.
+    const auth = await requireAuth(req)
+    if (auth instanceof NextResponse) return auth
+
     const body = await req.json()
     const { action, tenantId } = body
     const access = action === 'list'
