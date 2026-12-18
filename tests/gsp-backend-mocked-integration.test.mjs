@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { submitToIrp } from '../.test-build/irp-integration.js'
-import { generateEwbDirect, TRANSPORT_MODE, toNicTransportMode, formatEwbTransportDocumentDate, buildEwbDirectPayload } from '../.test-build/ewb-integration.js'
+import { generateEwbDirect, TRANSPORT_MODE, toNicTransportMode, formatEwbTransportDocumentDate, buildEwbDirectPayload, requiresTransportDocument } from '../.test-build/ewb-integration.js'
 
 const originalFetch = globalThis.fetch
 const validIrn = 'a'.repeat(64)
@@ -251,4 +251,14 @@ test('Metro Rail is routed to manual submission for production GSP configuration
   assert.equal(result.mode, 'MANUAL')
   assert.equal(result.ewbPayload.transMode, '6')
   assert.equal(result.ewbPayload.transDocDate, '18/12/2026')
+})
+
+
+test('legacy rail, air and ship values still require transport document details', () => {
+  assert.equal(requiresTransportDocument('R'), true)
+  assert.equal(requiresTransportDocument('1'), true)
+  assert.equal(requiresTransportDocument('S'), true)
+  assert.equal(requiresTransportDocument('2'), false)
+  assert.equal(requiresTransportDocument(TRANSPORT_MODE.RAIL), true)
+  assert.equal(requiresTransportDocument(TRANSPORT_MODE.ROAD), false)
 })
