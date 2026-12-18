@@ -268,16 +268,16 @@ export function BankStatement() {
               ) : (
               <div className="space-y-2">
                 {uploads.map((upload) => (
-                  <div key={upload.id} className="flex items-center justify-between text-sm p-2 bg-muted rounded-md">
-                    <div className="flex items-center gap-2">
-                      <FileText className="h-4 w-4 text-muted-foreground" />
-                      <span className="font-medium">{upload.fileName}</span>
+                  <div key={upload.id} className="flex flex-col gap-2 rounded-md bg-muted p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 break-all font-medium">{upload.fileName}</span>
                       <Badge variant="secondary" className="text-xs">{upload.fileType}</Badge>
                       <Badge variant={upload.status === 'COMPLETED' ? 'secondary' : upload.status === 'FAILED' ? 'destructive' : 'outline'} className="text-xs">
                         {upload.status === 'COMPLETED' ? 'Completed' : upload.status === 'FAILED' ? 'Failed' : 'Processing'}
                       </Badge>
                     </div>
-                    <div className="text-muted-foreground">
+                    <div className="text-xs text-muted-foreground sm:shrink-0">
                       {upload.transactionCount} transactions | {formatDate(upload.createdAt)}
                     </div>
                   </div>
