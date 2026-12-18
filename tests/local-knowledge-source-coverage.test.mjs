@@ -17,3 +17,10 @@ test('local knowledge builder excludes secrets, generated data and sensitive aut
   assert.match(builder, /sensitiveSource =/)
   assert.match(builder, /generatedKnowledgePath/)
 })
+
+test('local knowledge excludes archived document generators with superseded technical guidance', () => {
+  assert.match(builder, /staleKnowledgeSources = new Set/)
+  assert.ok(builder.includes("'scripts/generate-docs.py'"))
+  assert.ok(builder.includes("'scripts/build_backend_doc.py'"))
+  assert.match(builder, /!staleKnowledgeSources\.has\(rel\)/)
+})
