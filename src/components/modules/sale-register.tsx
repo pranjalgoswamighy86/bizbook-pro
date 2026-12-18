@@ -746,8 +746,8 @@ export function SaleRegister() {
       toast({ title: 'Transport document details incomplete', description: 'Enter both the transport document number and date.', variant: 'destructive' })
       return
     }
-    if (ewbModeOfTransport !== '1' && (!ewbTransDocNo.trim() || !ewbTransDocDate)) {
-      toast({ title: 'Transport document required', description: 'Rail, Air, Ship, In-transit and Metro Rail require the transport document number and date.', variant: 'destructive' })
+    if (['2', '3', '4', '6'].includes(ewbModeOfTransport) && (!ewbTransDocNo.trim() || !ewbTransDocDate)) {
+      toast({ title: 'Transport document required', description: 'Rail, Air, Ship and Metro Rail require the transport document number and date.', variant: 'destructive' })
       return
     }
 
