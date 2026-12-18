@@ -209,7 +209,7 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
                   </div>
                   {msg.provider && msg.provider !== 'none' && (
                     <span className="text-[9px] px-1.5 py-0.5 bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300 rounded font-mono">
-                      {msg.provider === 'Support fallback' ? 'Support ticket saved (Local LLM unavailable)' : msg.provider}
+                      {msg.provider === 'Support fallback' ? 'PranBhai unavailable — support ticket saved' : msg.provider}
                     </span>
                   )}
                 </div>
