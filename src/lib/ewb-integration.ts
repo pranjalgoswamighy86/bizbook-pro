@@ -477,8 +477,12 @@ export function buildEwbExtensionPayload(ewbNo: string, details: EwbExtensionDet
   if (!isSupportedTransportMode(normalizedMode)) throw new Error('Select a supported mode of transport.')
   if (!isValidEwbNo(String(ewbNo || ''))) throw new Error('A valid 12- or 14-digit E-Way Bill number is required.')
   const vehicleNo = String(details.vehicleNo || '').replace(/\s+/g, '').toUpperCase()
-  if (!vehicleNo || !/^[A-Z]{2}\d{1,2}[A-Z]{1,2}\d{3,4}$/.test(vehicleNo)) {
-    throw new Error('Enter a valid Indian vehicle number for the E-Way Bill extension.')
+  const validVehicleNo = /^(?:[A-Z]{2}\d{1,3}[A-Z]{0,3}\d{3,4}|[A-Z]{3}\d{4}|DF[A-Z0-9]{6}|(?:TM|BP|NP)[A-Z0-9]{5,13})$/.test(vehicleNo)
+  if (normalizedMode === TRANSPORT_MODE.ROAD && !vehicleNo) {
+    throw new Error('A vehicle number is required when road transport is selected.')
+  }
+  if (vehicleNo && !validVehicleNo) {
+    throw new Error('Enter a valid vehicle number in a format accepted by the E-Way Bill system.')
   }
   const fromPlace = String(details.fromPlace || '').trim()
   if (!fromPlace || fromPlace.length > 50) throw new Error('Current location is required and must not exceed 50 characters.')
@@ -525,7 +529,7 @@ export function buildEwbExtensionPayload(ewbNo: string, details: EwbExtensionDet
 
   return {
     ewbNo: Number(ewbNo),
-    vehicleNo,
+    ...(vehicleNo ? { vehicleNo } : {}),
     fromPlace,
     fromState,
     fromPincode: Number(fromPincode),
