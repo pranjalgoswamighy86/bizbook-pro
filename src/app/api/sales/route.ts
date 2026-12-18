@@ -236,7 +236,7 @@ export async function POST(req: NextRequest) {
 
       // ---- SECURITY PATCH v1: include warnings in response ----
       // v4.155: Auto Excel backup after every sale create
-      triggerAutoBackup(tenantId, 'sale:create')
+      triggerAutoBackup(access.tenantId, 'sale:create')
       return NextResponse.json({ sale, warnings })
       // --------------------------------------------------------
     }
@@ -728,7 +728,7 @@ export async function POST(req: NextRequest) {
       }, { isolationLevel: 'Serializable' })
 
       // v4.155: Auto Excel backup after every sale update
-      triggerAutoBackup(tenantId, 'sale:update')
+      triggerAutoBackup(access.tenantId, 'sale:update')
       return NextResponse.json({ sale })
     }
 
@@ -867,7 +867,7 @@ export async function POST(req: NextRequest) {
       })
 
       // v4.155: Auto Excel backup after sale delete
-      triggerAutoBackup(tenantId, 'sale:delete')
+      triggerAutoBackup(access.tenantId, 'sale:delete')
       return NextResponse.json({ success: true })
     }
 
@@ -925,7 +925,7 @@ export async function POST(req: NextRequest) {
         })
       })
 
-      triggerAutoBackup(tenantId, 'sale:confirm')
+      triggerAutoBackup(access.tenantId, 'sale:confirm')
       return NextResponse.json({ success: true, message: 'Sale confirmed' })
     }
 
