@@ -78,6 +78,31 @@ The GSTN master-code list identifies **Transportation Mode code 6** for Metro Ra
 - GSTN E-Way Bill API Developer Portal, Master Codes List (Transportation Mode code 6): https://docs.ewaybillgst.gov.in/apidocs/master-codes-list.html
 - GSTN E-Way Bill API Developer Portal, Release Notes (21 November 2026): https://docs.ewaybillgst.gov.in/apidocs/release-notes.html
 
+## E-Way Bill transport master and payload formats
+
+The current GSTN E-Way Bill master list defines these numeric transportation-mode values:
+
+| Code | Mode |
+|---:|---|
+| 1 | Road |
+| 2 | Rail |
+| 3 | Air |
+| 4 | Ship |
+| 5 | In transit |
+| 6 | Metro Rail |
+
+Do not substitute UI labels or legacy non-numeric values for these API codes. Metro Rail production API availability remains provider/endpoint-dependent as described above.
+
+For E-Way Bill API payloads:
+- Transport document dates must be serialized as DD/MM/YYYY, even if the user interface captures an ISO YYYY-MM-DD date.
+- Transport document number is limited to 15 characters. Rail, Air, Ship and Metro Rail require the transport document number and date; Road uses the vehicle number and may omit the transport document.
+- In direct-generation payloads, totalValue is the aggregate taxable value of all item lines; totInvValue is the final invoice value including applicable taxes. Do not put the invoice total in both fields.
+- Validate these values on the server immediately before GSP/API submission; client-side checks are only usability aids.
+
+**Primary API references**
+- GSTN E-Way Bill API Master Codes List: https://docs.ewaybillgst.gov.in/apidocs/master-codes-list.html
+- GSTN E-Way Bill API, Generate E-Way Bill payload: https://docs.ewaybillgst.gov.in/apidocs/version1.03/generate-eway-bill.html
+
 ## Rules-engine design principles
 
 - Rules must be versioned by effective-from / effective-to dates and a traceable official source.
