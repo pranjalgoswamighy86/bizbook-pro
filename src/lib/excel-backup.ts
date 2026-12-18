@@ -113,7 +113,7 @@ async function safeTenantUpsert(
     }
     const sourceModel = sourceModelByType[String(candidate.sourceType || '').toUpperCase()]
     const sourceOk = sourceModel
-      ? await parentRecordBelongsToTenant(sourceModel, candidate.sourceId, tenantId)
+      ? await parentRecordBelongsToTenant(tx, sourceModel, candidate.sourceId, tenantId)
       : String(candidate.sourceType || '').toUpperCase() === 'MANUAL'
     if (!sourceOk) throw new Error('Journal entry source belongs to another business.')
   } else if (model === 'account' && candidate.parentId) {
