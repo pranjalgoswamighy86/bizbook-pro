@@ -43,14 +43,54 @@ const EWB_CANCEL = '/einvoice/api/v1/ewayapi/ewaybill/cancel'
 const EWB_EXTEND = '/einvoice/api/v1/ewayapi/ewaybill/extendvalidity'
 const EWB_UPDATE_VEHICLE = '/einvoice/api/v1/ewayapi/ewaybill/updatevehicle'
 
-// Mode of transport codes per NIC spec
+// Persist semantic transport modes; translate to NIC master codes only at the API boundary.
+// Legacy values remain readable so existing Sale.modeOfTransport records are not reinterpreted.
 export const TRANSPORT_MODE = {
-  ROAD: '2',
-  RAIL: 'R',
-  AIR: '1',
-  SHIP: 'S',
-  IN_TRANSIT: 'I',
+  ROAD: 'ROAD',
+  RAIL: 'RAIL',
+  AIR: 'AIR',
+  SHIP: 'SHIP',
+  IN_TRANSIT: 'IN_TRANSIT',
+  METRO_RAIL: 'METRO_RAIL',
 } as const
+
+const NIC_TRANSPORT_MODE_CODES: Record<string, string> = {
+  ROAD: '1',
+  RAIL: '2',
+  AIR: '3',
+  SHIP: '4',
+  IN_TRANSIT: '5',
+  METRO_RAIL: '6',
+}
+
+const LEGACY_TRANSPORT_MODE_CODES: Record<string, string> = {
+  '2': '1', // Previous Road
+  R: '2',   // Previous Rail
+  '1': '3', // Previous Air
+  S: '4',   // Previous Ship
+  I: '5',   // Previous in-transit
+}
+
+export function isSupportedTransportMode(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const normalized = value.trim().toUpperCase()
+  return Object.prototype.hasOwnProperty.call(NIC_TRANSPORT_MODE_CODES, normalized)
+    || Object.prototype.hasOwnProperty.call(LEGACY_TRANSPORT_MODE_CODES, normalized)
+}
+
+export function requiresTransportDocument(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const normalized = value.trim().toUpperCase()
+  return ['RAIL', 'AIR', 'SHIP', 'METRO_RAIL', 'R', '1', 'S'].includes(normalized)
+}
+
+export function toNicTransportMode(value?: string): string {
+  if (!value) return NIC_TRANSPORT_MODE_CODES.ROAD
+  const normalized = value.trim().toUpperCase()
+  return NIC_TRANSPORT_MODE_CODES[normalized]
+    || LEGACY_TRANSPORT_MODE_CODES[normalized]
+    || NIC_TRANSPORT_MODE_CODES.ROAD
+}
 
 // Supply type codes
 export const SUPPLY_TYPE = {
@@ -114,6 +154,15 @@ export async function generateEwbByIrn(
   transporter: TransporterDetails,
   config: TenantGspConfig | null
 ): Promise<EwbResult> {
+  if (config?.irpEnv === 'production' && transporter.modeOfTransport === TRANSPORT_MODE.METRO_RAIL) {
+    return {
+      success: false,
+      mode: 'MANUAL',
+      errorMessage: 'Metro Rail production API support is not confirmed for this GSP. Submit through the GST E-Way Bill portal.',
+      ewbPayload: buildEwbByIrnPayload(irn, transporter),
+    }
+  }
+
   if (!config || !isIrpConfigured(config)) {
     return {
       success: false,
@@ -215,6 +264,15 @@ export async function generateEwbDirect(
   transporter: TransporterDetails,
   config: TenantGspConfig | null
 ): Promise<EwbResult> {
+  if (config?.irpEnv === 'production' && transporter.modeOfTransport === TRANSPORT_MODE.METRO_RAIL) {
+    return {
+      success: false,
+      mode: 'MANUAL',
+      errorMessage: 'Metro Rail production API support is not confirmed for this GSP. Submit through the GST E-Way Bill portal.',
+      ewbPayload: buildEwbDirectPayload(saleData, transporter),
+    }
+  }
+
   if (!config || !isIrpConfigured(config)) {
     return {
       success: false,
@@ -379,7 +437,7 @@ export async function extendEwb(
       body: JSON.stringify({
         ewbNo,
         vehicleNo: transporter.vehicleNo,
-        transMode: transporter.modeOfTransport || TRANSPORT_MODE.ROAD,
+        transMode: toNicTransportMode(transporter.modeOfTransport),
         fromPlace: transporter.fromPlace || 'Location',
         fromState: transporter.fromState,
         remainingDistance: String(transporter.distanceKm || 0),
@@ -431,21 +489,37 @@ export async function extendEwb(
 // Internal: Payload builders
 // ============================================================
 
+// GSTN/NIC E-Way Bill APIs require transport document dates as DD/MM/YYYY.
+// Browser date inputs and the API accept ISO YYYY-MM-DD; legacy portal-format
+// values are retained unchanged.
+export function formatEwbTransportDocumentDate(value: string | null | undefined): string {
+  const date = String(value || '').trim()
+  if (!date) return ''
+  const digits = (part: string) => part.length > 0 && [...part].every(char => char >= '0' && char <= '9')
+  if (date.length === 10 && date[4] === '-' && date[7] === '-' &&
+      digits(date.slice(0, 4)) && digits(date.slice(5, 7)) && digits(date.slice(8, 10))) {
+    return `${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`
+  }
+  if (date.length === 10 && date[2] === '/' && date[5] === '/' &&
+      digits(date.slice(0, 2)) && digits(date.slice(3, 5)) && digits(date.slice(6, 10))) return date
+  return date
+}
+
 function buildEwbByIrnPayload(irn: string, t: TransporterDetails): Record<string, unknown> {
   return {
     Irn: irn,
     Distance: String(t.distanceKm || 0),
-    TransMode: t.modeOfTransport || TRANSPORT_MODE.ROAD,
+    TransMode: toNicTransportMode(t.modeOfTransport),
     VehicleNo: (t.vehicleNo || '').replace(/\s+/g, '').toUpperCase(),
     TransDocNo: t.transDocNo || '',
-    TransDocDate: t.transDocDate || '',
+    TransDocDate: formatEwbTransportDocumentDate(t.transDocDate),
     // If transporter is registered (has GSTIN), assign to them
     // (they will generate the EWB themselves from their dashboard)
     TransId: t.transporterId || '',
   }
 }
 
-function buildEwbDirectPayload(
+export function buildEwbDirectPayload(
   sale: {
     invoiceNumber: string
     invoiceDate: string
@@ -511,20 +585,21 @@ function buildEwbDirectPayload(
     // Item details
     itemList,
     // Total values
-    totalValue: String(sale.totalAmount.toFixed(2)),
+    totalValue: String(sale.items.reduce((sum, item) => sum + item.taxableValue, 0).toFixed(2)),
+    totInvValue: String(sale.totalAmount.toFixed(2)),
     cgstValue: String((sale.cgstAmount || 0).toFixed(2)),
     sgstValue: String((sale.sgstAmount || 0).toFixed(2)),
     igstValue: String((sale.igstAmount || 0).toFixed(2)),
     cessValue: String((sale.cessAmount || 0).toFixed(2)),
     nonTaxableValue: '0',
     // Transporter (Part B)
-    transMode: t.modeOfTransport || TRANSPORT_MODE.ROAD,
+    transMode: toNicTransportMode(t.modeOfTransport),
     vehicleNo: (t.vehicleNo || '').replace(/\s+/g, '').toUpperCase(),
     transDistance: String(t.distanceKm || 0),
     transporterName: t.transporterName || '',
     transporterId: t.transporterId || '',
     transDocNo: t.transDocNo || '',
-    transDocDate: t.transDocDate || '',
+    transDocDate: formatEwbTransportDocumentDate(t.transDocDate),
   }
 }
 

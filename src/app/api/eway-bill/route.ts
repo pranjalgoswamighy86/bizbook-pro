@@ -20,6 +20,8 @@ import {
   isValidEwbNo,
   calculateEwbValidityDays,
   TRANSPORT_MODE,
+  isSupportedTransportMode,
+  requiresTransportDocument,
   TransporterDetails,
 } from '@/lib/ewb-integration'
 import { getEffectiveGspConfig } from '@/lib/gsp-credentials'
@@ -152,8 +154,27 @@ export async function POST(req: NextRequest) {
       }
       transporter.distanceKm = transportDistanceKm
 
-      if (!Object.values(TRANSPORT_MODE).includes(transporter.modeOfTransport as any)) {
+      if (!isSupportedTransportMode(transporter.modeOfTransport)) {
         return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
+      }
+
+      const transportDocumentRequired = requiresTransportDocument(transporter.modeOfTransport)
+      const transportDocumentNumber = String(transporter.transDocNo || '').trim()
+      const transportDocumentDate = String(transporter.transDocDate || '').trim()
+      if (transportDocumentRequired && (!transportDocumentNumber || !transportDocumentDate)) {
+        return NextResponse.json({ error: 'Transport document number and date are required for rail, air, ship, and metro rail.' }, { status: 400 })
+      }
+      if (transportDocumentNumber.length > 15) {
+        return NextResponse.json({ error: 'Transport document number must not exceed 15 characters.' }, { status: 400 })
+      }
+      if (!!transportDocumentNumber !== !!transportDocumentDate) {
+        return NextResponse.json({ error: 'Provide both the transport document number and date, or leave both blank.' }, { status: 400 })
+      }
+      if (transportDocumentDate) {
+        const parsedDocumentDate = new Date(`${transportDocumentDate}T00:00:00.000Z`)
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(transportDocumentDate) || Number.isNaN(parsedDocumentDate.getTime()) || parsedDocumentDate.toISOString().slice(0, 10) !== transportDocumentDate) {
+          return NextResponse.json({ error: 'Transport document date must be a valid YYYY-MM-DD date.' }, { status: 400 })
+        }
       }
 
       if (transporter.vehicleNo && !/^[A-Z]{2}\d{1,2}[A-Z]{1,2}\d{3,4}$/.test(transporter.vehicleNo.replace(/\s+/g, '').toUpperCase())) {
@@ -166,9 +187,10 @@ export async function POST(req: NextRequest) {
       // not whether a user may voluntarily generate one for a lower-value
       // consignment. This action is an explicit user request, so do not block it.
 
+      const gspConfig = await getEffectiveGspConfig(tenantId)
       // If the sale has an IRN, generate Part-B-only payload (by IRN)
       if (sale.einvoiceIrn && sale.einvoiceStatus === 'GENERATED') {
-        const result = await generateEwbByIrn(sale.einvoiceIrn, transporter, await getEffectiveGspConfig(tenantId))
+        const result = await generateEwbByIrn(sale.einvoiceIrn, transporter, gspConfig)
         if (result.mode === 'MANUAL') {
           await db.sale.update({
             where: { id: saleId, tenantId, isDeleted: false },
@@ -300,7 +322,7 @@ export async function POST(req: NextRequest) {
         items: itemDetails,
       }
 
-      const result = await generateEwbDirect(saleData, transporter, await getEffectiveGspConfig(tenantId))
+      const result = await generateEwbDirect(saleData, transporter, gspConfig)
 
       if (result.mode === 'MANUAL') {
         await db.sale.update({
@@ -382,6 +404,10 @@ export async function POST(req: NextRequest) {
       const sale = await db.sale.findFirst({ where: { id: saleId, tenantId, isDeleted: false } })
       if (!sale) {
         return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
+      }
+
+      if (modeOfTransport != null && !isSupportedTransportMode(modeOfTransport)) {
+        return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
       }
 
       if (typeof ewbNo !== 'string' || !isValidEwbNo(ewbNo)) {
@@ -553,9 +579,13 @@ export async function POST(req: NextRequest) {
         }, { status: 400 })
       }
 
+      const selectedMode = modeOfTransport || TRANSPORT_MODE.ROAD
+      if (!isSupportedTransportMode(selectedMode)) {
+        return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
+      }
       const transporter: TransporterDetails = {
         vehicleNo: String(vehicleNo).replace(/\s+/g, '').toUpperCase(),
-        modeOfTransport: modeOfTransport || TRANSPORT_MODE.ROAD,
+        modeOfTransport: selectedMode,
         distanceKm: Number(distanceKm) || 0,
         fromPlace,
         fromState,
