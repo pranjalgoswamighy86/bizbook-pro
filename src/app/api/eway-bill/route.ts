@@ -176,7 +176,7 @@ export async function POST(req: NextRequest) {
       }
       if (transportDocumentDate) {
         const parsedDocumentDate = new Date(`${transportDocumentDate}T00:00:00.000Z`)
-        if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(transportDocumentDate) || Number.isNaN(parsedDocumentDate.getTime()) || parsedDocumentDate.toISOString().slice(0, 10) !== transportDocumentDate) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(transportDocumentDate) || Number.isNaN(parsedDocumentDate.getTime()) || parsedDocumentDate.toISOString().slice(0, 10) !== transportDocumentDate) {
           return NextResponse.json({ error: 'Transport document date must be a valid YYYY-MM-DD date.' }, { status: 400 })
         }
       }
