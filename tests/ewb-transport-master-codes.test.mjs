@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { TRANSPORT_MODE, formatEwbTransportDocumentDate } from '../.test-build/ewb-integration.js'
+import { TRANSPORT_MODE, formatEwbTransportDocumentDate, buildEwbDirectPayload } from '../.test-build/ewb-integration.js'
 
 test('E-Way Bill transport modes match the current GSTN master codes', () => {
   assert.deepEqual(TRANSPORT_MODE, {
@@ -19,6 +19,21 @@ test('E-Way Bill transport document dates are serialized in NIC DD/MM/YYYY forma
   assert.equal(formatEwbTransportDocumentDate('18/12/2026'), '18/12/2026')
   assert.equal(formatEwbTransportDocumentDate(''), '')
   assert.equal(formatEwbTransportDocumentDate(null), '')
+})
+
+test('direct E-Way Bill payload separates taxable value from invoice value', () => {
+  const payload = buildEwbDirectPayload({
+    invoiceNumber: 'INV-001',
+    invoiceDate: '18/12/2026',
+    partyName: 'Customer',
+    totalAmount: 1180,
+    supplierGstin: '18ABCDE1234F1Z5',
+    supplierName: 'Supplier',
+    supplierStateCode: '18',
+    items: [{ hsnCode: '12345678', name: 'Item', quantity: 1, unit: 'PCS', taxableValue: 1000, gstRate: 18 }],
+  }, { modeOfTransport: TRANSPORT_MODE.ROAD, distanceKm: 20 })
+  assert.equal(payload.totalValue, '1000.00')
+  assert.equal(payload.totInvValue, '1180.00')
 })
 
 test('sale UI exposes the official numeric transport mode values', () => {
