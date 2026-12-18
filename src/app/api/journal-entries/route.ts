@@ -309,7 +309,9 @@ export async function POST(req: NextRequest) {
         code: 'JOURNAL_REVERSAL_CONFLICT',
       }, { status: 409 })
     }
-    const message = error instanceof Error ? error.message : 'Internal server error'
-    return NextResponse.json({ error: message }, { status: 500 })
+    return NextResponse.json({
+      error: 'The journal entry request could not be completed. Please retry.',
+      code: 'JOURNAL_ENTRY_REQUEST_FAILED',
+    }, { status: 500 })
   }
 }
