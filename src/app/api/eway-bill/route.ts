@@ -21,6 +21,7 @@ import {
   calculateEwbValidityDays,
   TRANSPORT_MODE,
   isSupportedTransportMode,
+  requiresTransportDocument,
   TransporterDetails,
 } from '@/lib/ewb-integration'
 import { getEffectiveGspConfig } from '@/lib/gsp-credentials'
@@ -157,15 +158,10 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
       }
 
-      const requiresTransportDocument = [
-        TRANSPORT_MODE.RAIL,
-        TRANSPORT_MODE.AIR,
-        TRANSPORT_MODE.SHIP,
-        TRANSPORT_MODE.METRO_RAIL,
-      ].includes(transporter.modeOfTransport as any)
+      const transportDocumentRequired = requiresTransportDocument(transporter.modeOfTransport)
       const transportDocumentNumber = String(transporter.transDocNo || '').trim()
       const transportDocumentDate = String(transporter.transDocDate || '').trim()
-      if (requiresTransportDocument && (!transportDocumentNumber || !transportDocumentDate)) {
+      if (transportDocumentRequired && (!transportDocumentNumber || !transportDocumentDate)) {
         return NextResponse.json({ error: 'Transport document number and date are required for rail, air, ship, and metro rail.' }, { status: 400 })
       }
       if (transportDocumentNumber.length > 15) {
