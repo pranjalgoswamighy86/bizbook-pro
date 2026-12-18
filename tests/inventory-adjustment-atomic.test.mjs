@@ -23,8 +23,23 @@ test('stock adjustment rejects invalid quantities and handles concurrency confli
   assert.ok(block.includes('status: 409'))
 })
 
+test('stock adjustment posts a balanced tenant-owned journal entry atomically', () => {
+  assert.ok(block.includes("type === 'in' ? 'Revenue' : 'Expense'"))
+  assert.ok(block.includes("sourceType: 'INVENTORY_ADJUSTMENT'"))
+  assert.ok(block.includes('assertJEBalance(journalLines'))
+  assert.ok(block.includes('await tx.journalEntry.create'))
+  assert.ok(block.includes('offsetAccountId'))
+  assert.ok(block.includes('reason.trim()'))
+  assert.ok(block.includes('adjustmentValue'))
+})
+
+test('stock adjustment rejects a ledger account outside the tenant or wrong account type', () => {
+  assert.ok(block.includes('tenantId: access.tenantId, isActive: true, type: expectedOffsetType'))
+  assert.ok(block.includes('INVENTORY_ADJUSTMENT_ACCOUNT_INVALID'))
+})
+
 test('stock value and audit log update in the same transaction', () => {
-  assert.ok(block.includes('updatedStock.currentStock * updatedStock.purchasePrice'))
+  assert.ok(block.includes('roundTo2(updatedStock.currentStock * updatedStock.purchasePrice)'))
   assert.ok(block.includes('await tx.auditLog.create'))
   assert.ok(!block.includes('writeAuditLog('))
 })
