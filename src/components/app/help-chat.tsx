@@ -35,7 +35,7 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'ai',
-      content: 'Hi! I\'m your BizBook Pro AI assistant. I can help with registration, OTP, payments, plans, GST, inventory, invoices, and more. How can I help you today?',
+      content: 'Hi! I\'m PranBhai, your BizBook Pro AI assistant. I can help with registration, OTP, payments, plans, GST, inventory, invoices, and more. How can I help you today?',
       timestamp: new Date().toISOString(),
     },
   ])
@@ -110,7 +110,7 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
       if (!res.body) throw new Error('Streaming response is unavailable. Please retry.')
       setInput('')
       const assistantTimestamp = new Date().toISOString()
-      setMessages(prev => [...prev, { role: 'ai', content: '', timestamp: assistantTimestamp, provider: 'Local LLM' }])
+      setMessages(prev => [...prev, { role: 'ai', content: '', timestamp: assistantTimestamp, provider: 'PranBhai' }])
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       let pending = '', streamed = '', metadata: any = null, fallback = false
@@ -160,7 +160,7 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
       if (pending.trim()) consumeEvent(pending)
       if (!metadata) throw new Error('The response ended before the support ticket was confirmed.')
       flushStreamedMessage()
-      setMessages(prev => prev.map(msg => msg.timestamp === assistantTimestamp ? { ...msg, provider: fallback ? 'Support fallback' : metadata.provider || 'Local LLM' } : msg))
+      setMessages(prev => prev.map(msg => msg.timestamp === assistantTimestamp ? { ...msg, provider: fallback ? 'Support fallback' : metadata.provider || 'PranBhai' } : msg))
       if (metadata.needsHumanSupport) {
         toast({ title: 'Forwarded to support team', description: 'Your message has been flagged for a team member to review.', duration: 5000 })
       }
@@ -205,7 +205,7 @@ export function HelpChatTab({ tenantId }: { tenantId?: string }) {
                 <div className="flex items-center justify-between gap-1 mb-1 text-[10px] sm:text-xs text-emerald-600 font-semibold">
                   <div className="flex items-center gap-1">
                     <Sparkles className="h-3 w-3" />
-                    AI Assistant
+                    PranBhai
                   </div>
                   {msg.provider && msg.provider !== 'none' && (
                     <span className="text-[9px] px-1.5 py-0.5 bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300 rounded font-mono">
