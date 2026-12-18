@@ -30,9 +30,9 @@ const DIRECT_TENANT_MODELS = new Set([
   'creditor', 'journalEntry', 'batch', 'priceList', 'staffAttendance',
 ])
 
-async function parentRecordBelongsToTenant(model: string, id: unknown, tenantId: string): Promise<boolean> {
+async function parentRecordBelongsToTenant(client: any, model: string, id: unknown, tenantId: string): Promise<boolean> {
   if (typeof id !== 'string' || !id) return false
-  const parent = await (rawDb as any)[model].findUnique({
+  const parent = await client[model].findUnique({
     where: { id },
     select: { id: true, tenantId: true },
   })
@@ -45,11 +45,12 @@ async function parentRecordBelongsToTenant(model: string, id: unknown, tenantId:
  * and every referenced parent record must belong to the same tenant.
  */
 async function safeTenantUpsert(
+  tx: any,
   model: string,
   tenantId: string,
   args: TenantUpsertArgs
 ): Promise<any> {
-  const delegate = (rawDb as any)[model]
+  const delegate = tx[model]
   if (!delegate?.findUnique) throw new Error(`Unsupported backup model: ${model}`)
 
   const existing = await delegate.findUnique({ where: args.where })
@@ -65,42 +66,42 @@ async function safeTenantUpsert(
 
   if (model === 'productIngredient') {
     const [productOk, inventoryOk] = await Promise.all([
-      parentRecordBelongsToTenant('product', candidate.productId, tenantId),
-      parentRecordBelongsToTenant('inventoryItem', candidate.inventoryItemId, tenantId),
+      parentRecordBelongsToTenant(tx, 'product', candidate.productId, tenantId),
+      parentRecordBelongsToTenant(tx, 'inventoryItem', candidate.inventoryItemId, tenantId),
     ])
     if (!productOk || !inventoryOk) throw new Error('Product ingredient references another business.')
   } else if (model === 'journalEntryLine') {
     const [entryOk, accountOk] = await Promise.all([
-      parentRecordBelongsToTenant('journalEntry', candidate.entryId, tenantId),
-      parentRecordBelongsToTenant('account', candidate.accountId, tenantId),
+      parentRecordBelongsToTenant(tx, 'journalEntry', candidate.entryId, tenantId),
+      parentRecordBelongsToTenant(tx, 'account', candidate.accountId, tenantId),
     ])
     if (!entryOk || !accountOk) throw new Error('Journal line references another business.')
   } else if (model === 'priceListItem') {
     const [priceListOk, inventoryOk] = await Promise.all([
-      parentRecordBelongsToTenant('priceList', candidate.priceListId, tenantId),
-      parentRecordBelongsToTenant('inventoryItem', candidate.inventoryItemId, tenantId),
+      parentRecordBelongsToTenant(tx, 'priceList', candidate.priceListId, tenantId),
+      parentRecordBelongsToTenant(tx, 'inventoryItem', candidate.inventoryItemId, tenantId),
     ])
     if (!priceListOk || !inventoryOk) throw new Error('Price-list item references another business.')
   } else if (model === 'batch') {
-    const inventoryOk = await parentRecordBelongsToTenant('inventoryItem', candidate.inventoryItemId, tenantId)
+    const inventoryOk = await parentRecordBelongsToTenant(tx, 'inventoryItem', candidate.inventoryItemId, tenantId)
     if (!inventoryOk) throw new Error('Batch references inventory from another business.')
   } else if (model === 'staffAttendance') {
-    const staffOk = await parentRecordBelongsToTenant('staff', candidate.staffId, tenantId)
+    const staffOk = await parentRecordBelongsToTenant(tx, 'staff', candidate.staffId, tenantId)
     if (!staffOk) throw new Error('Attendance record references staff from another business.')
   } else if (model === 'salaryPayment') {
     const [staffOk, creditorOk, accrualOk, disbursementOk] = await Promise.all([
-      parentRecordBelongsToTenant('staff', candidate.staffId, tenantId),
-      candidate.creditorId ? parentRecordBelongsToTenant('creditor', candidate.creditorId, tenantId) : Promise.resolve(true),
-      candidate.accrualJEId ? parentRecordBelongsToTenant('journalEntry', candidate.accrualJEId, tenantId) : Promise.resolve(true),
-      candidate.disbursementJEId ? parentRecordBelongsToTenant('journalEntry', candidate.disbursementJEId, tenantId) : Promise.resolve(true),
+      parentRecordBelongsToTenant(tx, 'staff', candidate.staffId, tenantId),
+      candidate.creditorId ? parentRecordBelongsToTenant(tx, 'creditor', candidate.creditorId, tenantId) : Promise.resolve(true),
+      candidate.accrualJEId ? parentRecordBelongsToTenant(tx, 'journalEntry', candidate.accrualJEId, tenantId) : Promise.resolve(true),
+      candidate.disbursementJEId ? parentRecordBelongsToTenant(tx, 'journalEntry', candidate.disbursementJEId, tenantId) : Promise.resolve(true),
     ])
     if (!staffOk || !creditorOk || !accrualOk || !disbursementOk) {
       throw new Error('Salary payment references records from another business.')
     }
   } else if (model === 'bankTransaction') {
     const [saleOk, purchaseOk] = await Promise.all([
-      candidate.matchedSaleId ? parentRecordBelongsToTenant('sale', candidate.matchedSaleId, tenantId) : Promise.resolve(true),
-      candidate.matchedPurchaseId ? parentRecordBelongsToTenant('purchase', candidate.matchedPurchaseId, tenantId) : Promise.resolve(true),
+      candidate.matchedSaleId ? parentRecordBelongsToTenant(tx, 'sale', candidate.matchedSaleId, tenantId) : Promise.resolve(true),
+      candidate.matchedPurchaseId ? parentRecordBelongsToTenant(tx, 'purchase', candidate.matchedPurchaseId, tenantId) : Promise.resolve(true),
     ])
     if (!saleOk || !purchaseOk) throw new Error('Bank transaction matches a record from another business.')
   } else if (model === 'journalEntry' && candidate.sourceId) {
@@ -117,13 +118,13 @@ async function safeTenantUpsert(
       : String(candidate.sourceType || '').toUpperCase() === 'MANUAL'
     if (!sourceOk) throw new Error('Journal entry source belongs to another business.')
   } else if (model === 'account' && candidate.parentId) {
-    const parentAccountOk = await parentRecordBelongsToTenant('account', candidate.parentId, tenantId)
+    const parentAccountOk = await parentRecordBelongsToTenant(tx, 'account', candidate.parentId, tenantId)
     if (!parentAccountOk) throw new Error('Account references a parent account from another business.')
   } else if (!DIRECT_TENANT_MODELS.has(model) && !['productIngredient', 'journalEntryLine', 'priceListItem'].includes(model)) {
     throw new Error(`Backup import is not enabled for model: ${model}`)
   }
 
-  return (db as any)[model].upsert(args)
+  return tx[model].upsert(args)
 }
 
 
@@ -670,828 +671,839 @@ export async function restoreFromExcelData(
     'Attendance',
   ]
 
-  for (const sheetName of restoreOrder) {
-    const rows = excelData[sheetName]
-    if (!rows || rows.length === 0) continue
-
-    let sheetCount = 0
-
-    try {
-      switch (sheetName) {
-        case 'Parties':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('party', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  name: String(row.name || 'Unknown'),
-                  type: String(row.type || 'BOTH'),
-                  phone: strOrNull(row.phone),
-                  email: strOrNull(row.email),
-                  address: strOrNull(row.address),
-                  gstNumber: strOrNull(row.gstNumber),
-                  panNumber: strOrNull(row.panNumber),
-                  openingBalance: num(row.openingBalance),
-                  currentBalance: num(row.currentBalance),
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  name: String(row.name || 'Unknown'),
-                  type: String(row.type || 'BOTH'),
-                  phone: strOrNull(row.phone),
-                  email: strOrNull(row.email),
-                  address: strOrNull(row.address),
-                  gstNumber: strOrNull(row.gstNumber),
-                  panNumber: strOrNull(row.panNumber),
-                  openingBalance: num(row.openingBalance),
-                  currentBalance: num(row.currentBalance),
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Party "${row.name}": ${e.message}`)
+  try {
+    await db.$transaction(async (tx: any) => {
+    for (const sheetName of restoreOrder) {
+      const rows = excelData[sheetName]
+      if (!rows || rows.length === 0) continue
+  
+      let sheetCount = 0
+  
+      try {
+        switch (sheetName) {
+          case 'Parties':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'party', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    name: String(row.name || 'Unknown'),
+                    type: String(row.type || 'BOTH'),
+                    phone: strOrNull(row.phone),
+                    email: strOrNull(row.email),
+                    address: strOrNull(row.address),
+                    gstNumber: strOrNull(row.gstNumber),
+                    panNumber: strOrNull(row.panNumber),
+                    openingBalance: num(row.openingBalance),
+                    currentBalance: num(row.currentBalance),
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    name: String(row.name || 'Unknown'),
+                    type: String(row.type || 'BOTH'),
+                    phone: strOrNull(row.phone),
+                    email: strOrNull(row.email),
+                    address: strOrNull(row.address),
+                    gstNumber: strOrNull(row.gstNumber),
+                    panNumber: strOrNull(row.panNumber),
+                    openingBalance: num(row.openingBalance),
+                    currentBalance: num(row.currentBalance),
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Party "${row.name}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Inventory':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('inventoryItem', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  name: String(row.name || 'Unknown'),
-                  sku: strOrNull(row.sku),
-                  barcode: strOrNull(row.barcode),
-                  hsnCode: strOrNull(row.hsnCode),
-                  unit: String(row.unit || 'PCS'),
-                  category: strOrNull(row.category),
-                  brand: strOrNull(row.brand),
-                  itemType: String(row.itemType || 'RAW_MATERIAL'),
-                  purchasePrice: num(row.purchasePrice),
-                  salePrice: num(row.salePrice),
-                  mrp: num(row.mrp),
-                  openingStock: num(row.openingStock),
-                  currentStock: num(row.currentStock),
-                  minStock: num(row.minStock),
-                  gstRate: num(row.gstRate),
-                  value: num(row.value),
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  name: String(row.name || 'Unknown'),
-                  sku: strOrNull(row.sku),
-                  barcode: strOrNull(row.barcode),
-                  hsnCode: strOrNull(row.hsnCode),
-                  unit: String(row.unit || 'PCS'),
-                  category: strOrNull(row.category),
-                  brand: strOrNull(row.brand),
-                  itemType: String(row.itemType || 'RAW_MATERIAL'),
-                  purchasePrice: num(row.purchasePrice),
-                  salePrice: num(row.salePrice),
-                  mrp: num(row.mrp),
-                  openingStock: num(row.openingStock),
-                  currentStock: num(row.currentStock),
-                  minStock: num(row.minStock),
-                  gstRate: num(row.gstRate),
-                  value: num(row.value),
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Inventory "${row.name}": ${e.message}`)
+            break
+  
+          case 'Inventory':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'inventoryItem', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    name: String(row.name || 'Unknown'),
+                    sku: strOrNull(row.sku),
+                    barcode: strOrNull(row.barcode),
+                    hsnCode: strOrNull(row.hsnCode),
+                    unit: String(row.unit || 'PCS'),
+                    category: strOrNull(row.category),
+                    brand: strOrNull(row.brand),
+                    itemType: String(row.itemType || 'RAW_MATERIAL'),
+                    purchasePrice: num(row.purchasePrice),
+                    salePrice: num(row.salePrice),
+                    mrp: num(row.mrp),
+                    openingStock: num(row.openingStock),
+                    currentStock: num(row.currentStock),
+                    minStock: num(row.minStock),
+                    gstRate: num(row.gstRate),
+                    value: num(row.value),
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    name: String(row.name || 'Unknown'),
+                    sku: strOrNull(row.sku),
+                    barcode: strOrNull(row.barcode),
+                    hsnCode: strOrNull(row.hsnCode),
+                    unit: String(row.unit || 'PCS'),
+                    category: strOrNull(row.category),
+                    brand: strOrNull(row.brand),
+                    itemType: String(row.itemType || 'RAW_MATERIAL'),
+                    purchasePrice: num(row.purchasePrice),
+                    salePrice: num(row.salePrice),
+                    mrp: num(row.mrp),
+                    openingStock: num(row.openingStock),
+                    currentStock: num(row.currentStock),
+                    minStock: num(row.minStock),
+                    gstRate: num(row.gstRate),
+                    value: num(row.value),
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Inventory "${row.name}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Products':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('product', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  name: String(row.name || 'Unknown'),
-                  description: strOrNull(row.description),
-                  sku: strOrNull(row.sku),
-                  category: strOrNull(row.category),
-                  salePrice: num(row.salePrice),
-                  gstRate: num(row.gstRate),
-                  isActive: row.isActive !== 'No',
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  name: String(row.name || 'Unknown'),
-                  description: strOrNull(row.description),
-                  sku: strOrNull(row.sku),
-                  category: strOrNull(row.category),
-                  salePrice: num(row.salePrice),
-                  gstRate: num(row.gstRate),
-                  isActive: row.isActive !== 'No',
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Product "${row.name}": ${e.message}`)
+            break
+  
+          case 'Products':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'product', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    name: String(row.name || 'Unknown'),
+                    description: strOrNull(row.description),
+                    sku: strOrNull(row.sku),
+                    category: strOrNull(row.category),
+                    salePrice: num(row.salePrice),
+                    gstRate: num(row.gstRate),
+                    isActive: row.isActive !== 'No',
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    name: String(row.name || 'Unknown'),
+                    description: strOrNull(row.description),
+                    sku: strOrNull(row.sku),
+                    category: strOrNull(row.category),
+                    salePrice: num(row.salePrice),
+                    gstRate: num(row.gstRate),
+                    isActive: row.isActive !== 'No',
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Product "${row.name}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'ProductIngredients':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('productIngredient', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  productId: String(row.productId || ''),
-                  inventoryItemId: String(row.inventoryItemId || ''),
-                  quantity: num(row.quantity),
-                  unit: String(row.unit || 'PCS'),
-                  notes: strOrNull(row.notes),
-                },
-                create: {
-                  id: String(row.id || ''),
-                  productId: String(row.productId || ''),
-                  inventoryItemId: String(row.inventoryItemId || ''),
-                  quantity: num(row.quantity),
-                  unit: String(row.unit || 'PCS'),
-                  notes: strOrNull(row.notes),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`ProductIngredient "${row.id}": ${e.message}`)
+            break
+  
+          case 'ProductIngredients':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'productIngredient', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    productId: String(row.productId || ''),
+                    inventoryItemId: String(row.inventoryItemId || ''),
+                    quantity: num(row.quantity),
+                    unit: String(row.unit || 'PCS'),
+                    notes: strOrNull(row.notes),
+                  },
+                  create: {
+                    id: String(row.id || ''),
+                    productId: String(row.productId || ''),
+                    inventoryItemId: String(row.inventoryItemId || ''),
+                    quantity: num(row.quantity),
+                    unit: String(row.unit || 'PCS'),
+                    notes: strOrNull(row.notes),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`ProductIngredient "${row.id}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Accounts':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('account', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  accountCode: String(row.accountCode || ''),
-                  name: String(row.name || ''),
-                  type: String(row.type || 'Asset'),
-                  description: strOrNull(row.description),
-                  isActive: row.isActive !== 'No',
-                  parentId: strOrNull(row.parentId),
-                },
-                create: {
-                  id: String(row.id),
-                  accountCode: String(row.accountCode || ''),
-                  name: String(row.name || ''),
-                  type: String(row.type || 'Asset'),
-                  description: strOrNull(row.description),
-                  isActive: row.isActive !== 'No',
-                  parentId: strOrNull(row.parentId),
-                  tenantId,
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Account "${row.name}": ${e.message}`)
+            break
+  
+          case 'Accounts':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'account', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    accountCode: String(row.accountCode || ''),
+                    name: String(row.name || ''),
+                    type: String(row.type || 'Asset'),
+                    description: strOrNull(row.description),
+                    isActive: row.isActive !== 'No',
+                    parentId: strOrNull(row.parentId),
+                  },
+                  create: {
+                    id: String(row.id),
+                    accountCode: String(row.accountCode || ''),
+                    name: String(row.name || ''),
+                    type: String(row.type || 'Asset'),
+                    description: strOrNull(row.description),
+                    isActive: row.isActive !== 'No',
+                    parentId: strOrNull(row.parentId),
+                    tenantId,
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Account "${row.name}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Staff':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('staff', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  name: String(row.name || 'Unknown'),
-                  phone: strOrNull(row.phone),
-                  email: strOrNull(row.email),
-                  role: strOrNull(row.role),
-                  department: strOrNull(row.department),
-                  salary: num(row.salary),
-                  joinDate: dateOrNull(row.joinDate),
-                  address: strOrNull(row.address),
-                  isActive: row.isActive !== 'No',
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  name: String(row.name || 'Unknown'),
-                  phone: strOrNull(row.phone),
-                  email: strOrNull(row.email),
-                  role: strOrNull(row.role),
-                  department: strOrNull(row.department),
-                  salary: num(row.salary),
-                  joinDate: dateOrNull(row.joinDate),
-                  address: strOrNull(row.address),
-                  isActive: row.isActive !== 'No',
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Staff "${row.name}": ${e.message}`)
+            break
+  
+          case 'Staff':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'staff', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    name: String(row.name || 'Unknown'),
+                    phone: strOrNull(row.phone),
+                    email: strOrNull(row.email),
+                    role: strOrNull(row.role),
+                    department: strOrNull(row.department),
+                    salary: num(row.salary),
+                    joinDate: dateOrNull(row.joinDate),
+                    address: strOrNull(row.address),
+                    isActive: row.isActive !== 'No',
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    name: String(row.name || 'Unknown'),
+                    phone: strOrNull(row.phone),
+                    email: strOrNull(row.email),
+                    role: strOrNull(row.role),
+                    department: strOrNull(row.department),
+                    salary: num(row.salary),
+                    joinDate: dateOrNull(row.joinDate),
+                    address: strOrNull(row.address),
+                    isActive: row.isActive !== 'No',
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Staff "${row.name}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Sales':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('sale', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  invoiceNumber: String(row.invoiceNumber || ''),
-                  date: dateOrNow(row.date),
-                  partyName: String(row.partyName || ''),
-                  partyAddress: strOrNull(row.partyAddress),
-                  partyGst: strOrNull(row.partyGst),
-                  items: typeof row.items === 'string' ? row.items : JSON.stringify(row.items || []),
-                  subtotal: num(row.subtotal),
-                  gstAmount: num(row.gstAmount),
-                  totalAmount: num(row.totalAmount),
-                  // v6.30.1: FIX — removed `invoiceType` (Sale schema has no such field; was silently
-                  // dropped by Prisma on restore). `invoiceStatus` already captures the
-                  // TAX_INVOICE/QUOTATION/CONFIRMED distinction. The Excel column is kept in the
-                  // header for backward compat with old backup files, but no longer written to DB.
-                  invoiceStatus: String(row.invoiceStatus || row.invoiceType || 'CONFIRMED'),
-                  paymentStatus: String(row.paymentStatus || 'PENDING'),
-                  amountReceived: num(row.amountReceived),
-                  amountPaid: num(row.amountPaid),
-                  notes: strOrNull(row.notes),
-                  einvoiceIrn: strOrNull(row.einvoiceIrn),
-                  einvoiceAckNo: strOrNull(row.einvoiceAckNo),
-                  einvoiceAckDate: strOrNull(row.einvoiceAckDate),
-                  einvoiceStatus: String(row.einvoiceStatus || 'PENDING'),
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  invoiceNumber: String(row.invoiceNumber || ''),
-                  date: dateOrNow(row.date),
-                  partyName: String(row.partyName || ''),
-                  partyAddress: strOrNull(row.partyAddress),
-                  partyGst: strOrNull(row.partyGst),
-                  items: typeof row.items === 'string' ? row.items : JSON.stringify(row.items || []),
-                  subtotal: num(row.subtotal),
-                  gstAmount: num(row.gstAmount),
-                  totalAmount: num(row.totalAmount),
-                  // v6.30.1: FIX — removed `invoiceType` (Sale schema has no such field; was silently
-                  // dropped by Prisma on restore). `invoiceStatus` already captures the
-                  // TAX_INVOICE/QUOTATION/CONFIRMED distinction. The Excel column is kept in the
-                  // header for backward compat with old backup files, but no longer written to DB.
-                  invoiceStatus: String(row.invoiceStatus || row.invoiceType || 'CONFIRMED'),
-                  paymentStatus: String(row.paymentStatus || 'PENDING'),
-                  amountReceived: num(row.amountReceived),
-                  amountPaid: num(row.amountPaid),
-                  notes: strOrNull(row.notes),
-                  einvoiceIrn: strOrNull(row.einvoiceIrn),
-                  einvoiceAckNo: strOrNull(row.einvoiceAckNo),
-                  einvoiceAckDate: strOrNull(row.einvoiceAckDate),
-                  einvoiceStatus: String(row.einvoiceStatus || 'PENDING'),
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Sale "${row.invoiceNumber}": ${e.message}`)
+            break
+  
+          case 'Sales':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'sale', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    invoiceNumber: String(row.invoiceNumber || ''),
+                    date: dateOrNow(row.date),
+                    partyName: String(row.partyName || ''),
+                    partyAddress: strOrNull(row.partyAddress),
+                    partyGst: strOrNull(row.partyGst),
+                    items: typeof row.items === 'string' ? row.items : JSON.stringify(row.items || []),
+                    subtotal: num(row.subtotal),
+                    gstAmount: num(row.gstAmount),
+                    totalAmount: num(row.totalAmount),
+                    // v6.30.1: FIX — removed `invoiceType` (Sale schema has no such field; was silently
+                    // dropped by Prisma on restore). `invoiceStatus` already captures the
+                    // TAX_INVOICE/QUOTATION/CONFIRMED distinction. The Excel column is kept in the
+                    // header for backward compat with old backup files, but no longer written to DB.
+                    invoiceStatus: String(row.invoiceStatus || row.invoiceType || 'CONFIRMED'),
+                    paymentStatus: String(row.paymentStatus || 'PENDING'),
+                    amountReceived: num(row.amountReceived),
+                    amountPaid: num(row.amountPaid),
+                    notes: strOrNull(row.notes),
+                    einvoiceIrn: strOrNull(row.einvoiceIrn),
+                    einvoiceAckNo: strOrNull(row.einvoiceAckNo),
+                    einvoiceAckDate: strOrNull(row.einvoiceAckDate),
+                    einvoiceStatus: String(row.einvoiceStatus || 'PENDING'),
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    invoiceNumber: String(row.invoiceNumber || ''),
+                    date: dateOrNow(row.date),
+                    partyName: String(row.partyName || ''),
+                    partyAddress: strOrNull(row.partyAddress),
+                    partyGst: strOrNull(row.partyGst),
+                    items: typeof row.items === 'string' ? row.items : JSON.stringify(row.items || []),
+                    subtotal: num(row.subtotal),
+                    gstAmount: num(row.gstAmount),
+                    totalAmount: num(row.totalAmount),
+                    // v6.30.1: FIX — removed `invoiceType` (Sale schema has no such field; was silently
+                    // dropped by Prisma on restore). `invoiceStatus` already captures the
+                    // TAX_INVOICE/QUOTATION/CONFIRMED distinction. The Excel column is kept in the
+                    // header for backward compat with old backup files, but no longer written to DB.
+                    invoiceStatus: String(row.invoiceStatus || row.invoiceType || 'CONFIRMED'),
+                    paymentStatus: String(row.paymentStatus || 'PENDING'),
+                    amountReceived: num(row.amountReceived),
+                    amountPaid: num(row.amountPaid),
+                    notes: strOrNull(row.notes),
+                    einvoiceIrn: strOrNull(row.einvoiceIrn),
+                    einvoiceAckNo: strOrNull(row.einvoiceAckNo),
+                    einvoiceAckDate: strOrNull(row.einvoiceAckDate),
+                    einvoiceStatus: String(row.einvoiceStatus || 'PENDING'),
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Sale "${row.invoiceNumber}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Purchases':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('purchase', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  invoiceNumber: String(row.invoiceNumber || ''),
-                  date: dateOrNow(row.date),
-                  partyName: String(row.partyName || ''),
-                  partyAddress: strOrNull(row.partyAddress),
-                  partyGst: strOrNull(row.partyGst),
-                  items: typeof row.items === 'string' ? row.items : JSON.stringify(row.items || []),
-                  subtotal: num(row.subtotal),
-                  gstAmount: num(row.gstAmount),
-                  totalAmount: num(row.totalAmount),
-                  paymentStatus: String(row.paymentStatus || 'UNPAID'),
-                  amountPaid: num(row.amountPaid),
-                  notes: strOrNull(row.notes),
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  invoiceNumber: String(row.invoiceNumber || ''),
-                  date: dateOrNow(row.date),
-                  partyName: String(row.partyName || ''),
-                  partyAddress: strOrNull(row.partyAddress),
-                  partyGst: strOrNull(row.partyGst),
-                  items: typeof row.items === 'string' ? row.items : JSON.stringify(row.items || []),
-                  subtotal: num(row.subtotal),
-                  gstAmount: num(row.gstAmount),
-                  totalAmount: num(row.totalAmount),
-                  paymentStatus: String(row.paymentStatus || 'UNPAID'),
-                  amountPaid: num(row.amountPaid),
-                  notes: strOrNull(row.notes),
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Purchase "${row.invoiceNumber}": ${e.message}`)
+            break
+  
+          case 'Purchases':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'purchase', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    invoiceNumber: String(row.invoiceNumber || ''),
+                    date: dateOrNow(row.date),
+                    partyName: String(row.partyName || ''),
+                    partyAddress: strOrNull(row.partyAddress),
+                    partyGst: strOrNull(row.partyGst),
+                    items: typeof row.items === 'string' ? row.items : JSON.stringify(row.items || []),
+                    subtotal: num(row.subtotal),
+                    gstAmount: num(row.gstAmount),
+                    totalAmount: num(row.totalAmount),
+                    paymentStatus: String(row.paymentStatus || 'UNPAID'),
+                    amountPaid: num(row.amountPaid),
+                    notes: strOrNull(row.notes),
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    invoiceNumber: String(row.invoiceNumber || ''),
+                    date: dateOrNow(row.date),
+                    partyName: String(row.partyName || ''),
+                    partyAddress: strOrNull(row.partyAddress),
+                    partyGst: strOrNull(row.partyGst),
+                    items: typeof row.items === 'string' ? row.items : JSON.stringify(row.items || []),
+                    subtotal: num(row.subtotal),
+                    gstAmount: num(row.gstAmount),
+                    totalAmount: num(row.totalAmount),
+                    paymentStatus: String(row.paymentStatus || 'UNPAID'),
+                    amountPaid: num(row.amountPaid),
+                    notes: strOrNull(row.notes),
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Purchase "${row.invoiceNumber}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Expenses':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('expense', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  date: dateOrNow(row.date),
-                  category: String(row.category || 'General'),
-                  description: String(row.description || ''),
-                  amount: num(row.amount),
-                  paymentMode: String(row.paymentMode || 'CASH'),
-                  reference: strOrNull(row.reference),
-                  notes: strOrNull(row.notes),
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  date: dateOrNow(row.date),
-                  category: String(row.category || 'General'),
-                  description: String(row.description || ''),
-                  amount: num(row.amount),
-                  paymentMode: String(row.paymentMode || 'CASH'),
-                  reference: strOrNull(row.reference),
-                  notes: strOrNull(row.notes),
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Expense "${row.description}": ${e.message}`)
+            break
+  
+          case 'Expenses':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'expense', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    date: dateOrNow(row.date),
+                    category: String(row.category || 'General'),
+                    description: String(row.description || ''),
+                    amount: num(row.amount),
+                    paymentMode: String(row.paymentMode || 'CASH'),
+                    reference: strOrNull(row.reference),
+                    notes: strOrNull(row.notes),
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    date: dateOrNow(row.date),
+                    category: String(row.category || 'General'),
+                    description: String(row.description || ''),
+                    amount: num(row.amount),
+                    paymentMode: String(row.paymentMode || 'CASH'),
+                    reference: strOrNull(row.reference),
+                    notes: strOrNull(row.notes),
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Expense "${row.description}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Payments':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('payment', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  date: dateOrNow(row.date),
-                  partyName: String(row.partyName || ''),
-                  amount: num(row.amount),
-                  paymentMode: String(row.paymentMode || 'CASH'),
-                  reference: strOrNull(row.reference),
-                  purpose: strOrNull(row.purpose),
-                  invoiceRef: strOrNull(row.invoiceRef),
-                  notes: strOrNull(row.notes),
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  date: dateOrNow(row.date),
-                  partyName: String(row.partyName || ''),
-                  amount: num(row.amount),
-                  paymentMode: String(row.paymentMode || 'CASH'),
-                  reference: strOrNull(row.reference),
-                  purpose: strOrNull(row.purpose),
-                  invoiceRef: strOrNull(row.invoiceRef),
-                  notes: strOrNull(row.notes),
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Payment "${row.partyName}": ${e.message}`)
+            break
+  
+          case 'Payments':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'payment', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    date: dateOrNow(row.date),
+                    partyName: String(row.partyName || ''),
+                    amount: num(row.amount),
+                    paymentMode: String(row.paymentMode || 'CASH'),
+                    reference: strOrNull(row.reference),
+                    purpose: strOrNull(row.purpose),
+                    invoiceRef: strOrNull(row.invoiceRef),
+                    notes: strOrNull(row.notes),
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    date: dateOrNow(row.date),
+                    partyName: String(row.partyName || ''),
+                    amount: num(row.amount),
+                    paymentMode: String(row.paymentMode || 'CASH'),
+                    reference: strOrNull(row.reference),
+                    purpose: strOrNull(row.purpose),
+                    invoiceRef: strOrNull(row.invoiceRef),
+                    notes: strOrNull(row.notes),
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Payment "${row.partyName}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Receipts':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('receipt', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  date: dateOrNow(row.date),
-                  partyName: String(row.partyName || ''),
-                  amount: num(row.amount),
-                  paymentMode: String(row.paymentMode || 'CASH'),
-                  reference: strOrNull(row.reference),
-                  purpose: strOrNull(row.purpose),
-                  invoiceRef: strOrNull(row.invoiceRef),
-                  notes: strOrNull(row.notes),
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  date: dateOrNow(row.date),
-                  partyName: String(row.partyName || ''),
-                  amount: num(row.amount),
-                  paymentMode: String(row.paymentMode || 'CASH'),
-                  reference: strOrNull(row.reference),
-                  purpose: strOrNull(row.purpose),
-                  invoiceRef: strOrNull(row.invoiceRef),
-                  notes: strOrNull(row.notes),
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Receipt "${row.partyName}": ${e.message}`)
+            break
+  
+          case 'Receipts':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'receipt', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    date: dateOrNow(row.date),
+                    partyName: String(row.partyName || ''),
+                    amount: num(row.amount),
+                    paymentMode: String(row.paymentMode || 'CASH'),
+                    reference: strOrNull(row.reference),
+                    purpose: strOrNull(row.purpose),
+                    invoiceRef: strOrNull(row.invoiceRef),
+                    notes: strOrNull(row.notes),
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    date: dateOrNow(row.date),
+                    partyName: String(row.partyName || ''),
+                    amount: num(row.amount),
+                    paymentMode: String(row.paymentMode || 'CASH'),
+                    reference: strOrNull(row.reference),
+                    purpose: strOrNull(row.purpose),
+                    invoiceRef: strOrNull(row.invoiceRef),
+                    notes: strOrNull(row.notes),
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Receipt "${row.partyName}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'BankTransactions':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('bankTransaction', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  date: dateOrNow(row.date),
-                  description: String(row.description || ''),
-                  reference: strOrNull(row.reference),
-                  deposit: num(row.deposit),
-                  withdrawal: num(row.withdrawal),
-                  balance: num(row.balance),
-                  category: strOrNull(row.category),
-                  bankName: strOrNull(row.bankName),
-                  accountNumber: strOrNull(row.accountNumber),
-                  isReconciled: row.isReconciled === 'Yes',
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  date: dateOrNow(row.date),
-                  description: String(row.description || ''),
-                  reference: strOrNull(row.reference),
-                  deposit: num(row.deposit),
-                  withdrawal: num(row.withdrawal),
-                  balance: num(row.balance),
-                  category: strOrNull(row.category),
-                  bankName: strOrNull(row.bankName),
-                  accountNumber: strOrNull(row.accountNumber),
-                  isReconciled: row.isReconciled === 'Yes',
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`BankTxn "${row.description}": ${e.message}`)
+            break
+  
+          case 'BankTransactions':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'bankTransaction', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    date: dateOrNow(row.date),
+                    description: String(row.description || ''),
+                    reference: strOrNull(row.reference),
+                    deposit: num(row.deposit),
+                    withdrawal: num(row.withdrawal),
+                    balance: num(row.balance),
+                    category: strOrNull(row.category),
+                    bankName: strOrNull(row.bankName),
+                    accountNumber: strOrNull(row.accountNumber),
+                    isReconciled: row.isReconciled === 'Yes',
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    date: dateOrNow(row.date),
+                    description: String(row.description || ''),
+                    reference: strOrNull(row.reference),
+                    deposit: num(row.deposit),
+                    withdrawal: num(row.withdrawal),
+                    balance: num(row.balance),
+                    category: strOrNull(row.category),
+                    bankName: strOrNull(row.bankName),
+                    accountNumber: strOrNull(row.accountNumber),
+                    isReconciled: row.isReconciled === 'Yes',
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`BankTxn "${row.description}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'SalaryPayments':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('salaryPayment', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  staffId: String(row.staffId || ''),
-                  month: String(row.month || ''),
-                  amount: num(row.amount),
-                  paidDate: dateOrNow(row.paidDate),
-                  paymentMode: String(row.paymentMode || 'BANK'),
-                  status: String(row.status || 'PAID'),
-                  notes: strOrNull(row.notes),
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  staffId: String(row.staffId || ''),
-                  month: String(row.month || ''),
-                  amount: num(row.amount),
-                  paidDate: dateOrNow(row.paidDate),
-                  paymentMode: String(row.paymentMode || 'BANK'),
-                  status: String(row.status || 'PAID'),
-                  notes: strOrNull(row.notes),
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`SalaryPayment "${row.staffId}": ${e.message}`)
+            break
+  
+          case 'SalaryPayments':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'salaryPayment', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    staffId: String(row.staffId || ''),
+                    month: String(row.month || ''),
+                    amount: num(row.amount),
+                    paidDate: dateOrNow(row.paidDate),
+                    paymentMode: String(row.paymentMode || 'BANK'),
+                    status: String(row.status || 'PAID'),
+                    notes: strOrNull(row.notes),
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    staffId: String(row.staffId || ''),
+                    month: String(row.month || ''),
+                    amount: num(row.amount),
+                    paidDate: dateOrNow(row.paidDate),
+                    paymentMode: String(row.paymentMode || 'BANK'),
+                    status: String(row.status || 'PAID'),
+                    notes: strOrNull(row.notes),
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`SalaryPayment "${row.staffId}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Debtors':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('debtor', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  name: String(row.name || 'Unknown'),
-                  phone: strOrNull(row.phone),
-                  email: strOrNull(row.email),
-                  address: strOrNull(row.address),
-                  gstNumber: strOrNull(row.gstNumber),
-                  openingBalance: num(row.openingBalance),
-                  currentBalance: num(row.currentBalance),
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  name: String(row.name || 'Unknown'),
-                  phone: strOrNull(row.phone),
-                  email: strOrNull(row.email),
-                  address: strOrNull(row.address),
-                  gstNumber: strOrNull(row.gstNumber),
-                  openingBalance: num(row.openingBalance),
-                  currentBalance: num(row.currentBalance),
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Debtor "${row.name}": ${e.message}`)
+            break
+  
+          case 'Debtors':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'debtor', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    name: String(row.name || 'Unknown'),
+                    phone: strOrNull(row.phone),
+                    email: strOrNull(row.email),
+                    address: strOrNull(row.address),
+                    gstNumber: strOrNull(row.gstNumber),
+                    openingBalance: num(row.openingBalance),
+                    currentBalance: num(row.currentBalance),
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    name: String(row.name || 'Unknown'),
+                    phone: strOrNull(row.phone),
+                    email: strOrNull(row.email),
+                    address: strOrNull(row.address),
+                    gstNumber: strOrNull(row.gstNumber),
+                    openingBalance: num(row.openingBalance),
+                    currentBalance: num(row.currentBalance),
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Debtor "${row.name}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Creditors':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('creditor', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  name: String(row.name || 'Unknown'),
-                  phone: strOrNull(row.phone),
-                  email: strOrNull(row.email),
-                  address: strOrNull(row.address),
-                  gstNumber: strOrNull(row.gstNumber),
-                  openingBalance: num(row.openingBalance),
-                  currentBalance: num(row.currentBalance),
-                  // v6.30.1: removed sourceType + sourceId (Creditor schema has neither; both were silently dropped by Prisma)
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  name: String(row.name || 'Unknown'),
-                  phone: strOrNull(row.phone),
-                  email: strOrNull(row.email),
-                  address: strOrNull(row.address),
-                  gstNumber: strOrNull(row.gstNumber),
-                  openingBalance: num(row.openingBalance),
-                  currentBalance: num(row.currentBalance),
-                  // v6.30.1: removed sourceType + sourceId (Creditor schema has neither)
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Creditor "${row.name}": ${e.message}`)
+            break
+  
+          case 'Creditors':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'creditor', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    name: String(row.name || 'Unknown'),
+                    phone: strOrNull(row.phone),
+                    email: strOrNull(row.email),
+                    address: strOrNull(row.address),
+                    gstNumber: strOrNull(row.gstNumber),
+                    openingBalance: num(row.openingBalance),
+                    currentBalance: num(row.currentBalance),
+                    // v6.30.1: removed sourceType + sourceId (Creditor schema has neither; both were silently dropped by Prisma)
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    name: String(row.name || 'Unknown'),
+                    phone: strOrNull(row.phone),
+                    email: strOrNull(row.email),
+                    address: strOrNull(row.address),
+                    gstNumber: strOrNull(row.gstNumber),
+                    openingBalance: num(row.openingBalance),
+                    currentBalance: num(row.currentBalance),
+                    // v6.30.1: removed sourceType + sourceId (Creditor schema has neither)
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Creditor "${row.name}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'JournalEntries':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('journalEntry', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  entryDate: dateOrNow(row.entryDate),
-                  reference: strOrNull(row.reference),
-                  description: String(row.description || ''),
-                  isPosted: row.isPosted === 'Yes',
-                  sourceType: strOrNull(row.sourceType),
-                  sourceId: strOrNull(row.sourceId),
-                  createdBy: strOrNull(row.createdBy),
-                },
-                create: {
-                  id: String(row.id),
-                  entryDate: dateOrNow(row.entryDate),
-                  reference: strOrNull(row.reference),
-                  description: String(row.description || ''),
-                  isPosted: row.isPosted === 'Yes',
-                  sourceType: strOrNull(row.sourceType),
-                  sourceId: strOrNull(row.sourceId),
-                  createdBy: strOrNull(row.createdBy),
-                  tenantId,
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`JournalEntry "${row.id}": ${e.message}`)
+            break
+  
+          case 'JournalEntries':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'journalEntry', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    entryDate: dateOrNow(row.entryDate),
+                    reference: strOrNull(row.reference),
+                    description: String(row.description || ''),
+                    isPosted: row.isPosted === 'Yes',
+                    sourceType: strOrNull(row.sourceType),
+                    sourceId: strOrNull(row.sourceId),
+                    createdBy: strOrNull(row.createdBy),
+                  },
+                  create: {
+                    id: String(row.id),
+                    entryDate: dateOrNow(row.entryDate),
+                    reference: strOrNull(row.reference),
+                    description: String(row.description || ''),
+                    isPosted: row.isPosted === 'Yes',
+                    sourceType: strOrNull(row.sourceType),
+                    sourceId: strOrNull(row.sourceId),
+                    createdBy: strOrNull(row.createdBy),
+                    tenantId,
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`JournalEntry "${row.id}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'JournalEntryLines':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('journalEntryLine', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  entryId: String(row.entryId || ''),
-                  accountId: String(row.accountId || ''),
-                  debit: num(row.debit),
-                  credit: num(row.credit),
-                  description: strOrNull(row.description),
-                },
-                create: {
-                  id: String(row.id),
-                  entryId: String(row.entryId || ''),
-                  accountId: String(row.accountId || ''),
-                  debit: num(row.debit),
-                  credit: num(row.credit),
-                  description: strOrNull(row.description),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`JournalEntryLine "${row.id}": ${e.message}`)
+            break
+  
+          case 'JournalEntryLines':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'journalEntryLine', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    entryId: String(row.entryId || ''),
+                    accountId: String(row.accountId || ''),
+                    debit: num(row.debit),
+                    credit: num(row.credit),
+                    description: strOrNull(row.description),
+                  },
+                  create: {
+                    id: String(row.id),
+                    entryId: String(row.entryId || ''),
+                    accountId: String(row.accountId || ''),
+                    debit: num(row.debit),
+                    credit: num(row.credit),
+                    description: strOrNull(row.description),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`JournalEntryLine "${row.id}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Batches':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('batch', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  inventoryItemId: String(row.inventoryItemId || ''),
-                  batchNumber: String(row.batchNumber || ''),
-                  manufacturingDate: dateOrNull(row.manufacturingDate),
-                  expiryDate: dateOrNull(row.expiryDate),
-                  quantity: num(row.quantity),
-                  supplier: strOrNull(row.supplier),
-                  notes: strOrNull(row.notes),
-                  isActive: row.isActive !== 'No',
-                },
-                create: {
-                  id: String(row.id),
-                  inventoryItemId: String(row.inventoryItemId || ''),
-                  batchNumber: String(row.batchNumber || ''),
-                  manufacturingDate: dateOrNull(row.manufacturingDate),
-                  expiryDate: dateOrNull(row.expiryDate),
-                  quantity: num(row.quantity),
-                  supplier: strOrNull(row.supplier),
-                  notes: strOrNull(row.notes),
-                  isActive: row.isActive !== 'No',
-                  tenantId,
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Batch "${row.batchNumber}": ${e.message}`)
+            break
+  
+          case 'Batches':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'batch', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    inventoryItemId: String(row.inventoryItemId || ''),
+                    batchNumber: String(row.batchNumber || ''),
+                    manufacturingDate: dateOrNull(row.manufacturingDate),
+                    expiryDate: dateOrNull(row.expiryDate),
+                    quantity: num(row.quantity),
+                    supplier: strOrNull(row.supplier),
+                    notes: strOrNull(row.notes),
+                    isActive: row.isActive !== 'No',
+                  },
+                  create: {
+                    id: String(row.id),
+                    inventoryItemId: String(row.inventoryItemId || ''),
+                    batchNumber: String(row.batchNumber || ''),
+                    manufacturingDate: dateOrNull(row.manufacturingDate),
+                    expiryDate: dateOrNull(row.expiryDate),
+                    quantity: num(row.quantity),
+                    supplier: strOrNull(row.supplier),
+                    notes: strOrNull(row.notes),
+                    isActive: row.isActive !== 'No',
+                    tenantId,
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Batch "${row.batchNumber}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'PriceLists':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('priceList', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  name: String(row.name || ''),
-                  description: strOrNull(row.description),
-                  isDefault: row.isDefault === 'Yes',
-                  isActive: row.isActive !== 'No',
-                },
-                create: {
-                  id: String(row.id),
-                  name: String(row.name || ''),
-                  description: strOrNull(row.description),
-                  isDefault: row.isDefault === 'Yes',
-                  isActive: row.isActive !== 'No',
-                  tenantId,
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`PriceList "${row.name}": ${e.message}`)
+            break
+  
+          case 'PriceLists':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'priceList', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    name: String(row.name || ''),
+                    description: strOrNull(row.description),
+                    isDefault: row.isDefault === 'Yes',
+                    isActive: row.isActive !== 'No',
+                  },
+                  create: {
+                    id: String(row.id),
+                    name: String(row.name || ''),
+                    description: strOrNull(row.description),
+                    isDefault: row.isDefault === 'Yes',
+                    isActive: row.isActive !== 'No',
+                    tenantId,
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`PriceList "${row.name}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'PriceListItems':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('priceListItem', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  priceListId: String(row.priceListId || ''),
-                  inventoryItemId: String(row.inventoryItemId || ''),
-                  price: num(row.price),
-                },
-                create: {
-                  id: String(row.id),
-                  priceListId: String(row.priceListId || ''),
-                  inventoryItemId: String(row.inventoryItemId || ''),
-                  price: num(row.price),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`PriceListItem "${row.id}": ${e.message}`)
+            break
+  
+          case 'PriceListItems':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'priceListItem', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    priceListId: String(row.priceListId || ''),
+                    inventoryItemId: String(row.inventoryItemId || ''),
+                    price: num(row.price),
+                  },
+                  create: {
+                    id: String(row.id),
+                    priceListId: String(row.priceListId || ''),
+                    inventoryItemId: String(row.inventoryItemId || ''),
+                    price: num(row.price),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`PriceListItem "${row.id}": ${e.message}`)
+              }
             }
-          }
-          break
-
-        case 'Attendance':
-          for (const row of rows) {
-            try {
-              await safeTenantUpsert('staffAttendance', tenantId, {
-                where: { id: String(row.id || '') },
-                update: {
-                  staffId: String(row.staffId || ''),
-                  staffName: String(row.staffName || row.staffId || 'Unknown'),
-                  date: dateOrNow(row.date),
-                  checkIn: dateOrNull(row.checkIn),
-                  checkOut: dateOrNull(row.checkOut),
-                  status: String(row.status || 'PRESENT'),
-                  checkInMethod: String(row.checkInMethod || 'MANUAL'),
-                  checkOutMethod: String(row.checkOutMethod || 'MANUAL'),
-                  workingHours: num(row.workingHours),
-                  notes: strOrNull(row.notes),
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-                create: {
-                  id: String(row.id),
-                  staffId: String(row.staffId || ''),
-                  staffName: String(row.staffName || row.staffId || 'Unknown'),
-                  date: dateOrNow(row.date),
-                  checkIn: dateOrNull(row.checkIn),
-                  checkOut: dateOrNull(row.checkOut),
-                  status: String(row.status || 'PRESENT'),
-                  checkInMethod: String(row.checkInMethod || 'MANUAL'),
-                  checkOutMethod: String(row.checkOutMethod || 'MANUAL'),
-                  workingHours: num(row.workingHours),
-                  notes: strOrNull(row.notes),
-                  tenantId,
-                  isDeleted: row.isDeleted === 'Yes',
-                  deletedAt: dateOrNull(row.deletedAt),
-                },
-              })
-              sheetCount++
-            } catch (e: any) {
-              errors.push(`Attendance "${row.staffId}": ${e.message}`)
+            break
+  
+          case 'Attendance':
+            for (const row of rows) {
+              try {
+                await safeTenantUpsert(tx, 'staffAttendance', tenantId, {
+                  where: { id: String(row.id || '') },
+                  update: {
+                    staffId: String(row.staffId || ''),
+                    staffName: String(row.staffName || row.staffId || 'Unknown'),
+                    date: dateOrNow(row.date),
+                    checkIn: dateOrNull(row.checkIn),
+                    checkOut: dateOrNull(row.checkOut),
+                    status: String(row.status || 'PRESENT'),
+                    checkInMethod: String(row.checkInMethod || 'MANUAL'),
+                    checkOutMethod: String(row.checkOutMethod || 'MANUAL'),
+                    workingHours: num(row.workingHours),
+                    notes: strOrNull(row.notes),
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                  create: {
+                    id: String(row.id),
+                    staffId: String(row.staffId || ''),
+                    staffName: String(row.staffName || row.staffId || 'Unknown'),
+                    date: dateOrNow(row.date),
+                    checkIn: dateOrNull(row.checkIn),
+                    checkOut: dateOrNull(row.checkOut),
+                    status: String(row.status || 'PRESENT'),
+                    checkInMethod: String(row.checkInMethod || 'MANUAL'),
+                    checkOutMethod: String(row.checkOutMethod || 'MANUAL'),
+                    workingHours: num(row.workingHours),
+                    notes: strOrNull(row.notes),
+                    tenantId,
+                    isDeleted: row.isDeleted === 'Yes',
+                    deletedAt: dateOrNull(row.deletedAt),
+                  },
+                })
+                sheetCount++
+              } catch (e: any) {
+                errors.push(`Attendance "${row.staffId}": ${e.message}`)
+              }
             }
-          }
-          break
+            break
+        }
+      } catch (err) {
+        errors.push(`Sheet "${sheetName}" failed: ${err instanceof Error ? err.message : String(err)}`)
       }
-    } catch (err) {
-      errors.push(`Sheet "${sheetName}" failed: ${err instanceof Error ? err.message : String(err)}`)
+  
+      details[sheetName] = sheetCount
+      totalRestored += sheetCount
     }
-
-    details[sheetName] = sheetCount
-    totalRestored += sheetCount
+      // Any row-level or sheet-level failure aborts the complete restore.
+      if (errors.length > 0) throw new Error('EXCEL_RESTORE_ABORTED')
+    }, { maxWait: 10000, timeout: 120000 })
+  } catch (err: any) {
+    if (err?.message !== 'EXCEL_RESTORE_ABORTED') {
+      errors.push(`Excel restore transaction failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    return { success: false, restoredCount: 0, errors, details: {} }
   }
 
   return {
