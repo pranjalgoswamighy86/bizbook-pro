@@ -485,7 +485,7 @@ function buildEwbByIrnPayload(irn: string, t: TransporterDetails): Record<string
   }
 }
 
-function buildEwbDirectPayload(
+export function buildEwbDirectPayload(
   sale: {
     invoiceNumber: string
     invoiceDate: string
@@ -551,7 +551,10 @@ function buildEwbDirectPayload(
     // Item details
     itemList,
     // Total values
-    totalValue: String(sale.totalAmount.toFixed(2)),
+    // GSTN defines totalValue as the aggregate taxable value, while
+    // totInvValue carries the final invoice value including tax.
+    totalValue: String(sale.items.reduce((sum, item) => sum + item.taxableValue, 0).toFixed(2)),
+    totInvValue: String(sale.totalAmount.toFixed(2)),
     cgstValue: String((sale.cgstAmount || 0).toFixed(2)),
     sgstValue: String((sale.sgstAmount || 0).toFixed(2)),
     igstValue: String((sale.igstAmount || 0).toFixed(2)),
