@@ -27,7 +27,7 @@ type ChatHistoryMessage = {
 //   3. `optimizedQuery: message` just echoed the raw message — no
 //      optimization for the admin queue's ticket-title column.
 //   4. No rate limit — any authenticated user could fire unbounded AI
-//      requests, burning provider credits (Gemini/OpenAI/DeepSeek).
+//      requests, consuming unbounded external inference capacity.
 //
 // FIXES (v6.30.8):
 //   • needsHumanSupport is now computed: true if (a) AI provider failed,
