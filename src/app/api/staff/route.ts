@@ -4,6 +4,7 @@ import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } 
 // v4.159: triggerAutoBackup after salary payment
 import { triggerAutoBackup } from '@/lib/auto-backup'
 import { roundTo2 } from '@/lib/gst-utils'
+import { parsePayrollDate } from '@/lib/payroll-validation'
 
 function getSalaryConflictResponse(error: unknown): NextResponse | null {
   if (error instanceof Error && error.message === 'SALARY_MONTH_ALREADY_RECORDED') {
@@ -209,6 +210,10 @@ export async function POST(req: NextRequest) {
       if (!Number.isFinite(numAmount) || numAmount <= 0) {
         return NextResponse.json({ error: 'Amount must be greater than 0' }, { status: 400 })
       }
+      const payrollDate = parsePayrollDate(paidDate)
+      if (!payrollDate) {
+        return NextResponse.json({ error: 'paidDate must be a valid ISO date or ISO date-time.' }, { status: 400 })
+      }
 
       const staff = await db.staff.findFirst({
         where: { id: staffId, tenantId: access.tenantId, isDeleted: false },
@@ -232,7 +237,7 @@ export async function POST(req: NextRequest) {
             staffId,
             month,
             amount: numAmount,
-            paidDate: new Date(paidDate || new Date()),
+            paidDate: payrollDate,
             paymentMode: paymentMode || (isDue ? 'UNPAID' : 'CASH'),
             notes: notes || null,
             tenantId: access.tenantId,
@@ -270,7 +275,7 @@ export async function POST(req: NextRequest) {
 
         const je = await tx.journalEntry.create({
           data: {
-            entryDate: new Date(paidDate || new Date()),
+            entryDate: payrollDate,
             reference: `SAL/${month}/${staff.name.slice(0, 10)}`,
             description: `Salary payment - ${staff.name} - ${month}`,
             sourceType: 'SALARY',
@@ -369,6 +374,10 @@ export async function POST(req: NextRequest) {
       if (!Number.isFinite(numAmount) || numAmount <= 0) {
         return NextResponse.json({ error: 'Amount must be greater than 0' }, { status: 400 })
       }
+      const payrollDate = parsePayrollDate(accrualDate)
+      if (!payrollDate) {
+        return NextResponse.json({ error: 'accrualDate must be a valid ISO date or ISO date-time.' }, { status: 400 })
+      }
 
       const staff = await db.staff.findFirst({
         where: { id: staffId, tenantId: access.tenantId, isDeleted: false },
@@ -390,7 +399,7 @@ export async function POST(req: NextRequest) {
             staffId,
             month,
             amount: numAmount,
-            paidDate: new Date(accrualDate || new Date()),
+            paidDate: payrollDate,
             paymentMode: 'UNPAID',
             notes: notes || null,
             tenantId: access.tenantId,
@@ -409,7 +418,7 @@ export async function POST(req: NextRequest) {
         // 3. Post accrual JE: Dr Salary Expense / Cr Accounts Payable
         const je = await tx.journalEntry.create({
           data: {
-            entryDate: new Date(accrualDate || new Date()),
+            entryDate: payrollDate,
             reference: `SAL-ACCRUE/${month}/${staff.name.slice(0, 10)}`,
             description: `Salary accrual - ${staff.name} - ${month}`,
             sourceType: 'SALARY',
@@ -517,7 +526,10 @@ export async function POST(req: NextRequest) {
       const numAmount = roundTo2(Number(salaryPayment.amount))
       if (!Number.isFinite(numAmount) || numAmount <= 0) throw new Error('Stored salary amount is invalid; reconcile the payment before disbursement')
       const mode = paymentMode || 'CASH'
-      const disburseDate = new Date(paidDate || new Date())
+      const disburseDate = parsePayrollDate(paidDate)
+      if (!disburseDate) {
+        return NextResponse.json({ error: 'paidDate must be a valid ISO date or ISO date-time.' }, { status: 400 })
+      }
 
       await db.$transaction(async (tx) => {
         // 1. Ensure accounts exist
