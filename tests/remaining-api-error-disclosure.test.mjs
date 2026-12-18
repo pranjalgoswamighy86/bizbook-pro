@@ -7,6 +7,7 @@ const cases = [
   ['src/app/api/admin/reconcile/route.ts', 'RECONCILIATION_FAILED'],
   ['src/app/api/admin/delete-account/route.ts', 'ACCOUNT_OPERATION_FAILED'],
   ['src/app/api/eway-bill/route.ts', 'EWAY_BILL_REQUEST_FAILED'],
+  ['src/app/api/einvoice/route.ts', 'EINVOICE_REQUEST_FAILED'],
   ['src/app/api/analyze-invoice/route.ts', 'INVOICE_ANALYSIS_FAILED'],
   ['src/app/api/analyze-invoice/route.ts', 'PDF_TEXT_EXTRACTION_FAILED'],
   ['src/app/api/razorpay/route.ts', 'PAYMENT_REQUEST_FAILED'],
