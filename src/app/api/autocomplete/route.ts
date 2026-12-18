@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuth, requireAuthAndTenant } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndTenant, requireTenantRole } from '@/lib/api-helpers'
 
 /**
  * Autocomplete Index API
@@ -24,7 +24,12 @@ export async function GET(req: NextRequest) {
   const tenantId = url.searchParams.get('tenantId') || ''
   const fieldType = url.searchParams.get('fieldType') || ''
   const query = url.searchParams.get('query') || ''
-  const limit = parseInt(url.searchParams.get('limit') || '20')
+  const requestedLimit = Number.parseInt(url.searchParams.get('limit') || '20', 10)
+  const limit = Number.isFinite(requestedLimit) ? Math.min(50, Math.max(1, requestedLimit)) : 20
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(fieldType)) {
+    return NextResponse.json({ error: 'Invalid fieldType' }, { status: 400 })
+  }
+  if (query.length > 200) return NextResponse.json({ error: 'Query is too long' }, { status: 400 })
 
   if (!tenantId || !fieldType) {
     return NextResponse.json({ error: 'tenantId and fieldType are required' }, { status: 400 })
@@ -71,45 +76,38 @@ export async function POST(req: NextRequest) {
     const auth = await requireAuthAndTenant(req, tenantId)
     if (auth instanceof NextResponse) return auth
 
+    if (action === 'save' || action === 'save-batch') {
+      const writeAccess = await requireTenantRole(auth.userId, auth.tenantId, ['DATA_ENTRY', 'JUNIOR_ADMIN', 'MAIN_ADMIN'])
+      if (writeAccess instanceof NextResponse) return writeAccess
+    }
+
     // === SAVE a single value ===
     if (action === 'save') {
       const { fieldType, value, source } = body
-      if (!fieldType || !value) {
-        return NextResponse.json({ error: 'fieldType and value are required' }, { status: 400 })
+      if (typeof fieldType !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(fieldType) || typeof value !== 'string' || !value.trim()) {
+        return NextResponse.json({ error: 'A valid fieldType and value are required' }, { status: 400 })
       }
 
-      const cleanValue = String(value).trim()
+      const cleanValue = value.trim()
+      if (cleanValue.length > 500) return NextResponse.json({ error: 'Autocomplete value must not exceed 500 characters' }, { status: 400 })
       if (!cleanValue) {
         return NextResponse.json({ success: true, skipped: true })
       }
 
-      // Upsert: if exists, increment useCount + update lastUsedAt
-      // If not, create new entry
-      const existing = await db.autocompleteIndex.findUnique({
-        where: {
-          tenantId_fieldType_value: { tenantId, fieldType, value: cleanValue },
+      await db.autocompleteIndex.upsert({
+        where: { tenantId_fieldType_value: { tenantId: auth.tenantId, fieldType, value: cleanValue } },
+        update: {
+          useCount: { increment: 1 },
+          lastUsedAt: new Date(),
+          ...(source === 'ai_import' ? { source: 'ai_import' } : {}),
+        },
+        create: {
+          tenantId: auth.tenantId,
+          fieldType,
+          value: cleanValue,
+          source: source === 'ai_import' ? 'ai_import' : 'manual',
         },
       })
-
-      if (existing) {
-        await db.autocompleteIndex.update({
-          where: { id: existing.id },
-          data: {
-            useCount: { increment: 1 },
-            lastUsedAt: new Date(),
-            source: source === 'ai_import' ? 'ai_import' : existing.source,
-          },
-        })
-      } else {
-        await db.autocompleteIndex.create({
-          data: {
-            tenantId,
-            fieldType,
-            value: cleanValue,
-            source: source || 'manual',
-          },
-        })
-      }
 
       return NextResponse.json({ success: true })
     }
@@ -117,44 +115,38 @@ export async function POST(req: NextRequest) {
     // === SAVE BATCH (called after AI import — saves all extracted text strings) ===
     if (action === 'save-batch') {
       const { entries } = body as { entries: Array<{ fieldType: string; value: string; source?: string }> }
-      if (!entries || !Array.isArray(entries) || entries.length === 0) {
-        return NextResponse.json({ success: true, saved: 0 })
+      if (!Array.isArray(entries)) {
+        return NextResponse.json({ error: 'entries must be an array' }, { status: 400 })
       }
+      if (entries.length > 250) {
+        return NextResponse.json({ error: 'A maximum of 250 autocomplete entries can be saved at once' }, { status: 413 })
+      }
+      if (entries.length === 0) return NextResponse.json({ success: true, saved: 0 })
 
       let saved = 0
       for (const entry of entries) {
-        const cleanValue = String(entry.value || '').trim()
-        if (!cleanValue || !entry.fieldType) continue
+        if (!entry || typeof entry.fieldType !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(entry.fieldType) || typeof entry.value !== 'string') continue
+        const cleanValue = entry.value.trim()
+        if (!cleanValue || cleanValue.length > 500) continue
 
-        const existing = await db.autocompleteIndex.findUnique({
-          where: {
-            tenantId_fieldType_value: { tenantId, fieldType: entry.fieldType, value: cleanValue },
+        await db.autocompleteIndex.upsert({
+          where: { tenantId_fieldType_value: { tenantId: auth.tenantId, fieldType: entry.fieldType, value: cleanValue } },
+          update: {
+            useCount: { increment: 1 },
+            lastUsedAt: new Date(),
+            ...(entry.source === 'ai_import' ? { source: 'ai_import' } : {}),
+          },
+          create: {
+            tenantId: auth.tenantId,
+            fieldType: entry.fieldType,
+            value: cleanValue,
+            source: entry.source === 'manual' ? 'manual' : 'ai_import',
           },
         })
-
-        if (existing) {
-          await db.autocompleteIndex.update({
-            where: { id: existing.id },
-            data: {
-              useCount: { increment: 1 },
-              lastUsedAt: new Date(),
-              source: entry.source === 'ai_import' ? 'ai_import' : existing.source,
-            },
-          })
-        } else {
-          await db.autocompleteIndex.create({
-            data: {
-              tenantId,
-              fieldType: entry.fieldType,
-              value: cleanValue,
-              source: entry.source || 'ai_import',
-            },
-          })
-        }
         saved++
       }
 
-      console.log(`[AUTOCOMPLETE] Saved ${saved} autocomplete entries for tenant ${tenantId}`)
+      console.log(`[AUTOCOMPLETE] Saved ${saved} autocomplete entries for tenant ${auth.tenantId}`)
       return NextResponse.json({ success: true, saved })
     }
 
@@ -166,7 +158,7 @@ export async function POST(req: NextRequest) {
       }
 
       const entries = await db.autocompleteIndex.findMany({
-        where: { tenantId, fieldType },
+        where: { tenantId: auth.tenantId, fieldType },
         orderBy: [{ lastUsedAt: 'desc' }, { useCount: 'desc' }],
         take: 100,
         select: { id: true, value: true, useCount: true, source: true, lastUsedAt: true },
