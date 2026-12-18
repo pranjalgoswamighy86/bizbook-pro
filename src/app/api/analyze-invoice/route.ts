@@ -94,8 +94,8 @@ async function extractPdfText(pdfBase64: string): Promise<string> {
 export async function POST(req: NextRequest) {
   try {
     // Authenticate before buffering invoice JSON or file data.
-    const auth = await requireAuth(req)
-    if (auth instanceof NextResponse) return auth
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
 
     const contentLength = Number(req.headers.get('content-length') || 0)
     if (contentLength > MAX_REQUEST_BYTES) {
