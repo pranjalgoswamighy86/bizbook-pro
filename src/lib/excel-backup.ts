@@ -286,13 +286,12 @@ const SHEET_CONFIGS: SheetConfig[] = [
   },
   {
     name: 'Staff',
-    header: ['id', 'name', 'phone', 'email', 'role', 'department', 'salary', 'joinDate', 'address', 'aadhaar', 'pan', 'fingerprintId', 'isActive', 'isDeleted', 'deletedAt', 'createdAt', 'updatedAt'],
+    header: ['id', 'name', 'phone', 'email', 'role', 'department', 'salary', 'joinDate', 'address', 'isActive', 'isDeleted', 'deletedAt', 'createdAt', 'updatedAt'],
     getData: (tid) => db.staff.findMany({ where: { tenantId: tid } }),
     mapRow: (r) => ({
       id: r.id, name: r.name, phone: r.phone || '', email: r.email || '',
       role: r.role || '', department: r.department || '', salary: r.salary,
-      joinDate: fmtDate(r.joinDate), address: r.address || '', aadhaar: r.aadhaar || '',
-      pan: r.pan || '', fingerprintId: r.fingerprintId || '',
+      joinDate: fmtDate(r.joinDate), address: r.address || '',
       isActive: r.isActive ? 'Yes' : 'No',
       isDeleted: r.isDeleted ? 'Yes' : 'No', deletedAt: fmtDate(r.deletedAt),
       createdAt: fmtDate(r.createdAt), updatedAt: fmtDate(r.updatedAt),
@@ -885,9 +884,6 @@ export async function restoreFromExcelData(
                   salary: num(row.salary),
                   joinDate: dateOrNull(row.joinDate),
                   address: strOrNull(row.address),
-                  aadhaar: strOrNull(row.aadhaar),
-                  pan: strOrNull(row.pan),
-                  fingerprintId: strOrNull(row.fingerprintId),
                   isActive: row.isActive !== 'No',
                   isDeleted: row.isDeleted === 'Yes',
                   deletedAt: dateOrNull(row.deletedAt),
@@ -902,9 +898,6 @@ export async function restoreFromExcelData(
                   salary: num(row.salary),
                   joinDate: dateOrNull(row.joinDate),
                   address: strOrNull(row.address),
-                  aadhaar: strOrNull(row.aadhaar),
-                  pan: strOrNull(row.pan),
-                  fingerprintId: strOrNull(row.fingerprintId),
                   isActive: row.isActive !== 'No',
                   tenantId,
                   isDeleted: row.isDeleted === 'Yes',
@@ -1502,7 +1495,7 @@ export async function restoreFromExcelData(
   }
 
   return {
-    success: errors.length === 0 || totalRestored > 0,
+    success: errors.length === 0,
     restoredCount: totalRestored,
     errors,
     details,
