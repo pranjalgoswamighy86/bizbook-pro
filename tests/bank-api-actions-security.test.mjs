@@ -71,3 +71,17 @@ test('bank statement import destination is carried into AI Smart Import', () => 
   assert.match(screen, /setSelectedCategory\(pendingImportCategory\)/)
   assert.match(screen, /setPendingImportCategory\(null\)/)
 })
+
+test('sale bank reconciliation normalizes legacy received and paid fields before settlement', () => {
+  const route = readFileSync('src/app/api/bank/route.ts', 'utf8')
+  assert.match(route, /const received = Math\.max\(Number\(sale\.amountReceived \?\? 0\), Number\(sale\.amountPaid \?\? 0\)\)/)
+  assert.match(route, /const paid = received/)
+  assert.match(route, /const outstanding = Math\.max\(0, Number\(sale\.totalAmount\) - received\)/)
+})
+
+test('sale bank unreconciliation reverses the normalized settlement without null-field drift', () => {
+  const route = readFileSync('src/app/api/bank/route.ts', 'utf8')
+  assert.match(route, /const recordedSettlement = Math\.max\(Number\(sale\.amountReceived \?\? 0\), Number\(sale\.amountPaid \?\? 0\)\)/)
+  assert.match(route, /const nextReceived = recordedSettlement - transaction\.deposit\s+const nextPaid = nextReceived/)
+  assert.match(route, /if \(nextReceived < -0\.01\)/)
+})
