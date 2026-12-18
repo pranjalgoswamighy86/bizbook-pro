@@ -422,10 +422,10 @@ export async function POST(req: NextRequest) {
             imported++
             totalImported++
           }
-        } catch (error) {
+        } catch {
           skipped++
           totalSkipped++
-          if (!errorMsg) errorMsg = error instanceof Error ? error.message.slice(0, 200) : 'Unknown error'
+          if (!errorMsg) errorMsg = 'One or more records could not be restored.'
         }
       }
 
