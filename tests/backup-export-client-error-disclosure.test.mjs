@@ -12,4 +12,6 @@ test('client error boundary never renders raw exception messages', () => {
   const source = readFileSync('src/app/error.tsx', 'utf8');
   assert.doesNotMatch(source, /<pre[^>]*>\{error\.message\}<\/pre>/);
   assert.ok(source.includes('An unexpected error occurred in BizBook Pro.'));
+  assert.ok(source.includes('Session cleared. Redirecting to login...'));
+  assert.doesNotMatch(source, /Data cleared/);
 });
