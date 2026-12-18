@@ -238,7 +238,7 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error('Delete account error:', error)
     return NextResponse.json(
-      { error: 'Internal server error', details: error?.message || 'Unknown error' },
+      { error: 'Account operation could not be completed.', code: 'ACCOUNT_OPERATION_FAILED' },
       { status: 500 }
     )
   }
