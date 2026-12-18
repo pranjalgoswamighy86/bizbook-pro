@@ -148,6 +148,15 @@ export async function generateEwbByIrn(
   transporter: TransporterDetails,
   config: TenantGspConfig | null
 ): Promise<EwbResult> {
+  if (config?.irpEnv === 'production' && transporter.modeOfTransport === TRANSPORT_MODE.METRO_RAIL) {
+    return {
+      success: false,
+      mode: 'MANUAL',
+      errorMessage: 'Metro Rail production API support is not confirmed for this GSP. Submit through the GST E-Way Bill portal.',
+      ewbPayload: buildEwbByIrnPayload(irn, transporter),
+    }
+  }
+
   if (!config || !isIrpConfigured(config)) {
     return {
       success: false,
@@ -249,6 +258,15 @@ export async function generateEwbDirect(
   transporter: TransporterDetails,
   config: TenantGspConfig | null
 ): Promise<EwbResult> {
+  if (config?.irpEnv === 'production' && transporter.modeOfTransport === TRANSPORT_MODE.METRO_RAIL) {
+    return {
+      success: false,
+      mode: 'MANUAL',
+      errorMessage: 'Metro Rail production API support is not confirmed for this GSP. Submit through the GST E-Way Bill portal.',
+      ewbPayload: buildEwbDirectPayload(saleData, transporter),
+    }
+  }
+
   if (!config || !isIrpConfigured(config)) {
     return {
       success: false,
@@ -465,6 +483,22 @@ export async function extendEwb(
 // Internal: Payload builders
 // ============================================================
 
+// GSTN/NIC E-Way Bill APIs require transport document dates as DD/MM/YYYY.
+// Browser date inputs and the API accept ISO YYYY-MM-DD; legacy portal-format
+// values are retained unchanged.
+export function formatEwbTransportDocumentDate(value: string | null | undefined): string {
+  const date = String(value || '').trim()
+  if (!date) return ''
+  const digits = (part: string) => part.length > 0 && [...part].every(char => char >= '0' && char <= '9')
+  if (date.length === 10 && date[4] === '-' && date[7] === '-' &&
+      digits(date.slice(0, 4)) && digits(date.slice(5, 7)) && digits(date.slice(8, 10))) {
+    return `${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`
+  }
+  if (date.length === 10 && date[2] === '/' && date[5] === '/' &&
+      digits(date.slice(0, 2)) && digits(date.slice(3, 5)) && digits(date.slice(6, 10))) return date
+  return date
+}
+
 function buildEwbByIrnPayload(irn: string, t: TransporterDetails): Record<string, unknown> {
   return {
     Irn: irn,
@@ -472,14 +506,14 @@ function buildEwbByIrnPayload(irn: string, t: TransporterDetails): Record<string
     TransMode: toNicTransportMode(t.modeOfTransport),
     VehicleNo: (t.vehicleNo || '').replace(/\s+/g, '').toUpperCase(),
     TransDocNo: t.transDocNo || '',
-    TransDocDate: t.transDocDate || '',
+    TransDocDate: formatEwbTransportDocumentDate(t.transDocDate),
     // If transporter is registered (has GSTIN), assign to them
     // (they will generate the EWB themselves from their dashboard)
     TransId: t.transporterId || '',
   }
 }
 
-function buildEwbDirectPayload(
+export function buildEwbDirectPayload(
   sale: {
     invoiceNumber: string
     invoiceDate: string
@@ -545,7 +579,8 @@ function buildEwbDirectPayload(
     // Item details
     itemList,
     // Total values
-    totalValue: String(sale.totalAmount.toFixed(2)),
+    totalValue: String(sale.items.reduce((sum, item) => sum + item.taxableValue, 0).toFixed(2)),
+    totInvValue: String(sale.totalAmount.toFixed(2)),
     cgstValue: String((sale.cgstAmount || 0).toFixed(2)),
     sgstValue: String((sale.sgstAmount || 0).toFixed(2)),
     igstValue: String((sale.igstAmount || 0).toFixed(2)),
@@ -558,7 +593,7 @@ function buildEwbDirectPayload(
     transporterName: t.transporterName || '',
     transporterId: t.transporterId || '',
     transDocNo: t.transDocNo || '',
-    transDocDate: t.transDocDate || '',
+    transDocDate: formatEwbTransportDocumentDate(t.transDocDate),
   }
 }
 
