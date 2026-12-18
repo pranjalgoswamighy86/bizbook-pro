@@ -8,7 +8,7 @@ test('local knowledge builder indexes app workflows, desktop code, scripts and C
   for (const source of ["'src/app'", "'scripts'", "'.github/workflows'", "'electron'", "'prisma/schema.prisma'", "'next.config.ts'", "'tsconfig.json'"]) {
     assert.ok(builder.includes(source), `knowledge sources must include ${source}`)
   }
-  assert.ok(builder.includes("const allowed = /\\\\.(ts|tsx|js|mjs|md|prisma|json|yml|yaml)$/i"))
+  assert.ok(builder.includes("const allowed = /\\.(ts|tsx|js|mjs|md|prisma|json|yml|yaml)$/i"))
 })
 
 test('local knowledge builder excludes secrets, generated data and sensitive auth internals', () => {
