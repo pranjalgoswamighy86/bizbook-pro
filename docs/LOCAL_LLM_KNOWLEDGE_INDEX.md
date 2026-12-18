@@ -1,6 +1,6 @@
-# Local LLM: versioned BizBook Pro knowledge retrieval
+# PranBhai: versioned BizBook Pro knowledge retrieval
 
-The Help Chat knowledge index is rebuilt during every application build from repository source and documentation. It is a retrieval index, not model training and not a database of customer records.
+PranBhai’s Help Chat knowledge index is rebuilt during every application build from repository source and documentation. It is a retrieval index, not model training and not a database of customer records.
 
 Indexed sources include:
 - API routes and business logic under customer-facing src/app/api paths

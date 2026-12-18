@@ -163,7 +163,7 @@ export function HelpModal({ open, onClose, initialTab = 'faq' }: HelpModalProps)
             <MessageCircle className="h-4 w-4 sm:mr-1.5 flex-shrink-0" />
             <span className="text-xs sm:text-sm">
               <span className="sm:hidden">Chat</span>
-              <span className="hidden sm:inline">AI Support Chat</span>
+              <span className="hidden sm:inline">PranBhai AI Chat</span>
             </span>
           </Button>
           {isSuperAdmin && (
@@ -247,7 +247,7 @@ export function HelpModal({ open, onClose, initialTab = 'faq' }: HelpModalProps)
             <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2 sm:p-3 flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-emerald-600 flex-shrink-0" />
               <p className="text-xs text-emerald-700">
-                Chat with our AI assistant — get instant answers. Complex queries are forwarded to admin.
+                Chat with PranBhai — your BizBook Pro AI assistant. Complex queries are forwarded to the support team.
               </p>
             </div>
             <HelpChatTab tenantId={tenant?.id} />
