@@ -1,0 +1,45 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { TRANSPORT_MODE } from '../.test-build/ewb-integration.js'
+
+test('E-Way Bill transport modes match the current GSTN master codes', () => {
+  assert.deepEqual(TRANSPORT_MODE, {
+    ROAD: '1',
+    RAIL: '2',
+    AIR: '3',
+    SHIP: '4',
+    IN_TRANSIT: '5',
+    METRO_RAIL: '6',
+  })
+})
+
+test('sale UI exposes the official numeric transport mode values', () => {
+  const source = readFileSync('src/components/modules/sale-register.tsx', 'utf8')
+  for (const [code, label] of [
+    ['1', 'Road'],
+    ['2', 'Rail'],
+    ['3', 'Air'],
+    ['4', 'Ship'],
+    ['5', 'In transit'],
+    ['6', 'Metro Rail'],
+  ]) {
+    assert.ok(source.includes(`<SelectItem value="${code}">${label}</SelectItem>`))
+  }
+  assert.match(source, /ewbModeOfTransport !== '1'/)
+  assert.match(source, /Transport document required/)
+})
+
+test('E-Way Bill API validates non-road document details and document dates', () => {
+  const source = readFileSync('src/app/api/eway-bill/route.ts', 'utf8')
+  assert.match(source, /requiresTransportDocument = transporter\.modeOfTransport !== TRANSPORT_MODE\.ROAD/)
+  assert.match(source, /Transport document number and date are required/)
+  assert.match(source, /transportDocumentNumber\.length > 15/)
+  assert.match(source, /valid YYYY-MM-DD date/)
+})
+
+test('Metro Rail production API requests are routed to manual portal submission', () => {
+  const source = readFileSync('src/lib/ewb-integration.ts', 'utf8')
+  assert.equal((source.match(/config\?\.irpEnv === 'production' && transporter\.modeOfTransport === TRANSPORT_MODE\.METRO_RAIL/g) || []).length, 2)
+  assert.match(source, /Metro Rail is not confirmed for production GSP API submission yet/)
+})
