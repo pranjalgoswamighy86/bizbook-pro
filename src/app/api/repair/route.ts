@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 
 // Repairs owner-role metadata within the authenticated tenant only.
 // Subscription balances are intentionally outside this operation.
