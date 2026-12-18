@@ -27,3 +27,10 @@ test('bank transaction matching surfaces request failures and always clears load
   assert.match(handler, /finally\s*\{\s*setMatchLoading\(false\)/)
   assert.match(handler, /setMatches\(\[\]\)/)
 })
+
+test('bank mutations carry the selected tenant required by server authorization', () => {
+  assert.match(source, /action: 'update', tenantId: tenant\.id/)
+  assert.match(source, /action: 'delete', tenantId: tenant\.id/)
+  const reconcile = source.slice(source.indexOf('const handleReconcile'), source.indexOf('const totalDeposits'))
+  assert.match(reconcile, /tenantId: tenant\.id/)
+})
