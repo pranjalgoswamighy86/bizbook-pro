@@ -1223,6 +1223,6 @@ export async function POST(req: NextRequest) {
     if (code === 'P2034') {
       return NextResponse.json({ error: 'Purchase or inventory changed concurrently. Refresh and retry.', code: 'PURCHASE_STOCK_CONCURRENCY_CONFLICT' }, { status: 409 })
     }
-    return NextResponse.json({ error: message }, { status: 500 })
+    return NextResponse.json({ error: 'The purchase request could not be completed. Please retry.', code: 'PURCHASE_REQUEST_FAILED' }, { status: 500 })
   }
 }
