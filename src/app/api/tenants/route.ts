@@ -129,20 +129,24 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Tenant not found or has been deleted' }, { status: 404 })
       }
 
-      const tenant = await db.tenant.update({
-        where: { id },
-        data: { plan, planExpires },
-      })
-
-      await writeAuditLog({
-        tenantId: existing.id,
-        userId: auth.userId,
-        userName: auth.user.name,
-        action: 'UPDATE',
-        entityType: 'Tenant',
-        entityId: id,
-        entityName: tenant.name,
-        changes: { plan, planExpires: planExpires?.toISOString() ?? null },
+      const tenant = await db.$transaction(async (tx) => {
+        const updated = await tx.tenant.update({
+          where: { id },
+          data: { plan, planExpires },
+        })
+        await tx.auditLog.create({
+          data: {
+            tenantId: existing.id,
+            userId: auth.userId,
+            userName: auth.user.name || null,
+            action: 'UPDATE',
+            entityType: 'Tenant',
+            entityId: id,
+            entityName: updated.name,
+            changes: JSON.stringify({ plan, planExpires: planExpires?.toISOString() ?? null }),
+          },
+        })
+        return updated
       })
 
       return NextResponse.json({ tenant })
