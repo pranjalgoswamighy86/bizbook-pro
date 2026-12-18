@@ -78,6 +78,23 @@ The GSTN master-code list identifies **Transportation Mode code 6** for Metro Ra
 - GSTN E-Way Bill API Developer Portal, Master Codes List (Transportation Mode code 6): https://docs.ewaybillgst.gov.in/apidocs/master-codes-list.html
 - GSTN E-Way Bill API Developer Portal, Release Notes (21 November 2026): https://docs.ewaybillgst.gov.in/apidocs/release-notes.html
 
+## E-Way Bill validity extension API contract
+
+The GSTN/NIC EXTENDVALIDITY request requires `ewbNo`, current `fromPlace`, numeric `fromState`, six-digit `fromPincode`, positive `remainingDistance`, `extnRsnCode`, `extnRemarks`, and `transMode`. It also accepts vehicle and transport-document data.
+
+- Allowed reason codes in the current NIC master: 1 (natural calamity), 2 (law and order), 4 (transshipment), 5 (accident), 99 (others). Confirm provider master mappings before any rule update.
+- NIC status mapping: modes 1–4 use `consignmentStatus: "M"` and blank `transitType`; mode 5 uses `consignmentStatus: "T"` and requires `transitType` R/W/O.
+- Road movement requires a vehicle number; Rail, Air, Ship and Metro Rail require transport-document number/date. A vehicle number remains optional for non-road modes where the selected provider permits it. Validate against NIC vehicle formats.
+- Date-only input is validated as a real calendar date and serialized to DD/MM/YYYY.
+- Metro Rail extension code 6 stays on manual portal workflow until production API support is confirmed for the tenant's selected provider.
+- The extension window is 8 hours before through 8 hours after the current expiry. Do not reject a valid request merely because the expiry instant has passed within this window.
+- Remaining distance cannot exceed the original journey distance. Preserve that original distance when updating the EWB.
+- Keep an already EXTENDED EWB active for further extension/cancellation while valid.
+
+Source: GSTN/NIC Extend Validity API schema and release notes:
+https://docs.ewaybillgst.gov.in/apidocs/version1.03/extend-validity.html
+https://docs.ewaybillgst.gov.in/apidocs/release-notes.html
+
 ## Rules-engine design principles
 
 - Rules must be versioned by effective-from / effective-to dates and a traceable official source.

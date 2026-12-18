@@ -131,6 +131,24 @@ export interface TransporterDetails {
   transDocDate?: string       // YYYY-MM-DD
 }
 
+/** Complete, validated data required by the NIC EXTENDVALIDITY request. */
+export interface EwbExtensionDetails {
+  vehicleNo: string
+  modeOfTransport: string
+  fromPlace: string
+  fromState: string | number
+  fromPincode: string | number
+  remainingDistance: number
+  extensionReasonCode: number
+  extensionRemarks: string
+  transitType?: 'R' | 'W' | 'O' | ''
+  transDocNo?: string
+  transDocDate?: string
+  addressLine1?: string
+  addressLine2?: string
+  addressLine3?: string
+}
+
 export interface EwbResult {
   success: boolean
   mode: 'LIVE' | 'MANUAL'
@@ -406,27 +424,159 @@ export async function cancelEwb(
 }
 
 /**
+ * Normalize provider/NIC validity timestamps to UTC ISO strings. NIC portal
+ * timestamps without an offset are India Standard Time (UTC+05:30).
+ */
+export function normalizeEwbValidityDate(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  const text = value.trim()
+  const makeIstDate = (year: number, month: number, day: number, hour: number, minute: number, second: number): string | null => {
+    const local = new Date(Date.UTC(year, month - 1, day, hour, minute, second))
+    if (local.getUTCFullYear() !== year || local.getUTCMonth() !== month - 1 ||
+        local.getUTCDate() !== day || local.getUTCHours() !== hour ||
+        local.getUTCMinutes() !== minute || local.getUTCSeconds() !== second) return null
+    return new Date(local.getTime() - 330 * 60 * 1000).toISOString()
+  }
+
+  const dmy = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i.exec(text)
+  if (dmy) {
+    const [, dayText, monthText, yearText, hourText, minuteText, secondText, meridiem] = dmy
+    let hour = hourText === undefined ? 0 : Number(hourText)
+    const minute = minuteText === undefined ? 0 : Number(minuteText)
+    const second = secondText === undefined ? 0 : Number(secondText)
+    if (meridiem) {
+      if (hour < 1 || hour > 12) return null
+      hour = hour % 12 + (meridiem.toUpperCase() === 'PM' ? 12 : 0)
+    }
+    if (hour > 23 || minute > 59 || second > 59) return null
+    return makeIstDate(Number(yearText), Number(monthText), Number(dayText), hour, minute, second)
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    const [year, month, day] = text.split('-').map(Number)
+    return makeIstDate(year, month, day, 0, 0, 0)
+  }
+  const isoParts = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?$/i.exec(text)
+  if (isoParts) {
+    const [, yearText, monthText, dayText, hourText, minuteText, secondText, offset] = isoParts
+    if (!makeIstDate(Number(yearText), Number(monthText), Number(dayText), Number(hourText), Number(minuteText), Number(secondText || 0))) return null
+    const dateText = text.replace(' ', 'T')
+    const parsed = new Date(offset ? dateText : dateText + '+05:30')
+    return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null
+  }
+  return null
+}
+
+/**
+ * Build the NIC EXTENDVALIDITY body. The extension reason, current location,
+ * pincode, remaining distance and movement/transit state are mandatory.
+ * The values are validated before any GSP request is attempted.
+ */
+export function buildEwbExtensionPayload(ewbNo: string, details: EwbExtensionDetails): Record<string, unknown> {
+  const normalizedMode = String(details.modeOfTransport || '').trim().toUpperCase()
+  if (!isSupportedTransportMode(normalizedMode)) throw new Error('Select a supported mode of transport.')
+  if (!isValidEwbNo(String(ewbNo || ''))) throw new Error('A valid 12- or 14-digit E-Way Bill number is required.')
+  const vehicleNo = String(details.vehicleNo || '').replace(/\s+/g, '').toUpperCase()
+  const validVehicleNo = /^(?:[A-Z]{2}\d{1,3}[A-Z]{0,3}\d{3,4}|[A-Z]{3}\d{4}|DF[A-Z0-9]{6}|(?:TM|BP|NP)[A-Z0-9]{5,13})$/.test(vehicleNo)
+  if (normalizedMode === TRANSPORT_MODE.ROAD && !vehicleNo) {
+    throw new Error('A vehicle number is required when road transport is selected.')
+  }
+  if (vehicleNo && !validVehicleNo) {
+    throw new Error('Enter a valid vehicle number in a format accepted by the E-Way Bill system.')
+  }
+  const fromPlace = String(details.fromPlace || '').trim()
+  if (!fromPlace || fromPlace.length > 50) throw new Error('Current location is required and must not exceed 50 characters.')
+  const fromState = Number(details.fromState)
+  if (!Number.isInteger(fromState) || fromState < 1 || fromState > 99) throw new Error('Enter a valid current state code.')
+  const fromPincode = String(details.fromPincode || '').trim()
+  if (!/^\d{6}$/.test(fromPincode)) throw new Error('Enter the six-digit PIN code for the current location.')
+  const remainingDistance = Number(details.remainingDistance)
+  if (!Number.isInteger(remainingDistance) || remainingDistance <= 0) throw new Error('Remaining distance must be a positive whole number of kilometres.')
+  const reasonCode = Number(details.extensionReasonCode)
+  if (![1, 2, 4, 5, 99].includes(reasonCode)) throw new Error('Select a valid E-Way Bill extension reason.')
+  const remarks = String(details.extensionRemarks || '').trim()
+  if (!remarks || remarks.length > 50) throw new Error('Extension remarks are required and must not exceed 50 characters.')
+
+  const transportMode = toNicTransportMode(normalizedMode)
+  const isTransit = transportMode === '5'
+  const transitType = String(details.transitType || '').trim().toUpperCase()
+  if (isTransit && !['R', 'W', 'O'].includes(transitType)) {
+    throw new Error('For in-transit goods, select Road, Warehouse, or Others as the transit type.')
+  }
+  if (!isTransit && transitType && transitType !== '') {
+    throw new Error('Transit type must be blank when goods are moving in a vehicle.')
+  }
+
+  const transDocNo = String(details.transDocNo || '').trim()
+  const transDocDate = String(details.transDocDate || '').trim()
+  const documentRequired = requiresTransportDocument(normalizedMode)
+  if (documentRequired && (!transDocNo || !transDocDate)) {
+    throw new Error('Transport document number and date are required for rail, air, ship, and metro rail.')
+  }
+  if (!!transDocNo !== !!transDocDate) throw new Error('Provide both the transport document number and date, or leave both blank.')
+  if (transDocNo.length > 15) throw new Error('Transport document number must not exceed 15 characters.')
+  if (transDocDate) {
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(transDocDate)
+    const portal = /^\d{2}\/\d{2}\/\d{4}$/.test(transDocDate)
+    const actual = iso ? transDocDate : portal
+      ? transDocDate.slice(6, 10) + '-' + transDocDate.slice(3, 5) + '-' + transDocDate.slice(0, 2)
+      : ''
+    const parsed = new Date(actual + 'T00:00:00.000Z')
+    if (!actual || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== actual) {
+      throw new Error('Transport document date must be a valid YYYY-MM-DD or DD/MM/YYYY date.')
+    }
+  }
+
+  return {
+    ewbNo: Number(ewbNo),
+    ...(vehicleNo ? { vehicleNo } : {}),
+    fromPlace,
+    fromState,
+    fromPincode: Number(fromPincode),
+    remainingDistance,
+    transDocNo,
+    transDocDate: formatEwbTransportDocumentDate(transDocDate),
+    transMode: transportMode,
+    extnRsnCode: reasonCode,
+    extnRemarks: remarks,
+    consignmentStatus: isTransit ? 'T' : 'M',
+    transitType: isTransit ? transitType : '',
+    addressLine1: String(details.addressLine1 || '').trim().slice(0, 100),
+    addressLine2: String(details.addressLine2 || '').trim().slice(0, 100),
+    addressLine3: String(details.addressLine3 || '').trim().slice(0, 100),
+  }
+}
+
+/**
  * Extend EWB validity (when transit exceeds original validity).
- * Must be done BEFORE the current validity expires.
- * Requires new vehicle number and additional distance.
+ * The complete NIC request is validated before the GSP is contacted.
  */
 export async function extendEwb(
   ewbNo: string,
-  transporter: TransporterDetails,
+  details: EwbExtensionDetails,
   config: TenantGspConfig | null
 ): Promise<EwbResult> {
-  if (!config || !isIrpConfigured(config)) {
+  let payload: Record<string, unknown>
+  try {
+    payload = buildEwbExtensionPayload(ewbNo, details)
+  } catch (err: any) {
+    return { success: false, mode: 'MANUAL', errorMessage: err?.message || 'Invalid EWB extension details.' }
+  }
+
+  if (String(details.modeOfTransport || '').trim().toUpperCase() === TRANSPORT_MODE.METRO_RAIL || !config || !isIrpConfigured(config)) {
     return {
       success: false,
       mode: 'MANUAL',
-      errorMessage: 'GSP not configured. Extend the EWB manually on the selected E-Way Bill portal.',
+      errorMessage: String(details.modeOfTransport || '').trim().toUpperCase() === TRANSPORT_MODE.METRO_RAIL
+        ? 'Metro Rail extension API support is not confirmed. Submit the extension through the GST E-Way Bill portal.'
+        : 'GSP not configured. Extend the EWB manually on the selected E-Way Bill portal.',
+      ewbPayload: payload,
     }
   }
 
   try {
     const token = await getEwbAuthToken(config)
     const baseUrl = getIrpBaseUrl(config)
-
     const res = await fetch(`${baseUrl}${EWB_EXTEND}`, {
       method: 'POST',
       headers: {
@@ -434,54 +584,43 @@ export async function extendEwb(
         'Content-Type': 'application/json',
         'gsp-code': config.gspCode,
       },
-      body: JSON.stringify({
-        ewbNo,
-        vehicleNo: transporter.vehicleNo,
-        transMode: toNicTransportMode(transporter.modeOfTransport),
-        fromPlace: transporter.fromPlace || 'Location',
-        fromState: transporter.fromState,
-        remainingDistance: String(transporter.distanceKm || 0),
-        consignmentStatus: 'IN_TRANSIT',
-      }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(20000),
     })
-
     if (!res.ok) {
-      const errText = `HTTP ${res.status}`
-      return {
-        success: false,
-        mode: 'LIVE',
-        errorMessage: `EWB extend HTTP ${res.status}: ${errText.slice(0, 500)}`,
-      }
+      return { success: false, mode: 'LIVE', errorMessage: `EWB extend HTTP ${res.status}.` }
     }
 
     const data = await res.json()
-    if (data.Status === 1 || data.Status === '1') {
-      const returnedEwbNo = String(data.Result?.EwbNo || ewbNo)
-      if (!isValidEwbNumber(returnedEwbNo) || typeof data.Result?.EwbValidUpto !== 'string' || !data.Result.EwbValidUpto.trim()) {
+    if (data.Status === 1 || data.Status === '1' || data.status === '1') {
+      const result = data.Result || data.result || data
+      const returnedEwbNo = String(result.EwbNo || result.ewayBillNo || ewbNo)
+      const validUpto = normalizeEwbValidityDate(result.EwbValidUpto || result.validUpto)
+      if (!isValidEwbNo(returnedEwbNo) || !validUpto) {
         return { success: false, mode: 'LIVE', errorMessage: 'E-Way Bill service returned success without a valid EWB number and updated validity.' }
       }
       return {
         success: true,
         mode: 'LIVE',
         ewbNo: returnedEwbNo,
-        ewbDate: data.Result?.EwbDate,
-        ewbValidUpto: data.Result.EwbValidUpto,
+        ewbDate: result.EwbDate || result.updatedDate,
+        ewbValidUpto: validUpto,
       }
     }
-
-    const errorMessages = (data.ErrorDetails || []).map((e: any) => e.ErrorMessage).join('; ')
+    const rawErrors = Array.isArray(data.ErrorDetails)
+      ? data.ErrorDetails
+      : Array.isArray(data.error?.errorCodes) ? data.error.errorCodes : []
+    const errorMessages = rawErrors
+      .map((e: any) => typeof e === 'string' ? e : e.ErrorMessage || e.message || String(e))
+      .join('; ')
+    const rawErrorCode = data.error?.errorCodes
     return {
       success: false,
       mode: 'LIVE',
-      errorMessage: errorMessages || data.Message || 'EWB extension failed',
+      errorMessage: errorMessages || (rawErrorCode != null && !Array.isArray(rawErrorCode) ? String(rawErrorCode) : '') || data.Message || data.message || 'EWB extension failed',
     }
   } catch (err: any) {
-    return {
-      success: false,
-      mode: 'LIVE',
-      errorMessage: `Network error: ${err?.message || 'Unknown'}`,
-    }
+    return { success: false, mode: 'LIVE', errorMessage: `Network error: ${err?.message || 'Unknown'}` }
   }
 }
 
