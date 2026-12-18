@@ -157,8 +157,17 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
       }
 
-      if (transporter.modeOfTransport !== TRANSPORT_MODE.ROAD && !transporter.transDocNo?.trim()) {
+      const requiresTransportDocument = [
+        TRANSPORT_MODE.RAIL,
+        TRANSPORT_MODE.AIR,
+        TRANSPORT_MODE.SHIP,
+        TRANSPORT_MODE.METRO_RAIL,
+      ].includes(transporter.modeOfTransport as any)
+      if (requiresTransportDocument && !transporter.transDocNo?.trim()) {
         return NextResponse.json({ error: 'A transport document number is required for rail, air, ship, and metro rail.' }, { status: 400 })
+      }
+      if (!!transporter.transDocNo?.trim() !== !!transporter.transDocDate) {
+        return NextResponse.json({ error: 'Provide both the transport document number and date, or leave both blank.' }, { status: 400 })
       }
 
       if (transporter.vehicleNo && !/^[A-Z]{2}\d{1,2}[A-Z]{1,2}\d{3,4}$/.test(transporter.vehicleNo.replace(/\s+/g, '').toUpperCase())) {
