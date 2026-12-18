@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { submitToIrp } from '../.test-build/irp-integration.js'
-import { generateEwbDirect, TRANSPORT_MODE, toNicTransportMode } from '../.test-build/ewb-integration.js'
+import { generateEwbDirect, TRANSPORT_MODE, toNicTransportMode, formatEwbTransportDocumentDate, buildEwbDirectPayload } from '../.test-build/ewb-integration.js'
 
 const originalFetch = globalThis.fetch
 const validIrn = 'a'.repeat(64)
@@ -214,4 +214,41 @@ test('EWB direct payload emits NIC transport code, not the UI semantic value', a
   }, null)
   assert.equal(result.mode, 'MANUAL')
   assert.equal(result.ewbPayload.transMode, '2')
+})
+
+
+test('EWB transport document dates serialize to NIC DD/MM/YYYY format', () => {
+  assert.equal(formatEwbTransportDocumentDate('2026-12-18'), '18/12/2026')
+  assert.equal(formatEwbTransportDocumentDate('18/12/2026'), '18/12/2026')
+  assert.equal(formatEwbTransportDocumentDate(''), '')
+  assert.equal(formatEwbTransportDocumentDate(null), '')
+})
+
+test('direct EWB payload separates taxable value from final invoice value', () => {
+  const payload = buildEwbDirectPayload({
+    invoiceNumber: 'INV-001',
+    invoiceDate: '18/12/2026',
+    partyName: 'Customer',
+    totalAmount: 1180,
+    supplierGstin: '18ABCDE1234F1Z5',
+    supplierName: 'Supplier',
+    supplierStateCode: '18',
+    items: [{ hsnCode: '12345678', name: 'Item', quantity: 1, unit: 'PCS', taxableValue: 1000, gstRate: 18 }],
+  }, { modeOfTransport: TRANSPORT_MODE.RAIL, distanceKm: 20, transDocNo: 'RR-123', transDocDate: '2026-12-18' })
+  assert.equal(payload.totalValue, '1000.00')
+  assert.equal(payload.totInvValue, '1180.00')
+  assert.equal(payload.transDocDate, '18/12/2026')
+})
+
+test('Metro Rail is routed to manual submission for production GSP configurations', async () => {
+  const productionConfig = { ...config('mock-ewb-metro-production'), irpEnv: 'production' }
+  const result = await generateEwbDirect(sale, {
+    modeOfTransport: TRANSPORT_MODE.METRO_RAIL,
+    distanceKm: 120,
+    transDocNo: 'MR-12345',
+    transDocDate: '2026-12-18',
+  }, productionConfig)
+  assert.equal(result.mode, 'MANUAL')
+  assert.equal(result.ewbPayload.transMode, '6')
+  assert.equal(result.ewbPayload.transDocDate, '18/12/2026')
 })
