@@ -263,7 +263,7 @@ export async function POST(req: NextRequest) {
             if (streamCancelled || abortController.signal.aborted) return
             aiFailed = true
             provider = 'Support fallback'
-            response = 'The private Local LLM is currently unavailable. Your message has been saved for support review. Please do not share passwords or OTPs in chat.'
+            response = 'PranBhai is currently unavailable. Your message has been saved for support review. Please do not share passwords or OTPs in chat.'
             console.error('[HelpChat] Local LLM streaming failed:', aiError)
             if (!emit('fallback', { response })) return
           }
