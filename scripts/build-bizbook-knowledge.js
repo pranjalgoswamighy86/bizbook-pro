@@ -4,13 +4,20 @@ const path = require('node:path')
 
 const root = process.cwd()
 const sources = [
-  'src/app/api',
+  'src/app',
   'src/lib',
   'src/components',
+  'scripts',
+  '.github/workflows',
+  'electron',
   'prisma/schema.prisma',
   'docs',
   'README.md',
   'package.json',
+  'next.config.ts',
+  'tsconfig.json',
+  'postbuild.js',
+  'railway.json',
 ]
 const excluded = /(^|\/)(\.env[^/]*|secrets?|private|uploads?|user-data|backups?|node_modules|\.next|dist|build|generated|coverage|\.git)(\/|$)/i
 const sensitiveSource = /(^|\/)src\/app\/api\/(admin|super-admin|internal|auth|security)(\/|$)|(^|\/)src\/lib\/.*(crypto|credential|session|password|security|rate-limit)/i
