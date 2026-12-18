@@ -16,7 +16,6 @@
  */
 
 import { db } from './db'
-import { rawDb } from './db-soft-delete'
 
 type TenantUpsertArgs = {
   where: { id: string }
