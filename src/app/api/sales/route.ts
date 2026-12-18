@@ -4,7 +4,7 @@ import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
 import { assertJEBalance } from '@/lib/je-balance'
 import { findInvalidStockTrackedLines } from '@/lib/stock-line-validation'
 // ---- SECURITY PATCH v1 imports ----
-import { requireAuthAndTenant, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 // v4.155: Auto Excel backup after every sale create/update/delete
 import { triggerAutoBackup } from '@/lib/auto-backup'
 // -----------------------------------
@@ -24,6 +24,10 @@ import { triggerAutoBackup } from '@/lib/auto-backup'
 
 export async function POST(req: NextRequest) {
   try {
+    // Reject unauthenticated callers before parsing potentially large request bodies.
+    const auth = await requireAuth(req)
+    if (auth instanceof NextResponse) return auth
+
     const body = await req.json()
     const { action, tenantId } = body
 
