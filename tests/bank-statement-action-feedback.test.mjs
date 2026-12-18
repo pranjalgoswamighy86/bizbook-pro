@@ -15,6 +15,7 @@ test('bank transaction save reports server and network failures and prevents dup
 
 test('bank transaction archive never reports success when the API request fails', () => {
   const handler = source.slice(source.indexOf('const handleDelete'), source.indexOf('const handleMatchTransaction'))
+  assert.match(handler, /if \(!tenant\)/)
   assert.match(handler, /if \(!res\.ok\)/)
   assert.match(handler, /Unable to archive transaction/)
   assert.match(handler, /finally\s*\{\s*setDeletingId\(null\)/)
