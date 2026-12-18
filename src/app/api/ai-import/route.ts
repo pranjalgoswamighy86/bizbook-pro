@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { analyzeWithAI } from '@/lib/multi-ai'
-import { requireAuthAndTenant, requireAuthAndRole } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndTenant, requireAuthAndRole } from '@/lib/api-helpers'
 import { postSaleJE, postPurchaseJE, postExpenseJE } from '@/lib/gl-posting'
 import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
 import { roundTo2 } from '@/lib/gst-utils'
@@ -88,6 +88,10 @@ function parseDelimitedText(input: string, delimiter: string): string[][] {
 
 export async function POST(req: NextRequest) {
   try {
+    // Authenticate before multipart parsing or file buffering.
+    const auth = await requireAuth(req)
+    if (auth instanceof NextResponse) return auth
+
     const contentType = req.headers.get('content-type') || ''
 
     // ============================================================
