@@ -17,6 +17,7 @@ import {
   generateEwbDirect,
   cancelEwb,
   extendEwb,
+  buildEwbExtensionPayload,
   isValidEwbNo,
   calculateEwbValidityDays,
   TRANSPORT_MODE,
@@ -542,72 +543,79 @@ export async function POST(req: NextRequest) {
     // Action: extend — extend EWB validity (before expiry)
     // ============================================================
     if (action === 'extend') {
-      const { saleId, vehicleNo, modeOfTransport, distanceKm, fromPlace, fromState } = body
-      if (!saleId) {
-        return NextResponse.json({ error: 'Sale ID required' }, { status: 400 })
-      }
+      const {
+        saleId, vehicleNo, modeOfTransport, fromPlace, fromState, fromPincode,
+        remainingDistance, distanceKm, extensionReasonCode, extensionRemarks,
+        transitType, transDocNo, transDocDate, addressLine1, addressLine2, addressLine3,
+      } = body
+      if (!saleId) return NextResponse.json({ error: 'Sale ID required' }, { status: 400 })
 
       const sale = await db.sale.findFirst({ where: { id: saleId, tenantId, isDeleted: false } })
-      if (!sale) {
-        return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
-      }
-
+      if (!sale) return NextResponse.json({ error: 'Sale not found' }, { status: 404 })
       if (!sale.ewayBillNo || sale.ewayBillStatus !== 'GENERATED') {
-        return NextResponse.json({
-          error: 'Only an active EWB can be extended.',
-        }, { status: 400 })
+        return NextResponse.json({ error: 'Only an active EWB can be extended.' }, { status: 400 })
       }
-
       if (!sale.ewayBillValidUpto) {
-        return NextResponse.json({
-          error: 'EWB validity date is missing.',
-        }, { status: 400 })
+        return NextResponse.json({ error: 'EWB validity date is missing.' }, { status: 400 })
       }
 
-      // Extension must be requested BEFORE expiry
-      const now = Date.now()
       const validUpto = new Date(sale.ewayBillValidUpto).getTime()
-      if (!Number.isFinite(validUpto) || now > validUpto) {
+      if (!Number.isFinite(validUpto) || Date.now() > validUpto) {
         return NextResponse.json({
-          error: 'The EWB validity has expired. Expired EWBs cannot be extended; generate a new one instead.',
+          error: 'The EWB validity has expired. Verify the EWB on the portal before attempting an extension.',
         }, { status: 400 })
       }
 
-      if (!vehicleNo) {
-        return NextResponse.json({
-          error: 'New vehicle number is required to extend the EWB.',
-        }, { status: 400 })
+      const extensionDetails = {
+        vehicleNo: String(vehicleNo || ''),
+        modeOfTransport: String(modeOfTransport || TRANSPORT_MODE.ROAD),
+        fromPlace: String(fromPlace || ''),
+        fromState: fromState as string | number,
+        fromPincode: fromPincode as string | number,
+        remainingDistance: Number(remainingDistance ?? distanceKm),
+        extensionReasonCode: Number(extensionReasonCode),
+        extensionRemarks: String(extensionRemarks || ''),
+        transitType,
+        transDocNo: String(transDocNo || ''),
+        transDocDate: String(transDocDate || ''),
+        addressLine1: String(addressLine1 || ''),
+        addressLine2: String(addressLine2 || ''),
+        addressLine3: String(addressLine3 || ''),
       }
 
-      const selectedMode = modeOfTransport || TRANSPORT_MODE.ROAD
-      if (!isSupportedTransportMode(selectedMode)) {
-        return NextResponse.json({ error: 'Select a supported mode of transport.' }, { status: 400 })
-      }
-      const transporter: TransporterDetails = {
-        vehicleNo: String(vehicleNo).replace(/\s+/g, '').toUpperCase(),
-        modeOfTransport: selectedMode,
-        distanceKm: Number(distanceKm) || 0,
-        fromPlace,
-        fromState,
+      let extensionPayload: Record<string, unknown>
+      try {
+        extensionPayload = buildEwbExtensionPayload(sale.ewayBillNo, extensionDetails)
+      } catch (error: any) {
+        return NextResponse.json({ error: error?.message || 'Invalid EWB extension details.' }, { status: 400 })
       }
 
-      const result = await extendEwb(sale.ewayBillNo, transporter, await getEffectiveGspConfig(tenantId))
-
-      if (!result.success) {
+      const result = await extendEwb(sale.ewayBillNo, extensionDetails, await getEffectiveGspConfig(tenantId))
+      if (result.mode === 'MANUAL') {
         return NextResponse.json({
           success: false,
-          mode: result.mode,
-          error: result.errorMessage || 'EWB extension failed',
+          mode: 'MANUAL',
+          payload: result.ewbPayload || extensionPayload,
+          instructions: 'Submit this complete extension payload through the business-selected GST E-Way Bill portal, then record the updated validity returned by the portal.',
+          error: result.errorMessage,
+        })
+      }
+      if (!result.success || !result.ewbValidUpto) {
+        return NextResponse.json({
+          success: false,
+          mode: 'LIVE',
+          error: result.errorMessage || 'EWB extension failed or returned no updated validity.',
         }, { status: 502 })
       }
 
       const updated = await db.sale.update({
         where: { id: saleId, tenantId, isDeleted: false },
         data: {
-          ewayBillValidUpto: result.ewbValidUpto || sale.ewayBillValidUpto,
+          ewayBillValidUpto: result.ewbValidUpto,
           ewayBillStatus: 'EXTENDED',
-          vehicleNo: transporter.vehicleNo,
-          modeOfTransport: transporter.modeOfTransport,
+          vehicleNo: extensionDetails.vehicleNo,
+          modeOfTransport: extensionDetails.modeOfTransport,
+          distanceKm: extensionDetails.remainingDistance,
         },
       })
 
@@ -618,10 +626,15 @@ export async function POST(req: NextRequest) {
         action: 'UPDATE',
         entityType: 'E-Way Bill',
         entityName: `EWB ${sale.ewayBillNo} extended for ${sale.invoiceNumber}`,
-        changes: { saleId, ewbNo: sale.ewayBillNo, newValidUpto: result.ewbValidUpto },
+        changes: {
+          saleId,
+          ewbNo: sale.ewayBillNo,
+          newValidUpto: result.ewbValidUpto,
+          extensionReasonCode: extensionDetails.extensionReasonCode,
+          remainingDistance: extensionDetails.remainingDistance,
+        },
       })
-
-      return NextResponse.json({ success: true, sale: updated })
+      return NextResponse.json({ success: true, mode: 'LIVE', sale: updated })
     }
 
     // ============================================================
