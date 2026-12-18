@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
-import { requireAuthAndRole } from '@/lib/api-helpers'
+import { requireAuthAndRole, requireAuth } from '@/lib/api-helpers'
 import { buildBackupRecords } from '@/lib/backup-utils'
 import { buildMastersXml, buildVouchersXml } from '@/lib/xml-export'
 
