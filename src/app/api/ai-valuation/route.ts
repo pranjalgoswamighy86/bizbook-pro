@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { analyzeWithAI } from '@/lib/multi-ai'
-import { requireAuthAndTenant } from '@/lib/api-helpers'
+import { requireAuth, requireAuthAndTenant } from '@/lib/api-helpers'
 import { aggregateFinancialYears, calculateValuation, normalizeAiValuationSummary } from '@/lib/ai-valuation-calculations'
 
 function getFinancialYearLabel(startYear: number): string {
@@ -10,6 +10,9 @@ function getFinancialYearLabel(startYear: number): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
+
     const body = await req.json()
     const tenantId = typeof body?.tenantId === 'string' ? body.tenantId : ''
     const auth = await requireAuthAndTenant(req, tenantId)
