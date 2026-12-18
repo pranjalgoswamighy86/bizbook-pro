@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildEwbExtensionPayload, extendEwb } from '../.test-build/ewb-integration.js'
+import { buildEwbExtensionPayload, extendEwb, normalizeEwbValidityDate } from '../.test-build/ewb-integration.js'
 import { readFileSync } from 'node:fs'
 
 const route = readFileSync('src/app/api/eway-bill/route.ts', 'utf8')
@@ -90,4 +90,13 @@ test('extended E-Way Bills remain active for another extension and cancellation'
   assert.match(cancel, /\['GENERATED', 'EXTENDED'\]/)
   assert.match(extend, /\['GENERATED', 'EXTENDED'\]/)
   assert.doesNotMatch(extend, /distanceKm: extensionDetails\.remainingDistance/)
+})
+
+test('NIC validity timestamps are normalized from IST to UTC without host timezone dependence', () => {
+  assert.equal(normalizeEwbValidityDate('18/12/2026 11:59:00 PM'), '2026-12-18T18:29:00.000Z')
+  assert.equal(normalizeEwbValidityDate('18/12/2026 23:59:00'), '2026-12-18T18:29:00.000Z')
+  assert.equal(normalizeEwbValidityDate('2026-12-18T23:59:00Z'), '2026-12-18T23:59:00.000Z')
+  assert.equal(normalizeEwbValidityDate('2026-12-18'), '2026-12-17T18:30:00.000Z')
+  assert.equal(normalizeEwbValidityDate('31/02/2026 11:00:00 PM'), null)
+  assert.equal(normalizeEwbValidityDate('not-a-date'), null)
 })
