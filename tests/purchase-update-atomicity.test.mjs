@@ -26,7 +26,7 @@ test('purchase update failures propagate and external backup runs after commit',
   assert.ok(updateBlock.includes('throw new Error(`[PURCHASE-INTEGRITY]'))
   assert.ok(!updateBlock.includes('warnings.push'))
   const transactionEnd = updateBlock.indexOf("isolationLevel: 'Serializable'")
-  const backup = updateBlock.indexOf("triggerAutoBackup(tenantId, 'purchase:update')")
+  const backup = updateBlock.indexOf("triggerAutoBackup(access.tenantId, 'purchase:update')")
   assert.ok(transactionEnd >= 0 && backup > transactionEnd)
 })
 
