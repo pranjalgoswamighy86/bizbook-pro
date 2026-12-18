@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
+import { requireAuthAndRole, writeAuditLog, requireAuth } from '@/lib/api-helpers'
 import { db } from '@/lib/db-soft-delete'
 import sharp from 'sharp'
 
@@ -42,6 +42,10 @@ import sharp from 'sharp'
 
 export async function POST(req: NextRequest) {
   try {
+    // Authenticate before consuming potentially large image data URLs.
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
+
     const body = await req.json()
     const { tenantId, logoBase64 } = body
 

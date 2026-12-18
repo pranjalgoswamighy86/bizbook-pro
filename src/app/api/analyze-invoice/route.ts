@@ -93,6 +93,10 @@ async function extractPdfText(pdfBase64: string): Promise<string> {
 
 export async function POST(req: NextRequest) {
   try {
+    // Authenticate before buffering invoice JSON or file data.
+    const sessionAuth = await requireAuth(req)
+    if (sessionAuth instanceof NextResponse) return sessionAuth
+
     const contentLength = Number(req.headers.get('content-length') || 0)
     if (contentLength > MAX_REQUEST_BYTES) {
       return NextResponse.json({ error: 'Invoice file exceeds the 10 MB upload limit.' }, { status: 413 })
