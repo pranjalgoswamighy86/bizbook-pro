@@ -78,6 +78,12 @@ export function isSupportedTransportMode(value: unknown): value is string {
     || Object.prototype.hasOwnProperty.call(LEGACY_TRANSPORT_MODE_CODES, normalized)
 }
 
+export function requiresTransportDocument(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const normalized = value.trim().toUpperCase()
+  return ['RAIL', 'AIR', 'SHIP', 'METRO_RAIL', 'R', '1', 'S'].includes(normalized)
+}
+
 export function toNicTransportMode(value?: string): string {
   if (!value) return NIC_TRANSPORT_MODE_CODES.ROAD
   const normalized = value.trim().toUpperCase()
