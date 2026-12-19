@@ -474,7 +474,8 @@ export function PurchaseRegister() {
 
         {/* ===== ADD/EDIT PURCHASE DIALOG ===== */}
         <Dialog open={showForm} onOpenChange={(open) => { if (!open && !saving) { setShowForm(false) } }}>
-          <DialogContent className="max-w-6xl max-h-[92vh] overflow-y-auto p-6 sm:p-8" onKeyDown={handleEnterToNextField}>
+          <DialogContent className="max-w-6xl max-h-[92vh] overflow-y-auto p-6 sm:p-8">
+            <div onKeyDown={handleEnterToNextField}>
             <DialogHeader>
               <DialogTitle className="text-lg flex items-center gap-2">
                 {editingId ? 'Edit Purchase' : 'New Purchase'}
@@ -858,7 +859,8 @@ export function PurchaseRegister() {
                 {saving ? 'Saving...' : (editingId ? 'Update' : 'Save')}
               </Button>
             </DialogFooter>
-          </DialogContent>
+                      </div>
+</DialogContent>
         </Dialog>
 
         {/* ===== VIEW PURCHASE DIALOG ===== */}
