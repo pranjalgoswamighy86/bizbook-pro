@@ -82,9 +82,6 @@ const navItems: NavItem[] = [
   { id: 'super-admin-subscriptions', label: 'Super Admin Panel', icon: <Crown className="h-4 w-4" />, minRole: 'SUPER_ADMIN' },
   // v4.156: Removed 'payment-proof-review' — Razorpay auto-verifies all payments now.
   // Manual proof upload + review is no longer needed.
-  // v4.110: Removed separate 'help-support-management' nav item — now unified into the
-  // Help & Support button at the bottom of the sidebar. The HelpModal already has a
-  // "Manage" tab for SUPER_ADMIN that shows the same ticket-management interface.
   { id: 'backup', label: 'Backup & Restore', icon: <HardDrive className="h-4 w-4" />, minRole: 'MAIN_ADMIN' },
   { id: 'settings', label: 'Settings', icon: <Settings className="h-4 w-4" />, minRole: 'MAIN_ADMIN' },
 ]
@@ -430,10 +427,6 @@ export function AppSidebar() {
           {sidebarContent}
         </div>
         {backupDialog}
-        {/* v4.51: Fix — HelpModal was only mounted on desktop, never on mobile.
-            Clicking Help button on mobile did nothing because the modal component
-            wasn't in the render tree. Now mounted in BOTH paths. */}
-        <HelpModal open={showHelp} onClose={() => setShowHelp(false)} initialTab={helpInitialTab} />
       </>
     )
   }
