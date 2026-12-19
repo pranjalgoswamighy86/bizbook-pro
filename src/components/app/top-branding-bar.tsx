@@ -14,12 +14,14 @@
  */
 
 import { useAppStore, getRoleLabel } from '@/store/app-store'
-import { LogOut, Crown, Sparkles, TrendingUp, Menu } from 'lucide-react'
+import { LogOut, Crown, Sparkles, TrendingUp, Menu, HelpCircle } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useState, useEffect } from 'react'
 import { DownloadForDesktop } from '@/components/app/download-for-desktop'
 import { authFetch } from '@/lib/auth-fetch'
 import { Button } from '@/components/ui/button'
+import { HelpModal } from '@/components/app/help-modal'
+import { onOpenHelpChat } from '@/lib/help-chat-trigger'
 
 interface SubscriptionInfo {
   planName: string
@@ -41,6 +43,8 @@ export function TopBrandingBar() {
   const router = useRouter()
   const [subInfo, setSubInfo] = useState<SubscriptionInfo | null>(null)
   const [isMobile, setIsMobile] = useState(false)
+  const [showHelp, setShowHelp] = useState(false)
+  const [helpInitialTab, setHelpInitialTab] = useState<'faq' | 'guides' | 'chat' | 'management'>('faq')
 
   // Detect mobile screen size — used to show hamburger menu + hide desktop-only buttons
   useEffect(() => {
@@ -48,6 +52,15 @@ export function TopBrandingBar() {
     checkMobile()
     window.addEventListener('resize', checkMobile)
     return () => window.removeEventListener('resize', checkMobile)
+  }, [])
+
+  // Keep Help & Support available from the global top-right header on desktop and mobile.
+  useEffect(() => {
+    const unsubscribe = onOpenHelpChat(() => {
+      setHelpInitialTab('chat')
+      setShowHelp(true)
+    })
+    return unsubscribe
   }, [])
 
   // v5.1: PWA install prompt handling moved to DownloadForDesktop component
@@ -131,6 +144,19 @@ export function TopBrandingBar() {
 
       {/* ============= RIGHT ZONE: Download Desktop (DESKTOP ONLY) + Subscription + Profile + Logout ============= */}
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-9 px-2 sm:px-3 gap-1.5 shrink-0"
+          onClick={() => { setHelpInitialTab('faq'); setShowHelp(true) }}
+          aria-label="Help and Support"
+          title="Help & Support"
+        >
+          <HelpCircle className="h-4 w-4" />
+          <span className="hidden sm:inline text-xs">Help</span>
+        </Button>
+
         {/* v6.28.26: DownloadForDesktop component now handles its own visibility
             logic internally (Electron → hide, Mobile → hide, Desktop browser → show).
             No need for external isMobile / hidden md:flex guards. */}
@@ -208,6 +234,7 @@ export function TopBrandingBar() {
           </svg>
         </button>
       </div>
+      <HelpModal open={showHelp} onClose={() => setShowHelp(false)} initialTab={helpInitialTab} />
     </header>
   )
 }
