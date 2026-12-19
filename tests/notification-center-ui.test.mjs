@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const center = readFileSync('src/components/app/notification-center.tsx', 'utf8')
-const sidebar = readFileSync('src/components/app/sidebar.tsx', 'utf8')
+const header = readFileSync('src/components/app/top-branding-bar.tsx', 'utf8')
 
 test('notification center loads only the selected authenticated tenant inbox', () => {
   assert.ok(center.includes('useAppStore((state) => state.tenant?.id)'))
@@ -28,7 +28,8 @@ test('notification center refreshes while open and avoids background polling', (
   assert.ok(center.includes('clearInterval(timer)'))
 })
 
-test('notification center is reachable from the main application sidebar', () => {
-  assert.ok(sidebar.includes('NotificationCenterButton'))
-  assert.ok(sidebar.includes('<NotificationCenterButton') && sidebar.includes('/>'))
+test('notification center is reachable from the global header on desktop and mobile', () => {
+  assert.ok(header.includes("import { NotificationCenterButton } from '@/components/app/notification-center'"))
+  assert.ok(header.includes('<NotificationCenterButton compact />'))
+  assert.match(center, /compact \? 'relative inline-flex h-9 w-9/)
 })
