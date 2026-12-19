@@ -23,6 +23,7 @@ import { GstinInput } from '@/components/app/gstin-input'
 import { ItemSuggest } from '@/components/app/item-suggest'
 import { triggerBackupDownload } from '@/hooks/use-excel-backup'
 import { authFetch } from '@/lib/auth-fetch'
+import { handleEnterToNextField } from '@/lib/form-keyboard'
 
 // ===== ENHANCED ITEM INTERFACE =====
 interface TaxEntry {
@@ -474,6 +475,7 @@ export function PurchaseRegister() {
         {/* ===== ADD/EDIT PURCHASE DIALOG ===== */}
         <Dialog open={showForm} onOpenChange={(open) => { if (!open && !saving) { setShowForm(false) } }}>
           <DialogContent className="max-w-6xl max-h-[92vh] overflow-y-auto p-6 sm:p-8">
+            onKeyDown={handleEnterToNextField}
             <DialogHeader>
               <DialogTitle className="text-lg flex items-center gap-2">
                 {editingId ? 'Edit Purchase' : 'New Purchase'}
