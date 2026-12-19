@@ -98,3 +98,7 @@ test('local LLM timeout helpers enforce safe total and idle bounds', () => {
 test('help chat allows the full bounded local inference and idle window', () => {
   assert.match(helpChatRoute, /timeoutMs:\s*120000,\s*idleTimeoutMs:\s*30000/)
 })
+
+test('streaming system prompt uses real paragraph separators, matching non-streaming inference', () => {
+  assert.ok(multiAI.includes(".join('\\n\\n')"), 'streaming system prompt must join instructions with actual newlines')
+})
