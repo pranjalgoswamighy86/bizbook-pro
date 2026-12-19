@@ -1144,8 +1144,7 @@ export function SaleRegister() {
 
         {/* ===== ADD/EDIT SALE DIALOG ===== */}
         <Dialog open={showForm} onOpenChange={(open) => { if (!open && !saving) { setShowForm(false) } }}>
-          <DialogContent className="max-w-5xl max-h-[92vh] overflow-y-auto">
-            onKeyDown={handleEnterToNextField}
+          <DialogContent className="max-w-5xl max-h-[92vh] overflow-y-auto" onKeyDown={handleEnterToNextField}>
             <DialogHeader><DialogTitle className="text-lg">{editingId ? 'Edit Sale' : 'New Sale Invoice'}</DialogTitle></DialogHeader>
             <div className="space-y-5">
               {/* Invoice Info */}
