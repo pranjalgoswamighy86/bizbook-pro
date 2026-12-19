@@ -44,7 +44,6 @@ import { useState, useEffect, useCallback } from 'react'
 import { useToast } from '@/hooks/use-toast'
 import { BackupImportDialog } from '@/components/modules/backup-import-dialog'
 import { authFetch } from '@/lib/auth-fetch'
-import { NotificationCenterButton } from '@/components/app/notification-center'
 
 interface NavItem {
   id: ViewType
@@ -534,8 +533,6 @@ export function AppSidebar() {
               {sidebarOpen && <span className="truncate">{item.label}</span>}
             </button>
           ))}
-
-          <NotificationCenterButton collapsed={!sidebarOpen} />
 
         </nav>
       </ScrollArea>
