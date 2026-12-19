@@ -22,6 +22,7 @@ import { authFetch } from '@/lib/auth-fetch'
 import { Button } from '@/components/ui/button'
 import { HelpModal } from '@/components/app/help-modal'
 import { onOpenHelpChat } from '@/lib/help-chat-trigger'
+import { NotificationCenterButton } from '@/components/app/notification-center'
 
 interface SubscriptionInfo {
   planName: string
@@ -144,6 +145,7 @@ export function TopBrandingBar() {
 
       {/* ============= RIGHT ZONE: Download Desktop (DESKTOP ONLY) + Subscription + Profile + Logout ============= */}
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <NotificationCenterButton compact />
         <Button
           type="button"
           variant="ghost"
