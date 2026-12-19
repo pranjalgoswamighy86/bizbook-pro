@@ -23,7 +23,7 @@ test('local knowledge excludes archived document generators with superseded tech
   assert.match(builder, /staleKnowledgeSources = new Set/)
   assert.ok(builder.includes("'scripts/generate-docs.py'"))
   assert.ok(builder.includes("'scripts/build_backend_doc.py'"))
-  assert.match(builder, /!staleKnowledgeSources\\.has\\(rel\\)/)
+  assert.match(builder, /!staleKnowledgeSources\.has\(rel\)/)
 })
 
 test('Railway Nixpacks build regenerates the PranBhai knowledge index before Next.js compilation', () => {
