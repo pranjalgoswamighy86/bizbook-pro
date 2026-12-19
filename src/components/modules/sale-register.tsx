@@ -24,6 +24,7 @@ import { GstinInput } from '@/components/app/gstin-input'
 import { ItemSuggest } from '@/components/app/item-suggest'
 import { triggerBackupDownload } from '@/hooks/use-excel-backup'
 import { authFetch } from '@/lib/auth-fetch'
+import { handleEnterToNextField } from '@/lib/form-keyboard'
 
 // ===== ENHANCED ITEM INTERFACE =====
 interface TaxEntry {
@@ -1144,6 +1145,7 @@ export function SaleRegister() {
         {/* ===== ADD/EDIT SALE DIALOG ===== */}
         <Dialog open={showForm} onOpenChange={(open) => { if (!open && !saving) { setShowForm(false) } }}>
           <DialogContent className="max-w-5xl max-h-[92vh] overflow-y-auto">
+            onKeyDown={handleEnterToNextField}
             <DialogHeader><DialogTitle className="text-lg">{editingId ? 'Edit Sale' : 'New Sale Invoice'}</DialogTitle></DialogHeader>
             <div className="space-y-5">
               {/* Invoice Info */}
