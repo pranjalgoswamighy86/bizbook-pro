@@ -34,7 +34,6 @@ import {
   Sparkles,
   Crown,
   // v4.156: ShieldCheck removed — was only used for payment-proof-review (deleted)
-  HelpCircle,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -42,10 +41,8 @@ import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
 import { getRoleLabel } from '@/store/app-store'
 import { useState, useEffect, useCallback } from 'react'
-import { onOpenHelpChat } from '@/lib/help-chat-trigger' // v6.17: F1 → AI Support Chat
 import { useToast } from '@/hooks/use-toast'
 import { BackupImportDialog } from '@/components/modules/backup-import-dialog'
-import { HelpModal } from '@/components/app/help-modal' // v4.49: Help & Support modal
 import { authFetch } from '@/lib/auth-fetch'
 import { NotificationCenterButton } from '@/components/app/notification-center'
 
@@ -85,9 +82,6 @@ const navItems: NavItem[] = [
   { id: 'super-admin-subscriptions', label: 'Super Admin Panel', icon: <Crown className="h-4 w-4" />, minRole: 'SUPER_ADMIN' },
   // v4.156: Removed 'payment-proof-review' — Razorpay auto-verifies all payments now.
   // Manual proof upload + review is no longer needed.
-  // v4.110: Removed separate 'help-support-management' nav item — now unified into the
-  // Help & Support button at the bottom of the sidebar. The HelpModal already has a
-  // "Manage" tab for SUPER_ADMIN that shows the same ticket-management interface.
   { id: 'backup', label: 'Backup & Restore', icon: <HardDrive className="h-4 w-4" />, minRole: 'MAIN_ADMIN' },
   { id: 'settings', label: 'Settings', icon: <Settings className="h-4 w-4" />, minRole: 'MAIN_ADMIN' },
 ]
@@ -107,10 +101,6 @@ export function AppSidebar() {
   const [backupLoading, setBackupLoading] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
   const [showBackupImport, setShowBackupImport] = useState(false)
-  const [showHelp, setShowHelp] = useState(false) // v4.49: Help modal state
-  // v6.17: Which tab the HelpModal opens on. F1 / "AI Support Chat" menu
-  // action sets this to 'chat' via the global openHelpChat() event.
-  const [helpInitialTab, setHelpInitialTab] = useState<'faq' | 'guides' | 'chat' | 'management'>('faq')
   // Resolve system-admin visibility from the same server-side allowlist used by
   // support management. The persisted tenant role can be MAIN_ADMIN even when
   // this account is a deployment-configured SUPER_ADMIN.
@@ -174,29 +164,6 @@ export function AppSidebar() {
     setView(view)
     closeMobileDrawer()
   }
-
-  // v4.51: Fix Help button on mobile — close drawer BEFORE opening modal
-  // Without this, the drawer (z-50) and Dialog (z-50) compete for the same
-  // z-index level, and the drawer's translate-x transform creates a stacking
-  // context that traps the dialog behind it.
-  const handleHelpClick = useCallback(() => {
-    closeMobileDrawer() // Close drawer first (mobile)
-    // Small delay to let drawer close animation finish before opening modal
-    setHelpInitialTab('faq') // default tab when opened via sidebar button
-    setTimeout(() => setShowHelp(true), 100)
-  }, [closeMobileDrawer])
-
-  // v6.17: Listen for global "open help chat" events (F1, Electron menu).
-  // Opens the HelpModal directly on the AI Support Chat tab.
-  useEffect(() => {
-    const unsubscribe = onOpenHelpChat(() => {
-      setHelpInitialTab('chat')
-      closeMobileDrawer()
-      // Small delay so any closing drawer/animation doesn't trap the dialog
-      setTimeout(() => setShowHelp(true), 50)
-    })
-    return unsubscribe
-  }, [closeMobileDrawer])
 
   const handleDownloadBackup = async (format: 'json' | 'xml-masters' | 'xml-vouchers') => {
     if (!tenantId) return
@@ -369,20 +336,6 @@ export function AppSidebar() {
             </button>
           ))}
 
-          {/* v4.49: Help button — opens Help modal with FAQ + guides + AI chat
-              v4.51: Use handleHelpClick to close mobile drawer first
-              v4.67: Hide for Super Admin (they have Help & Support Management panel)
-              v4.110: Show for ALL users — Help & Support Management is now a tab inside
-                     the Help modal (Manage tab, SUPER_ADMIN only). One unified panel. */}
-          <NotificationCenterButton />
-          <button
-            onClick={handleHelpClick}
-            className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-            title={!sidebarOpen && !isMobile ? 'Help & Support' : undefined}
-          >
-            <HelpCircle className="h-4 w-4" />
-            <span className="truncate">Help &amp; Support</span>
-          </button>
         </nav>
       </ScrollArea>
 
@@ -474,10 +427,6 @@ export function AppSidebar() {
           {sidebarContent}
         </div>
         {backupDialog}
-        {/* v4.51: Fix — HelpModal was only mounted on desktop, never on mobile.
-            Clicking Help button on mobile did nothing because the modal component
-            wasn't in the render tree. Now mounted in BOTH paths. */}
-        <HelpModal open={showHelp} onClose={() => setShowHelp(false)} initialTab={helpInitialTab} />
       </>
     )
   }
@@ -588,16 +537,6 @@ export function AppSidebar() {
 
           <NotificationCenterButton collapsed={!sidebarOpen} />
 
-          {/* v4.50: Help button — desktop sidebar version (always show, even when collapsed)
-              v4.51: Use handleHelpClick for consistent behavior */}
-          <button
-            onClick={handleHelpClick}
-            className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-            title="Help & Support"
-          >
-            <HelpCircle className="h-4 w-4 flex-shrink-0" />
-            {sidebarOpen && <span className="truncate">Help &amp; Support</span>}
-          </button>
         </nav>
       </ScrollArea>
 
@@ -642,8 +581,6 @@ export function AppSidebar() {
 
       {backupDialog}
 
-      {/* v4.49: Help modal — mounted at sidebar root so it works in both desktop and mobile drawer */}
-      <HelpModal open={showHelp} onClose={() => setShowHelp(false)} initialTab={helpInitialTab} />
     </div>
   )
 }
