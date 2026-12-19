@@ -36,7 +36,7 @@ type InboxResponse = {
   nextCursor: string | null
 }
 
-export function NotificationCenterButton({ collapsed = false }: { collapsed?: boolean }) {
+export function NotificationCenterButton({ collapsed = false, compact = false }: { collapsed?: boolean; compact?: boolean }) {
   const router = useRouter()
   const tenantId = useAppStore((state) => state.tenant?.id)
   const [open, setOpen] = useState(false)
@@ -122,7 +122,7 @@ export function NotificationCenterButton({ collapsed = false }: { collapsed?: bo
         variant="ghost"
         size="sm"
         onClick={() => setOpen(true)}
-        className={`w-full gap-3 py-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground ${collapsed ? 'justify-center px-2' : 'justify-start px-3'}`}
+        className={compact ? 'relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-foreground hover:bg-accent hover:text-accent-foreground' : `w-full gap-3 py-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground ${collapsed ? 'justify-center px-2' : 'justify-start px-3'}`}
         title={collapsed ? 'Notifications' : undefined}
         aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'}
       >
