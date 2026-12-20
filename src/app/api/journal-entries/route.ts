@@ -108,8 +108,12 @@ export async function POST(req: NextRequest) {
               reference: created.reference,
               description: created.description,
               lineCount: created.lines.length,
-              totalDebits: normalizedLines.reduce((sum, line) => sum + line.debit, 0),
-              totalCredits: normalizedLines.reduce((sum, line) => sum + line.credit, 0),
+              totalDebits: roundTo2(normalizedLines.reduce((sum, line) => sum + line.debit, 0)),
+              totalCredits: roundTo2(normalizedLines.reduce((sum, line) => sum + line.credit, 0)),
+              lines: normalizedLines.map(line => ({
+                accountId: line.accountId, debit: line.debit, credit: line.credit,
+                description: line.description,
+              })),
             }),
           },
         })
@@ -290,6 +294,24 @@ export async function POST(req: NextRequest) {
             lines: { create: reversalLines },
           },
           include: { lines: { include: { account: true } } },
+        })
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user?.name || 'Unknown',
+            action: 'CREATE',
+            entityType: 'JournalEntry',
+            entityId: reverseEntry.id,
+            entityName: reverseEntry.reference || reverseEntry.description,
+            changes: JSON.stringify({
+              reversalOf: originalEntry.id,
+              reason: reason || null,
+              lineCount: reversalLines.length,
+              totalDebits: roundTo2(reversalLines.reduce((sum, line) => sum + line.debit, 0)),
+              totalCredits: roundTo2(reversalLines.reduce((sum, line) => sum + line.credit, 0)),
+            }),
+          },
         })
         return { entry: reverseEntry, alreadyReversed: false as const }
       }, { isolationLevel: 'Serializable' })
