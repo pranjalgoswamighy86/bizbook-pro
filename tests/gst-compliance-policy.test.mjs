@@ -40,8 +40,9 @@ test('Place of Supply must be a real GST state code', () => {
   assert.equal(normalizePlaceOfSupply(27), null)
 })
 
-test('e-invoice applicability uses PAN-level AATO above 5 crore; exactly 5 crore is not applicable', () => {
-  assert.equal(einvoiceObligation(5_00_00_000).applicable, false)
+test('e-invoice applicability uses PAN-level AATO of 5 crore or more', () => {
+  assert.equal(einvoiceObligation(4_99_99_999).applicable, false)
+  assert.equal(einvoiceObligation(5_00_00_000).applicable, true)
   assert.equal(einvoiceObligation(5_00_00_001).applicable, true)
   assert.equal(einvoiceObligation(null).applicable, null)
   assert.equal(einvoiceObligation(Number.NaN).applicable, null)
