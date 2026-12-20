@@ -67,6 +67,9 @@ test('sale GST split reads persisted Place of Supply first', () => {
 test('sale creation, edits and AI imports validate and preserve Place of Supply', () => {
   const sales = read('src/app/api/sales/route.ts')
   const imports = read('src/app/api/ai-import/route.ts')
+  const ui = read('src/components/modules/sale-register.tsx')
+  assert.match(ui, /Object\.entries\(STATE_CODES\)/)
+  assert.match(ui, /placeOfSupply: form\.placeOfSupply/)
   assert.match(sales, /validateSaleGstJurisdiction\(access\.tenantId, data\)/)
   assert.match(sales, /validateSaleGstJurisdiction\(access\.tenantId, effectiveGstFacts\)/)
   assert.match(imports, /normalizePlaceOfSupply\(s\.placeOfSupply\)/)
