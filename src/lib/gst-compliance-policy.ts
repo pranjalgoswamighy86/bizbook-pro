@@ -97,9 +97,13 @@ export function einvoiceObligation(panAato: number | null | undefined): Einvoice
 
 /** Whole days from invoice date to now; the 30-day window is inclusive of day 30. */
 export function isWithinReportingWindow(invoiceDate: Date, now: Date, windowDays: number | null): boolean {
-  const elapsedDays = (now.getTime() - invoiceDate.getTime()) / DAY_MS
+  const invoiceTime = invoiceDate instanceof Date ? invoiceDate.getTime() : Number.NaN
+  const nowTime = now instanceof Date ? now.getTime() : Number.NaN
+  if (!Number.isFinite(invoiceTime) || !Number.isFinite(nowTime)) return false
+  const elapsedDays = (nowTime - invoiceTime) / DAY_MS
   if (elapsedDays < 0) return false
   if (windowDays === null) return true
+  if (!Number.isFinite(windowDays) || windowDays < 0) return false
   return elapsedDays <= windowDays
 }
 
