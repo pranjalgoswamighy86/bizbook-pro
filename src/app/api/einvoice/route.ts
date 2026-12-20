@@ -140,7 +140,10 @@ export async function POST(req: NextRequest) {
         }, { status: 400 })
       }
       const supplyJurisdiction = resolveSupplyJurisdiction({ supplierGstin: tenant.gstNumber, placeOfSupply: sale.placeOfSupply, buyerGstin: sale.partyGst })
-      const isInterState = supplyJurisdiction.interState === true
+      if (supplyJurisdiction.interState === null) {
+        return NextResponse.json({ code: 'EINVOICE_PLACE_OF_SUPPLY_REQUIRED', error: 'A valid Place of Supply or buyer GSTIN is required before generating an e-invoice.' }, { status: 422 })
+      }
+      const isInterState = supplyJurisdiction.interState
       const placeOfSupplyCode = supplyJurisdiction.placeOfSupplyCode || buyerState
 
       // BUG FIX: SupTyp should correctly reflect supply type
@@ -534,7 +537,10 @@ export async function POST(req: NextRequest) {
       }
 
       const supplyJurisdiction = resolveSupplyJurisdiction({ supplierGstin: tenant.gstNumber, placeOfSupply: sale.placeOfSupply, buyerGstin })
-      const interState = supplyJurisdiction.interState === true
+      if (supplyJurisdiction.interState === null) {
+        return NextResponse.json({ code: 'EINVOICE_PLACE_OF_SUPPLY_REQUIRED', error: 'A valid Place of Supply or buyer GSTIN is required before generating an e-invoice.' }, { status: 422 })
+      }
+      const interState = supplyJurisdiction.interState
       const placeOfSupplyCode = supplyJurisdiction.placeOfSupplyCode || getStateCode(buyerGstin)
       let discountAllocation: ReturnType<typeof allocateInvoiceDiscountToItems>
       try {
