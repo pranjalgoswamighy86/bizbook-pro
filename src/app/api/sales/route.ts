@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, splitGSTAmount } from '@/lib/gst-utils'
-import { isInterStateForSale, normalizePlaceOfSupply, resolveSupplyJurisdiction, validateOptionalShipTo } from '@/lib/gst-compliance-policy'
+import { normalizePlaceOfSupply, resolveSupplyJurisdiction, validateOptionalShipTo } from '@/lib/gst-compliance-policy'
 import { assertJEBalance, createBalancedJournalEntry } from '@/lib/je-balance'
 import { findInvalidStockTrackedLines } from '@/lib/stock-line-validation'
 // ---- SECURITY PATCH v1 imports ----
@@ -728,7 +728,6 @@ export async function POST(req: NextRequest) {
             let cgstPayableAccount = findAccount('20201')
             let sgstPayableAccount = findAccount('20202')
             let igstPayableAccount = findAccount('20203')
-            let gstPayableAccount = findAccount('20200')
 
             if (!debtorsAccount) debtorsAccount = await tx.account.create({ data: { accountCode: '10300', name: 'Accounts Receivable', type: 'Asset', tenantId: access.tenantId } })
             if (!cashAccount) cashAccount = await tx.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId: access.tenantId } })
@@ -736,7 +735,6 @@ export async function POST(req: NextRequest) {
             if (!cgstPayableAccount) cgstPayableAccount = await tx.account.create({ data: { accountCode: '20201', name: 'CGST Payable', type: 'Liability', tenantId: access.tenantId } })
             if (!sgstPayableAccount) sgstPayableAccount = await tx.account.create({ data: { accountCode: '20202', name: 'SGST Payable', type: 'Liability', tenantId: access.tenantId } })
             if (!igstPayableAccount) igstPayableAccount = await tx.account.create({ data: { accountCode: '20203', name: 'IGST Payable', type: 'Liability', tenantId: access.tenantId } })
-            if (!gstPayableAccount) gstPayableAccount = await tx.account.create({ data: { accountCode: '20200', name: 'GST Payable', type: 'Liability', tenantId: access.tenantId } })
             let cogsAccount = findAccount('50100')
             let inventoryAccount = findAccount('10400')
             if (roundTo2(updatedCogsAmount) > 0 && !cogsAccount) cogsAccount = await tx.account.create({ data: { accountCode: '50100', name: 'Cost of Goods Sold', type: 'Expense', tenantId: access.tenantId } })
