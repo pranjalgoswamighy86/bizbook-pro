@@ -3,6 +3,28 @@ import { db } from '@/lib/db-soft-delete'
 import { triggerAutoBackup } from '@/lib/auto-backup'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 
+function parseAttendanceDay(value: unknown): Date | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const parsed = new Date(`${value}T00:00:00.000Z`)
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value ? null : parsed
+}
+
+function parseAttendanceInstant(value: unknown, fallback: Date): Date | null {
+  if (value === undefined || value === null || value === '') return fallback
+  if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) return null
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+function parseAttendanceMonth(value: unknown): { start: Date; end: Date } | null {
+  if (typeof value !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return null
+  const [year, month] = value.split('-').map(Number)
+  return {
+    start: new Date(Date.UTC(year, month - 1, 1)),
+    end: new Date(Date.UTC(year, month, 1) - 1),
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     // Authenticate before consuming potentially large or malformed request bodies.
@@ -27,8 +49,15 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
 
       const { staffId, date, checkInTime, method } = body
-      const checkIn = new Date(checkInTime || new Date())
-      const attendanceDate = new Date(date || new Date())
+      if (typeof staffId !== 'string' || !staffId.trim()) {
+        return NextResponse.json({ error: 'A valid staff ID is required.' }, { status: 422 })
+      }
+      const now = new Date()
+      const attendanceDate = date === undefined ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) : parseAttendanceDay(date)
+      const checkIn = parseAttendanceInstant(checkInTime, now)
+      if (!attendanceDate || !checkIn) {
+        return NextResponse.json({ error: 'Attendance date and check-in time must be valid.' }, { status: 422 })
+      }
 
       // v4.149: Lookup staff name for denormalized field
       // v6.30.3: scope by tenantId — blocks cross-tenant check-in
@@ -82,33 +111,47 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
 
       const { staffId, date, checkOutTime, method } = body
-      const checkOut = new Date(checkOutTime || new Date())
-      const attendanceDate = new Date(date || new Date())
+      if (typeof staffId !== 'string' || !staffId.trim()) {
+        return NextResponse.json({ error: 'A valid staff ID is required.' }, { status: 422 })
+      }
+      const now = new Date()
+      const attendanceDate = date === undefined ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) : parseAttendanceDay(date)
+      const checkOut = parseAttendanceInstant(checkOutTime, now)
+      if (!attendanceDate || !checkOut) {
+        return NextResponse.json({ error: 'Attendance date and check-out time must be valid.' }, { status: 422 })
+      }
 
       const existing = await db.staffAttendance.findFirst({
         where: { staffId, tenantId: access.tenantId, date: attendanceDate, isDeleted: false },
+        select: { id: true, checkIn: true, checkOut: true },
       })
-
-      if (!existing) {
-        return NextResponse.json({ error: 'No check-in record found' }, { status: 404 })
+      if (!existing) return NextResponse.json({ error: 'No check-in record found' }, { status: 404 })
+      if (!existing.checkIn) return NextResponse.json({ error: 'A check-in is required before check-out.' }, { status: 409 })
+      if (existing.checkOut) {
+        const current = await db.staffAttendance.findFirst({
+          where: { id: existing.id, tenantId: access.tenantId, isDeleted: false },
+        })
+        return NextResponse.json({ attendance: current, message: 'Already checked out' })
+      }
+      if (checkOut < existing.checkIn) {
+        return NextResponse.json({ error: 'Check-out time cannot be earlier than check-in time.' }, { status: 422 })
       }
 
-      // Calculate working hours
-      let workingHours = existing.workingHours || 0
-      if (existing.checkIn) {
-        const diffMs = checkOut.getTime() - new Date(existing.checkIn).getTime()
-        workingHours = Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100
-      }
-
-      const updated = await db.staffAttendance.update({
+      const workingHours = Math.round(((checkOut.getTime() - existing.checkIn.getTime()) / 3600000) * 100) / 100
+      // Conditional write makes duplicate/concurrent check-outs idempotent: only
+      // the first request can set checkOut while it is still null.
+      const changed = await db.staffAttendance.updateMany({
+        where: { id: existing.id, tenantId: access.tenantId, isDeleted: false, checkOut: null },
+        data: { checkOut, checkOutMethod: typeof method === 'string' && method.trim() ? method : 'MANUAL', workingHours, version: { increment: 1 } },
+      })
+      const updated = await db.staffAttendance.findFirst({
         where: { id: existing.id, tenantId: access.tenantId, isDeleted: false },
-        data: {
-          checkOut,
-          checkOutMethod: method || 'MANUAL',
-          workingHours: Math.max(0, workingHours),
-        },
       })
-      triggerAutoBackup(tenantId, 'attendance:check-out')
+      if (!updated) return NextResponse.json({ error: 'Attendance record not found.' }, { status: 404 })
+      if (changed.count !== 1) {
+        return NextResponse.json({ attendance: updated, message: 'Already checked out' })
+      }
+      triggerAutoBackup(access.tenantId, 'attendance:check-out')
       return NextResponse.json({ attendance: updated })
     }
 
@@ -122,18 +165,15 @@ export async function POST(req: NextRequest) {
       const { date, staffId, month } = body
       const where: Record<string, unknown> = { tenantId: access.tenantId, isDeleted: false }
 
-      if (date) {
-        const start = new Date(date)
-        start.setHours(0, 0, 0, 0)
-        const end = new Date(date)
-        end.setHours(23, 59, 59, 999)
+      if (date !== undefined && date !== null && date !== '') {
+        const start = parseAttendanceDay(date)
+        if (!start) return NextResponse.json({ error: 'Date must be a valid YYYY-MM-DD calendar date.' }, { status: 422 })
+        const end = new Date(start.getTime() + 24 * 60 * 60 * 1000 - 1)
         where.date = { gte: start, lte: end }
-      } else if (month) {
-        // month format: "2025-03"
-        const [year, mon] = month.split('-').map(Number)
-        const start = new Date(year, mon - 1, 1)
-        const end = new Date(year, mon, 0, 23, 59, 59, 999)
-        where.date = { gte: start, lte: end }
+      } else if (month !== undefined && month !== null && month !== '') {
+        const range = parseAttendanceMonth(month)
+        if (!range) return NextResponse.json({ error: 'Month must be a valid YYYY-MM value.' }, { status: 422 })
+        where.date = { gte: range.start, lte: range.end }
       }
 
       if (staffId) where.staffId = staffId
@@ -244,10 +284,10 @@ export async function POST(req: NextRequest) {
       const access = await requireAuthAndTenant(req, tenantId)
       if (access instanceof NextResponse) return access
 
-      const { month } = body // format: "2025-03"
-      const [year, mon] = month.split('-').map(Number)
-      const start = new Date(year, mon - 1, 1)
-      const end = new Date(year, mon, 0, 23, 59, 59, 999)
+      const { month } = body // format: "YYYY-MM"
+      const range = parseAttendanceMonth(month)
+      if (!range) return NextResponse.json({ error: 'Month must be a valid YYYY-MM value.' }, { status: 422 })
+      const { start, end } = range
 
       // Get all active staff
       const staffList = await db.staff.findMany({
