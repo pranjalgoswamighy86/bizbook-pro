@@ -127,7 +127,7 @@ SESSION START: 17 June 2026
 
 ## Phase 4: Master Mobile Number System (18 June)
 
-### Task 15: Master Mobile (9101555075)
+### Task 15: Master Mobile ([configured master mobile number])
 - New module: src/lib/master-mobile.ts
 - isMasterMobile(), getMaskedMasterMobile(), getMasterMobileForSms()
 - Master mobile bypasses uniqueness check (unlimited registrations)
@@ -273,7 +273,7 @@ SESSION START: 17 June 2026
 - SubscriptionQueue model with unique paise tracking (0.01-0.99)
 - /api/upi-checkout API (initiate, check-status, admin-verify)
 - UPICheckoutModal with QR code + auto-polling
-- UPI deep link: upi://pay?pa=9101555075@kotakbank&pn=Tahigo+International
+- UPI deep link: upi://pay?pa=[configured master mobile number]@kotakbank&pn=Tahigo+International
 - "Pay via UPI" button on subscription page
 
 ### Task 38: PWA Service Worker Update Interceptor
