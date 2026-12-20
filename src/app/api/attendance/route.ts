@@ -227,6 +227,10 @@ export async function POST(req: NextRequest) {
           updateData[field] = data[field]
         }
       }
+      // Monthly summaries count only these exact statuses; free text would be silently dropped from payroll inputs.
+      if (updateData.status !== undefined && !['PRESENT', 'ABSENT', 'HALF_DAY', 'LEAVE', 'HOLIDAY'].includes(updateData.status as string)) {
+        return NextResponse.json({ error: 'status must be PRESENT, ABSENT, HALF_DAY, LEAVE or HOLIDAY.' }, { status: 422 })
+      }
 
       const parseAttendanceDate = (value: unknown, field: string): Date | null => {
         if (value === null || value === '') return null

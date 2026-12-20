@@ -310,7 +310,7 @@ export async function POST(req: NextRequest) {
       // Every registration uses the same transaction-scoped advisory lock, so
       // simultaneous signups receive distinct, deterministic registration numbers.
       const { tenant, user } = await db.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
 
         // Recheck under the registration lock to prevent concurrent case-variant duplicates.
         const existingEmail = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE LOWER("email") = LOWER(${email}) AND "isDeleted" = false LIMIT 1`
