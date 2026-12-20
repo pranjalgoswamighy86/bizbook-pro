@@ -85,3 +85,14 @@ test('attendance date and month filters reject malformed calendar input before q
   assert.match(attendance, /Month must be a valid YYYY-MM value/)
   assert.match(attendance, /if \(!range\) return NextResponse\.json/)
 })
+
+
+test('attendance check-in uses conditional writes and handles unique-key races idempotently', () => {
+  const start = attendance.indexOf("if (action === 'check-in')")
+  const end = attendance.indexOf("// Check-out:", start)
+  const block = attendance.slice(start, end)
+  assert.match(block, /checkIn: null/)
+  assert.match(block, /updateMany\(/)
+  assert.match(block, /error\?\.code !== 'P2002'/)
+  assert.match(block, /Already checked in/)
+})
