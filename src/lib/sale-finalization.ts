@@ -186,7 +186,6 @@ const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId 
   let cgstPayableAccount = findAccount('20201')
   let sgstPayableAccount = findAccount('20202')
   let igstPayableAccount = findAccount('20203')
-  let gstPayableAccount = findAccount('20200')
 
   if (!debtorsAccount) debtorsAccount = await tx.account.create({ data: { accountCode: '10300', name: 'Accounts Receivable', type: 'Asset', tenantId: access.tenantId } })
   if (!cashAccount) cashAccount = await tx.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId: access.tenantId } })
@@ -194,7 +193,6 @@ const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId 
   if (!cgstPayableAccount) cgstPayableAccount = await tx.account.create({ data: { accountCode: '20201', name: 'CGST Payable', type: 'Liability', tenantId: access.tenantId } })
   if (!sgstPayableAccount) sgstPayableAccount = await tx.account.create({ data: { accountCode: '20202', name: 'SGST Payable', type: 'Liability', tenantId: access.tenantId } })
   if (!igstPayableAccount) igstPayableAccount = await tx.account.create({ data: { accountCode: '20203', name: 'IGST Payable', type: 'Liability', tenantId: access.tenantId } })
-  if (!gstPayableAccount) gstPayableAccount = await tx.account.create({ data: { accountCode: '20200', name: 'GST Payable', type: 'Liability', tenantId: access.tenantId } })
   let cogsAccount = findAccount('50100')
   let inventoryAccount = findAccount('10400')
   if (roundTo2(cogsAmount) > 0 && !cogsAccount) cogsAccount = await tx.account.create({ data: { accountCode: '50100', name: 'Cost of Goods Sold', type: 'Expense', tenantId: access.tenantId } })
