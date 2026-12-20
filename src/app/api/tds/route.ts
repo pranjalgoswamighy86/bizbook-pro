@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
             entityId: saved.id,
             entityName: saved.partyName,
             changes: JSON.stringify({
-              section: saved.section, amount: saved.amount, tdsRate: saved.tdsRate,
+              date: saved.date, section: saved.section, amount: saved.amount, tdsRate: saved.tdsRate,
               tdsAmount: saved.tdsAmount, paymentMode: saved.paymentMode,
               journalEntryId: journal.id, creditorId,
             }),
@@ -142,11 +142,11 @@ export async function POST(req: NextRequest) {
             entityName: saved.partyName,
             changes: JSON.stringify({
               before: {
-                partyName: existing.partyName, section: existing.section, amount: existing.amount,
+                date: existing.date, partyName: existing.partyName, section: existing.section, amount: existing.amount,
                 tdsRate: existing.tdsRate, tdsAmount: existing.tdsAmount, paymentMode: existing.paymentMode,
               },
               after: {
-                partyName: saved.partyName, section: saved.section, amount: saved.amount,
+                date: saved.date, partyName: saved.partyName, section: saved.section, amount: saved.amount,
                 tdsRate: saved.tdsRate, tdsAmount: saved.tdsAmount, paymentMode: saved.paymentMode,
                 journalEntryId: journal.id, creditorId,
               },
@@ -184,7 +184,7 @@ export async function POST(req: NextRequest) {
             entityId: existing.id,
             entityName: existing.partyName,
             changes: JSON.stringify({
-              section: existing.section, amount: existing.amount, tdsRate: existing.tdsRate,
+              date: existing.date, section: existing.section, amount: existing.amount, tdsRate: existing.tdsRate,
               tdsAmount: existing.tdsAmount, paymentMode: existing.paymentMode,
               journalEntryId: existing.currentJournalEntryId, creditorId: existing.creditorId,
               isDeleted: true,
