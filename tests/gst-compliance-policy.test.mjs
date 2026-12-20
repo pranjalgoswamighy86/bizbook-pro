@@ -33,13 +33,17 @@ test('missing facts are undetermined and never treated as inter-state', () => {
 test('Place of Supply must be a real GST state code', () => {
   assert.equal(normalizePlaceOfSupply('27'), '27')
   assert.equal(normalizePlaceOfSupply('27-Maharashtra'), '27')
+  assert.equal(normalizePlaceOfSupply('27-Fake State'), null)
+  assert.equal(normalizePlaceOfSupply('27000'), null)
+  assert.equal(normalizePlaceOfSupply('27abc'), null)
   assert.equal(normalizePlaceOfSupply('99'), null)
   assert.equal(normalizePlaceOfSupply('7'), null)
   assert.equal(normalizePlaceOfSupply(27), null)
 })
 
-test('e-invoice applicability uses PAN-level AATO above 5 crore; exactly 5 crore is not applicable', () => {
-  assert.equal(einvoiceObligation(5_00_00_000).applicable, false)
+test('e-invoice applicability uses PAN-level AATO of 5 crore or more', () => {
+  assert.equal(einvoiceObligation(4_99_99_999).applicable, false)
+  assert.equal(einvoiceObligation(5_00_00_000).applicable, true)
   assert.equal(einvoiceObligation(5_00_00_001).applicable, true)
   assert.equal(einvoiceObligation(null).applicable, null)
   assert.equal(einvoiceObligation(Number.NaN).applicable, null)
@@ -64,6 +68,9 @@ test('30-day reporting window applies separately at 10 crore and above', () => {
   assert.equal(isWithinReportingWindow(new Date('2026-05-31T00:00:00Z'), now, 30), true)
   assert.equal(isWithinReportingWindow(new Date('2026-05-30T23:00:00Z'), now, 30), false)
   assert.equal(isWithinReportingWindow(new Date('2020-01-01T00:00:00Z'), now, null), true)
+  assert.equal(isWithinReportingWindow(new Date('2026-07-01T00:00:00Z'), now, 30), false)
+  assert.equal(isWithinReportingWindow(new Date('invalid'), now, null), false)
+  assert.equal(isWithinReportingWindow(new Date('2026-06-01T00:00:00Z'), new Date('invalid'), null), false)
 })
 
 test('e-way bill: mandatory above 50,000, voluntary at or below, never blocked', () => {

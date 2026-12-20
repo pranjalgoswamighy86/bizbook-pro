@@ -51,15 +51,15 @@ test('AI-imported PAID and cash purchases are fully settled before persistence',
 })
 
 test('AI-imported sales reject overpayments before persistence while allowing exact settlement', () => {
-  const amountValidation = route.indexOf("if (roundTo2(amountReceived) > roundTo2(totalAmount))")
+  const amountValidation = route.indexOf("if (amountReceived > roundTo2(totalAmount))")
   const saleTransaction = route.indexOf("const sale = await db.$transaction", amountValidation)
   const saleCreate = route.indexOf("const created = await tx.sale.create", amountValidation)
   assert.ok(amountValidation >= 0, 'sale overpayment guard must exist')
   assert.ok(saleTransaction > amountValidation, 'overpayment guard must run before transaction')
   assert.ok(saleCreate > amountValidation, 'overpayment guard must run before sale persistence')
   assert.match(route.slice(amountValidation, saleTransaction), /throw new Error\('Sale amount received cannot exceed the sale total/)
-  assert.match(route.slice(amountValidation, saleTransaction), /roundTo2\(amountReceived\) > roundTo2\(totalAmount\)/)
-  assert.doesNotMatch(route.slice(amountValidation, saleTransaction), /roundTo2\(amountReceived\) >= roundTo2\(totalAmount\)/)
+  assert.match(route.slice(amountValidation, saleTransaction), /amountReceived > roundTo2\(totalAmount\)/)
+  assert.doesNotMatch(route.slice(amountValidation, saleTransaction), /amountReceived >= roundTo2\(totalAmount\)/)
 })
 
 test('AI-import customer and supplier balance updates are atomic and tenant-scoped', () => {

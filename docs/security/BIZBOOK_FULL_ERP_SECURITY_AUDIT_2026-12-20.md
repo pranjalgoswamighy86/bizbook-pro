@@ -45,7 +45,7 @@ Tenant identity is never trusted from the client alone. Business routes call req
 
 ## Limitations (not done)
 
-- batch-allocation and uom-conversion are not yet called from sales, POS or purchases. Batch quantities are currently independent of inventory item quantity, and wiring them in without a proven semantic would risk double decrement. The current reversal helper supports full reversals only; partial-return allocation accounting is not implemented. Next step: define the stock model, then call allocateBatchStock and reverseBatchAllocations inside the sale create, edit, delete and return transactions with explicit partial-return support.
+- FEFO batch allocation is now called inside confirmed sale creation, sale edits and sale deletion/cancellation. Sale aggregate stock and active batch quantities are decremented/restored in the same transaction; allocation uses a PostgreSQL transaction advisory lock and guarded lot updates. Purchase receipts, POS checkout, inventory adjustments, transfers, production and partial returns still do not maintain a complete batch-movement ledger. Do not enable lot tracking on an item until its existing aggregate stock is reconciled to its batch totals. Full reversal is supported; partial-return allocation accounting is not.
 - No schema for staff advances or loans; payroll-calculation takes the balance as input.
 - No screen yet for entering Place of Supply, Ship-To or AATO; the API accepts them.
 - No notification was sent about these changes (it would write production data).

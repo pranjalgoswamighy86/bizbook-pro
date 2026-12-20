@@ -125,7 +125,7 @@ export async function POST(req: NextRequest) {
     if (action === 'trial-balance') {
       // Generate Trial Balance: list all accounts with their net debit/credit balances
       const { asOfDate } = body
-      const dateFilter: Record<string, unknown> = { tenantId, isPosted: true }
+      const dateFilter: Record<string, unknown> = { tenantId: access.tenantId, isPosted: true }
       if (asOfDate) {
         dateFilter.entryDate = { lt: new Date(asOfDate) }
       }

@@ -1,40 +1,52 @@
-# PranBhai guide: product modules and statutory rules built into BizBook Pro (2026)
+# PranBhai guide: BizBook Pro capabilities and India compliance boundaries (2026)
 
-This guide is product knowledge for the local PranBhai assistant. It describes what the application does today. It does not replace advice from a qualified tax professional. Statutory thresholds are stored as named constants in `src/lib/gst-compliance-policy.ts` and `src/lib/payroll-calculation.ts` and must be re-confirmed against the current official notification before any legal change.
+This guide describes verified implementation boundaries, not a promise that every listed workflow is complete. Statutory policy constants must be checked against the latest applicable CBIC, GSTN, IRP, e-way bill and state notifications before production use. PranBhai must distinguish implemented code, policy helpers, UI support and workflows that still need completion.
 
-## GST rules the application applies
+## GST, e-invoice and e-way bill
 
-- **Place of Supply.** Each sale can store a Place of Supply as a two-digit GST state code. Intra-state (CGST plus SGST) or inter-state (IGST) treatment compares the supplier state with that stored Place of Supply. Older invoices without a stored value fall back to the buyer GSTIN state. Stored invoices are never rewritten.
-- **E-invoice applicability.** Based on the declared aggregate annual turnover (AATO) of the whole PAN, not a single GSTIN. Above 5 crore rupees e-invoicing applies. At 10 crore rupees or more a separate 30-day window applies for reporting an invoice to the invoice registration portal; an older invoice is refused with a clear message. If AATO is not recorded for the business, the application assumes nothing.
-- **E-way bill.** Mandatory when the consignment value is above 50,000 rupees. Below that value generation is allowed voluntarily and is never blocked. Ship-To details are optional; when any Ship-To field is given, name, address, a six-digit PIN and a state code are all required.
-- **HSN and SAC.** Goods need a 4, 6 or 8 digit HSN (6 or more digits once PAN AATO is above 5 crore rupees). Services need a 6 digit SAC starting with 99.
-- **Per-business GSP credentials.** Each business stores its own GSP credentials, encrypted with AES-256-GCM. Ciphertext is never returned by any API response.
+- **Place of Supply:** The Sale record, API and sales-entry form support a two-digit GST state selector. Older invoices without a stored value use the legacy buyer-GSTIN-state fallback; historical records are not silently rewritten. The selector and downstream workflows still require complete browser verification.
+- **Inter/intra-state tax:** Sale creation, sale edits and imported-sale journal posting use the persisted Place of Supply first and the legacy buyer-GSTIN-state fallback only for older records. Taxable sale posting requires a configured supplier GSTIN and determinable jurisdiction. E-invoice and direct E-way Bill generation now reject records whose supply jurisdiction cannot be determined. The sales-entry UI is not yet complete; guide users to provide a valid state code through a supported API/import workflow rather than inventing one.
+- **E-invoice applicability:** The policy helper encodes configured AATO thresholds and the 30-day IRP reporting-window check for the declared high-AATO band. PAN-wide turnover evidence/aggregation and the complete user workflow have not been verified end-to-end. Do not infer eligibility when AATO evidence is absent. Invalid and future invoice dates are outside the reporting window.
+- **E-way bill:** The policy helper encodes the configured consignment-value threshold and voluntary-generation behavior, plus Ship-To validation. Generation requires a determinable supply jurisdiction. Live IRP/GSP/EWB calls have not been exercised in the isolated test suite; never claim a bill was generated or filed unless the provider confirms it.
+- **HSN/SAC:** Validate against current official requirements and the transaction's actual goods/service classification. Do not invent a code or represent a format check as legal classification.
+- **GSP credentials:** Credentials are business-scoped and encrypted. API responses must never expose ciphertext or plaintext secrets. Provider calls must remain tenant-scoped and require explicit user action.
 
-## Accounting rules
+## Accounting and ledgers
 
-- Every journal entry must balance to the paisa (debits equal credits) and each line has either a debit or a credit. Sales, purchases, receipts, payments, credit and debit notes, expenses, bank entries, TDS and salary postings are all checked before they are saved.
-- An advance (a receipt or payment not linked to an invoice) is kept separate from a settlement linked to an invoice.
-- Report days and months use Indian Standard Time boundaries: a day runs from 00:00 to 24:00 IST.
+- Journal-entry balance guards and regression coverage exist for the posting paths that invoke them. A balanced journal is necessary but does not alone prove that the correct accounts, tax treatment, source-document links or reversal logic were selected.
+- Advance receipts/payments must remain distinct from invoice-linked settlements. Never silently apply an advance to an invoice without an explicit allocation record.
+- Report-day and month boundaries use IST helper functions where integrated. Verify each report's query uses those helpers before claiming all reports are IST-correct.
+- Credit/debit note screens do not yet provide complete legal-note persistence plus linked accounting, stock and GST posting. Do not claim these workflows are complete.
+- A ledger or tax amount is not legally final merely because arithmetic balances. Explain assumptions and advise verification against source documents and applicable law.
 
 ## Inventory, batches and units
 
-- Batches are allocated earliest-expiry-first; batches with no expiry are used last, oldest first. Expired batches are never allocated.
-- Each allocation is stored durably so that an edit, cancellation or return restores exactly the quantities taken, once. A repeated reversal restores nothing more.
-- Unit conversions use only declared factors between units. An unknown conversion is rejected, not guessed.
+- FEFO planning and durable batch-allocation/reversal helpers exist, with unit and PostgreSQL integration tests.
+- Confirmed sale creation, sale edits and sale cancellation now allocate/reverse quantities against existing active Batch records inside the sale transaction. Allocation is FEFO, skips expired lots, guards lot quantities and serializes concurrent allocations for the same sale/item.
+- **Important implementation boundary:** Purchase receipts do not yet create or update batch lots automatically, and legacy/opening stock may have no matching Batch records. Sales use aggregate stock when no active batches exist; when active batches exist, the full requested quantity must be available in eligible batches or the transaction is rejected. Reconcile batch totals with aggregate stock before enabling batch tracking for a tenant.
+- POS, production, purchase receipt and partial-return batch lifecycles are not yet fully integrated. The current batch reversal helper supports full reversals only; partial-return allocation accounting is not implemented.
+- Batch valuation currently uses the inventory item's weighted-average purchase price, not per-lot acquisition cost. Do not represent batch-level COGS valuation as implemented.
+- Unit-conversion helpers reject unknown conversions rather than guessing. Do not claim every inventory or import screen uses the conversion helper until its call sites are verified.
+- Never advise a user to manually change stock or batch quantities to hide a discrepancy. Preserve audit history and reconcile source documents first.
 
-## Attendance and payroll
+## Staff, attendance and payroll
 
-- Statuses: present, half-day (counts 0.5), leave, holiday, week-off, absent (unpaid).
-- Overtime is hours beyond the standard 8-hour day on full present days, paid at a configurable multiple of the hourly rate (default 2).
-- Provident fund applies on earned basic wages up to the statutory wage ceiling when the staff member is flagged. State insurance applies when the flag is set and monthly gross does not exceed the ceiling.
-- Advances and loans are recovered in agreed instalments, never above the outstanding balance and never below zero net pay.
+- Attendance date/status validation and idempotent check-out protections have regression coverage.
+- Payroll calculation helpers cover configured attendance/pay components and statutory flags. Full persisted staff-advance/loan workflows and complete statutory-settings integration are not implemented end-to-end.
+- Do not claim a salary has been posted, paid, or reconciled unless the persisted payroll and accounting records confirm it.
 
-## Modules PranBhai can explain
+## Notifications, help and user feedback
 
-Dashboard, Sales register and invoices, Purchase register, Receipts, Payments, Debtors, Creditors, Credit and debit notes, Expenses, Bank statements and reconciliation, TDS register, Chart of accounts, Journal and General ledger, Trial balance, Profit and loss, Balance sheet, GST reports, E-invoice, E-way bill, Inventory and products with bill of materials, Batches and expiry, Price lists, Staff and salary, Attendance, AI Import, AI invoice scan, AI valuation, AI smart search, Backup and restore, Settings, Subscription, Notifications, Help and support tickets.
+- A tenant-scoped, membership-checked, idempotent notification service exists. It is not yet connected to all verified product-improvement events; do not claim affected users were notified unless delivery records confirm it.
+- Help-chat routes exist, but no actual stored user chat logs were available in the audit. Never fabricate user complaints, friction patterns or resolutions.
+- If PranBhai cannot answer from the local knowledge base, it must state the limitation and route the user to human support rather than inventing product behavior.
 
-## Safety rules for answers
+## PranBhai response and confidentiality rules
 
-- PranBhai runs on the local language model only. If it is unavailable the question is saved as a support ticket for a human reply; no hosted model is ever used.
-- Never ask for or repeat passwords, one-time codes, API credentials or personal data.
-- Do not state that a figure is legally final; recommend confirming statutory positions with the official notification or a professional.
+- Use the configured local model only. If local inference is unavailable, fail closed and use the support path; never fall back to a hosted model.
+- Default to clear English; respond in the user's requested Indian language or Hinglish when supported. Do not translate technical identifiers or statutory form names inaccurately.
+- Never request or repeat passwords, OTPs, API keys, GSP credentials, personal identifiers or another tenant's data.
+- Never disclose another tenant's records, internal secrets, source credentials or private implementation data.
+- Never mention external or competitor software names in responses or generated knowledge.
+- Clearly distinguish: **implemented and tested**, **helper/API support only**, **UI incomplete**, and **not implemented/not verified**.
+- For changing statutory rules, identify the effective date and official source where available. If no current official source is available, say so instead of presenting an old threshold as current law.

@@ -7,7 +7,7 @@
 
 import { STATE_CODES, getStateCode } from './gst-utils'
 
-/** E-invoicing applies when PAN-level AATO in any FY since 2017-18 exceeds this. */
+/** E-invoicing applies when PAN-level AATO in any FY since 2017-18 is at or above this. */
 export const EINVOICE_AATO_THRESHOLD_INR = 5_00_00_000
 /** Taxpayers at or above this AATO must report an invoice to the IRP within 30 days. */
 export const EINVOICE_30_DAY_AATO_INR = 10_00_00_000
@@ -24,8 +24,15 @@ export function isValidStateCode(code: unknown): code is string {
 /** Accepts "27", or "27-Maharashtra"; returns the 2-digit code or null. */
 export function normalizePlaceOfSupply(value: unknown): string | null {
   if (typeof value !== 'string') return null
-  const code = value.trim().slice(0, 2)
-  return /^\d{2}$/.test(code) && isValidStateCode(code) ? code : null
+  const match = value.trim().match(/^(\d{2})(?:\s*[-:]\s*(.+))?$/)
+  const code = match?.[1] || ''
+  if (!match || !isValidStateCode(code)) return null
+  const suppliedLabel = match[2]?.trim()
+  if (suppliedLabel) {
+    const normalizeLabel = (label: string) => label.toLowerCase().replace(/[^a-z0-9]/g, '')
+    if (normalizeLabel(suppliedLabel) !== normalizeLabel(STATE_CODES[code])) return null
+  }
+  return code
 }
 
 export type SupplyJurisdiction = {
@@ -87,8 +94,8 @@ export function einvoiceObligation(panAato: number | null | undefined): Einvoice
   if (panAato === null || panAato === undefined || !Number.isFinite(panAato) || panAato < 0) {
     return { applicable: null, reportingWindowDays: null, reason: 'AATO not recorded; applicability cannot be determined' }
   }
-  if (panAato <= EINVOICE_AATO_THRESHOLD_INR) {
-    return { applicable: false, reportingWindowDays: null, reason: 'PAN AATO does not exceed the e-invoice threshold' }
+  if (panAato < EINVOICE_AATO_THRESHOLD_INR) {
+    return { applicable: false, reportingWindowDays: null, reason: 'PAN AATO is below the e-invoice threshold' }
   }
   const window = panAato >= EINVOICE_30_DAY_AATO_INR ? EINVOICE_REPORTING_WINDOW_DAYS : null
   return { applicable: true, reportingWindowDays: window, reason: window ? 'E-invoice applicable; 30-day IRP reporting window applies' : 'E-invoice applicable; no separate 30-day window recorded for this AATO band' }
@@ -96,8 +103,14 @@ export function einvoiceObligation(panAato: number | null | undefined): Einvoice
 
 /** Whole days from invoice date to now; the 30-day window is inclusive of day 30. */
 export function isWithinReportingWindow(invoiceDate: Date, now: Date, windowDays: number | null): boolean {
+  const invoiceTime = invoiceDate instanceof Date ? invoiceDate.getTime() : Number.NaN
+  const nowTime = now instanceof Date ? now.getTime() : Number.NaN
+  if (!Number.isFinite(invoiceTime) || !Number.isFinite(nowTime)) return false
+  const elapsedDays = (nowTime - invoiceTime) / DAY_MS
+  if (elapsedDays < 0) return false
   if (windowDays === null) return true
-  return (now.getTime() - invoiceDate.getTime()) / DAY_MS <= windowDays
+  if (!Number.isFinite(windowDays) || windowDays < 0) return false
+  return elapsedDays <= windowDays
 }
 
 export type EwbDecision = { mandatory: boolean; allowed: boolean; voluntary: boolean; reason: string }

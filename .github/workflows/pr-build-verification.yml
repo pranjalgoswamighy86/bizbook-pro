@@ -27,6 +27,9 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund --force
 
+      - name: Build PranBhai local knowledge index
+        run: node scripts/build-bizbook-knowledge.js
+
       - name: Validate startup and seed script syntax
         run: |
           node --check postbuild.js
@@ -67,6 +70,11 @@ jobs:
 
       - name: Verify standalone post-build is repeatable
         run: node postbuild.js
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+
+      - name: Verify standalone runtime contents
+        run: node scripts/verify-standalone.js
         env:
           DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
 

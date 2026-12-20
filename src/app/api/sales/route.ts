@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, splitGSTAmount } from '@/lib/gst-utils'
-import { isInterStateForSale, normalizePlaceOfSupply, validateOptionalShipTo } from '@/lib/gst-compliance-policy'
+import { normalizePlaceOfSupply, resolveSupplyJurisdiction, validateOptionalShipTo } from '@/lib/gst-compliance-policy'
 import { assertJEBalance, createBalancedJournalEntry } from '@/lib/je-balance'
 import { findInvalidStockTrackedLines } from '@/lib/stock-line-validation'
 // ---- SECURITY PATCH v1 imports ----
@@ -10,6 +10,7 @@ import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } 
 // v4.155: Auto Excel backup after every sale create/update/delete
 import { triggerAutoBackup } from '@/lib/auto-backup'
 import { finalizeSaleInTransaction } from '@/lib/sale-finalization'
+import { allocateBatchStock, reverseBatchAllocations } from '@/lib/batch-allocation'
 
 // Client-controlled sale fields only. Tenant ownership, creator identity, soft-delete
 // state, optimistic version and government-issued identifiers are server-managed.
@@ -35,6 +36,27 @@ function normalizeSaleGstFacts(data: Record<string, any>): { error: string; code
   if (!shipTo.valid) return { error: shipTo.error || 'Invalid Ship-To details.', code: 'INVALID_SHIP_TO' }
   if (!shipTo.provided) {
     data.shipToName = data.shipToAddress = data.shipToPin = data.shipToStateCode = null
+  }
+  return null
+}
+
+async function validateSaleGstJurisdiction(
+  tenantId: string,
+  sale: { gstAmount?: unknown; partyGst?: string | null; placeOfSupply?: string | null },
+): Promise<string | null> {
+  if (Number(sale.gstAmount || 0) <= 0) return null
+  const tenant = await db.tenant.findFirst({
+    where: { id: tenantId, isDeleted: false },
+    select: { gstNumber: true },
+  })
+  if (!tenant?.gstNumber) return 'Configure the business GSTIN before posting a taxable sale.'
+  const jurisdiction = resolveSupplyJurisdiction({
+    supplierGstin: tenant.gstNumber,
+    placeOfSupply: sale.placeOfSupply,
+    buyerGstin: sale.partyGst,
+  })
+  if (jurisdiction.interState === null) {
+    return 'Enter a valid Place of Supply or buyer GSTIN before posting GST.'
   }
   return null
 }
@@ -100,6 +122,10 @@ export async function POST(req: NextRequest) {
       {
         const gstFacts = normalizeSaleGstFacts(data as Record<string, any>)
         if (gstFacts) return NextResponse.json(gstFacts, { status: 422 })
+      }
+      const gstJurisdictionError = await validateSaleGstJurisdiction(access.tenantId, data)
+      if (gstJurisdictionError) {
+        return NextResponse.json({ error: gstJurisdictionError, code: 'SALE_GST_JURISDICTION_REQUIRED' }, { status: 422 })
       }
       data.notes = data.notes || null
       data.invoiceFile = data.invoiceFile || null
@@ -370,6 +396,16 @@ export async function POST(req: NextRequest) {
         data[field] = roundTo2(parsed)
       }
 
+      const effectiveGstFacts = {
+        gstAmount: data.gstAmount !== undefined ? data.gstAmount : oldSale.gstAmount,
+        partyGst: data.partyGst !== undefined ? data.partyGst : oldSale.partyGst,
+        placeOfSupply: data.placeOfSupply !== undefined ? data.placeOfSupply : oldSale.placeOfSupply,
+      }
+      const updateGstJurisdictionError = await validateSaleGstJurisdiction(access.tenantId, effectiveGstFacts)
+      if (updateGstJurisdictionError) {
+        return NextResponse.json({ error: updateGstJurisdictionError, code: 'SALE_GST_JURISDICTION_REQUIRED' }, { status: 422 })
+      }
+
       // Validate replacement items before any database write. A string quantity
       // such as "abc" previously passed the truthy/<= 0 checks and later became
       // NaN during stock calculations.
@@ -469,6 +505,7 @@ export async function POST(req: NextRequest) {
         })
         if (oldSale.invoiceStatus !== 'QUOTATION' || existingPostedSaleJE) {
   // v4.159: Reverse old inventory with BOM awareness (was name-only — silently corrupted raw material stock)
+          await reverseBatchAllocations(tx, { tenantId: access.tenantId, sourceType: 'SALE', sourceId: oldSale.id })
           const oldItems = JSON.parse(oldSale.items || '[]')
           for (const item of oldItems) {
             // v4.66: Skip SERVICE items — they were never deducted from inventory at create time
@@ -533,6 +570,18 @@ export async function POST(req: NextRequest) {
                   value: roundTo2(consumedItem.currentStock * consumedItem.purchasePrice),
                   ...(item.rate && item.rate > 0 ? { salePrice: roundTo2(item.rate) } : {}),
                 },
+              })
+            }
+            const activeBatchCount = await tx.batch.count({
+              where: { tenantId: access.tenantId, inventoryItemId: existingItem.id, isActive: true },
+            })
+            if (activeBatchCount > 0) {
+              await allocateBatchStock(tx, {
+                tenantId: access.tenantId,
+                inventoryItemId: existingItem.id,
+                quantity: Number(item.qty),
+                sourceType: 'SALE',
+                sourceId: sale.id,
               })
             }
           }
@@ -679,7 +728,6 @@ export async function POST(req: NextRequest) {
             let cgstPayableAccount = findAccount('20201')
             let sgstPayableAccount = findAccount('20202')
             let igstPayableAccount = findAccount('20203')
-            let gstPayableAccount = findAccount('20200')
 
             if (!debtorsAccount) debtorsAccount = await tx.account.create({ data: { accountCode: '10300', name: 'Accounts Receivable', type: 'Asset', tenantId: access.tenantId } })
             if (!cashAccount) cashAccount = await tx.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId: access.tenantId } })
@@ -687,7 +735,6 @@ export async function POST(req: NextRequest) {
             if (!cgstPayableAccount) cgstPayableAccount = await tx.account.create({ data: { accountCode: '20201', name: 'CGST Payable', type: 'Liability', tenantId: access.tenantId } })
             if (!sgstPayableAccount) sgstPayableAccount = await tx.account.create({ data: { accountCode: '20202', name: 'SGST Payable', type: 'Liability', tenantId: access.tenantId } })
             if (!igstPayableAccount) igstPayableAccount = await tx.account.create({ data: { accountCode: '20203', name: 'IGST Payable', type: 'Liability', tenantId: access.tenantId } })
-            if (!gstPayableAccount) gstPayableAccount = await tx.account.create({ data: { accountCode: '20200', name: 'GST Payable', type: 'Liability', tenantId: access.tenantId } })
             let cogsAccount = findAccount('50100')
             let inventoryAccount = findAccount('10400')
             if (roundTo2(updatedCogsAmount) > 0 && !cogsAccount) cogsAccount = await tx.account.create({ data: { accountCode: '50100', name: 'Cost of Goods Sold', type: 'Expense', tenantId: access.tenantId } })
@@ -725,20 +772,22 @@ export async function POST(req: NextRequest) {
             }
 
             if (sale.gstAmount > 0) {
-              const tenant = await tx.tenant.findUnique({ where: { id: access.tenantId } })
+              const tenant = await tx.tenant.findFirst({ where: { id: access.tenantId, isDeleted: false }, select: { gstNumber: true } })
               const tenantGstin = tenant?.gstNumber || ''
               const partyGst = sale.partyGst || ''
-              if (tenantGstin && (partyGst || sale.placeOfSupply)) {
-                const interState = isInterStateForSale({ supplierGstin: tenantGstin, placeOfSupply: sale.placeOfSupply, buyerGstin: partyGst })
-                const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, interState)
-                if (interState) {
-                  if (igst > 0) newJELines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
-                } else {
-                  if (cgst > 0) newJELines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
-                  if (sgst > 0) newJELines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
-                }
+              if (!tenantGstin) throw new Error('SALE_GST_SUPPLIER_STATE_MISSING')
+              const jurisdiction = resolveSupplyJurisdiction({
+                supplierGstin: tenantGstin,
+                placeOfSupply: sale.placeOfSupply,
+                buyerGstin: partyGst,
+              })
+              if (jurisdiction.interState === null) throw new Error('SALE_GST_JURISDICTION_UNDETERMINED')
+              const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, jurisdiction.interState)
+              if (jurisdiction.interState) {
+                if (igst > 0) newJELines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
               } else {
-                newJELines.push({ accountId: gstPayableAccount!.id, debit: 0, credit: roundTo2(sale.gstAmount), description: `GST on sale ${sale.invoiceNumber} (GSTINs missing)` })
+                if (cgst > 0) newJELines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
+                if (sgst > 0) newJELines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
               }
             }
 
@@ -817,6 +866,7 @@ export async function POST(req: NextRequest) {
         })
         if (sale.invoiceStatus !== 'QUOTATION' || existingPostedSaleJE) {
   // v4.159: Reverse inventory with BOM awareness (was name-only — raw materials stayed consumed forever)
+          await reverseBatchAllocations(tx, { tenantId: access.tenantId, sourceType: 'SALE', sourceId: sale.id })
           const items = JSON.parse(sale.items || '[]')
           for (const item of items) {
             // v4.66: Skip SERVICE items — they were never deducted from inventory at create time

@@ -1,6 +1,7 @@
 import { roundTo2, splitGSTAmount } from '@/lib/gst-utils'
-import { isInterStateForSale } from '@/lib/gst-compliance-policy'
+import { resolveSupplyJurisdiction } from '@/lib/gst-compliance-policy'
 import { assertJEBalance } from '@/lib/je-balance'
+import { allocateBatchStock } from '@/lib/batch-allocation'
 
 /**
  * Finalize a saved sale inside the caller's Prisma transaction.
@@ -89,6 +90,18 @@ for (const item of items) {
         },
       })
     }
+    const activeBatchCount = await tx.batch.count({
+      where: { tenantId: access.tenantId, inventoryItemId: existingItem.id, isActive: true },
+    })
+    if (activeBatchCount > 0) {
+      await allocateBatchStock(tx, {
+        tenantId: access.tenantId,
+        inventoryItemId: existingItem.id,
+        quantity: Number(item.qty),
+        sourceType: 'SALE',
+        sourceId: sale.id,
+      })
+    }
   } else {
     // Stock-tracked goods must exist in inventory before sale. Auto-creating
     // a zero-stock row while allowing the sale would bypass stock validation.
@@ -173,7 +186,6 @@ const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId 
   let cgstPayableAccount = findAccount('20201')
   let sgstPayableAccount = findAccount('20202')
   let igstPayableAccount = findAccount('20203')
-  let gstPayableAccount = findAccount('20200')
 
   if (!debtorsAccount) debtorsAccount = await tx.account.create({ data: { accountCode: '10300', name: 'Accounts Receivable', type: 'Asset', tenantId: access.tenantId } })
   if (!cashAccount) cashAccount = await tx.account.create({ data: { accountCode: '10100', name: 'Cash', type: 'Asset', tenantId: access.tenantId } })
@@ -181,7 +193,6 @@ const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId 
   if (!cgstPayableAccount) cgstPayableAccount = await tx.account.create({ data: { accountCode: '20201', name: 'CGST Payable', type: 'Liability', tenantId: access.tenantId } })
   if (!sgstPayableAccount) sgstPayableAccount = await tx.account.create({ data: { accountCode: '20202', name: 'SGST Payable', type: 'Liability', tenantId: access.tenantId } })
   if (!igstPayableAccount) igstPayableAccount = await tx.account.create({ data: { accountCode: '20203', name: 'IGST Payable', type: 'Liability', tenantId: access.tenantId } })
-  if (!gstPayableAccount) gstPayableAccount = await tx.account.create({ data: { accountCode: '20200', name: 'GST Payable', type: 'Liability', tenantId: access.tenantId } })
   let cogsAccount = findAccount('50100')
   let inventoryAccount = findAccount('10400')
   if (roundTo2(cogsAmount) > 0 && !cogsAccount) cogsAccount = await tx.account.create({ data: { accountCode: '50100', name: 'Cost of Goods Sold', type: 'Expense', tenantId: access.tenantId } })
@@ -287,17 +298,21 @@ const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId 
     const tenantGstin = tenant?.gstNumber || ''
     const partyGst = sale.partyGst || ''
 
-    if (tenantGstin && (partyGst || sale.placeOfSupply)) {
-      const interState = isInterStateForSale({ supplierGstin: tenantGstin, placeOfSupply: sale.placeOfSupply, buyerGstin: partyGst })
-      const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, interState)
-      if (interState) {
-        if (igst > 0) jeLines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
-      } else {
-        if (cgst > 0) jeLines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
-        if (sgst > 0) jeLines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
-      }
+    if (!tenantGstin) throw new Error(`SALE_GST_SUPPLIER_STATE_MISSING: Configure the business GSTIN before posting GST for ${sale.invoiceNumber}.`)
+    const jurisdiction = resolveSupplyJurisdiction({
+      supplierGstin: tenantGstin,
+      placeOfSupply: sale.placeOfSupply,
+      buyerGstin: partyGst,
+    })
+    if (jurisdiction.interState === null) {
+      throw new Error(`SALE_GST_JURISDICTION_UNDETERMINED: Enter a valid Place of Supply or buyer GSTIN for ${sale.invoiceNumber}.`)
+    }
+    const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, jurisdiction.interState)
+    if (jurisdiction.interState) {
+      if (igst > 0) jeLines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
     } else {
-      jeLines.push({ accountId: gstPayableAccount!.id, debit: 0, credit: roundTo2(sale.gstAmount), description: `GST on sale ${sale.invoiceNumber} (GSTINs missing)` })
+      if (cgst > 0) jeLines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
+      if (sgst > 0) jeLines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
     }
   }
 

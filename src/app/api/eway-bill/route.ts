@@ -260,7 +260,11 @@ export async function POST(req: NextRequest) {
       // No IRN — generate direct EWB (Part A + Part B)
       const supplierState = getStateCode(tenant.gstNumber)
       const buyerState = sale.partyGst ? getStateCode(sale.partyGst) : supplierState
-      const isInterState = resolveSupplyJurisdiction({ supplierGstin: tenant.gstNumber, placeOfSupply: sale.placeOfSupply, buyerGstin: sale.partyGst }).interState === true
+      const supplyJurisdiction = resolveSupplyJurisdiction({ supplierGstin: tenant.gstNumber, placeOfSupply: sale.placeOfSupply, buyerGstin: sale.partyGst })
+      if (supplyJurisdiction.interState === null) {
+        return NextResponse.json({ code: 'EWB_PLACE_OF_SUPPLY_REQUIRED', error: 'A valid Place of Supply or buyer GSTIN is required before generating an e-way bill.' }, { status: 422 })
+      }
+      const isInterState = supplyJurisdiction.interState
 
       let items: Record<string, any>[]
       try {

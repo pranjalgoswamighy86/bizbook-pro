@@ -5,6 +5,7 @@ import { requireAuth, requireAuthAndTenant, requireAuthAndRole } from '@/lib/api
 import { postSaleJE, postPurchaseJE, postExpenseJE } from '@/lib/gl-posting'
 import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
 import { roundTo2 } from '@/lib/gst-utils'
+import { normalizePlaceOfSupply } from '@/lib/gst-compliance-policy'
 import { chunkSpreadsheetRows, mergeSpreadsheetImportData, reconcileSourceRows, reconcileImportedRecordSources, type SourceRowResult, type SpreadsheetBatch } from '@/lib/ai-import-chunking'
 import { isLikelyScannedPdf, preparePdfText, MAX_PDF_IMPORT_PAGES, MAX_PDF_IMPORT_TEXT_CHARS } from '@/lib/pdf-import-policy'
 import { getLocalLlmImportFileRejection } from '@/lib/ai-import-file-policy'
@@ -1294,12 +1295,26 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
           const gstAmount = requireImportNumber(s.gstAmount ?? 0, 'Sale GST amount')
           const totalAmount = requireImportNumber(s.totalAmount, 'Sale total')
           const rawPaymentStatus = String(s.paymentStatus || 'PENDING').toUpperCase()
-          const paymentStatus = rawPaymentStatus === 'PAID' ? 'RECEIVED' : rawPaymentStatus === 'UNPAID' ? 'PENDING' : rawPaymentStatus
+          let paymentStatus = rawPaymentStatus === 'PAID' ? 'RECEIVED' : rawPaymentStatus === 'UNPAID' ? 'PENDING' : rawPaymentStatus
           if (!['PENDING', 'PARTIAL', 'RECEIVED'].includes(paymentStatus)) throw new Error('Sale payment status is invalid.')
-          const amountReceived = requireImportNumber(s.amountReceived ?? s.amountPaid ?? (paymentStatus === 'RECEIVED' ? totalAmount : 0), 'Sale amount received')
-          if (roundTo2(amountReceived) > roundTo2(totalAmount)) {
+          const isCashSale = partyName.trim().toLowerCase() === 'cash'
+          const suppliedAmountReceived = requireImportNumber(s.amountReceived ?? s.amountPaid ?? (paymentStatus === 'RECEIVED' ? totalAmount : 0), 'Sale amount received')
+          const amountReceived = isCashSale ? roundTo2(totalAmount) : roundTo2(suppliedAmountReceived)
+          if (amountReceived > roundTo2(totalAmount)) {
             throw new Error('Sale amount received cannot exceed the sale total. Record customer advances separately.')
           }
+          if (isCashSale || paymentStatus === 'RECEIVED') {
+            if (!isCashSale && amountReceived < roundTo2(totalAmount)) {
+              throw new Error('A received sale must record the full invoice amount as received.')
+            }
+            paymentStatus = 'RECEIVED'
+          } else if (amountReceived > 0) {
+            paymentStatus = 'PARTIAL'
+          } else {
+            paymentStatus = 'PENDING'
+          }
+          const discountPercent = requireImportNumber(s.discountPercent ?? 0, 'Sale discount percent')
+          if (discountPercent < 0 || discountPercent > 100) throw new Error('Sale discount percent must be between 0 and 100.')
           // v6.29.0: dedup — skip if (tenantId, invoiceNumber) already exists
           const existing = await db.sale.findFirst({
             where: { tenantId: tid, invoiceNumber, isDeleted: false },
@@ -1311,6 +1326,14 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
             continue
           }
 
+          const placeOfSupply = s.placeOfSupply
+            ? normalizePlaceOfSupply(s.placeOfSupply)
+            : null
+          if (s.placeOfSupply && !placeOfSupply) {
+            results.sales.errors.push(`Sale ${invoiceNumber}: invalid Place of Supply; correct the state code and retry`)
+            continue
+          }
+
           const sale = await db.$transaction(async (tx) => {
             const created = await tx.sale.create({
               data: {
@@ -1319,10 +1342,12 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
                 partyName,
                 partyAddress: s.partyAddress || null,
                 partyGst: s.partyGst || null,
+                placeOfSupply,
                 items: JSON.stringify(saleItems),
                 subtotal,
                 gstAmount,
                 totalAmount,
+                discountPercent,
                 amountReceived,
                 amountPaid: amountReceived,
                 paymentStatus,
@@ -1343,6 +1368,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
               date: created.date,
               partyName: created.partyName,
               partyGst: created.partyGst,
+              placeOfSupply: created.placeOfSupply,
               subtotal: created.subtotal,
               gstAmount: created.gstAmount,
               totalAmount: created.totalAmount,
@@ -1350,7 +1376,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
               amountPaid: created.amountPaid,
               paymentStatus: created.paymentStatus,
               paymentMode: created.paymentMode,
-              discountPercent: 0,
+              discountPercent: created.discountPercent,
               cogsAmount: inventorySync.cogsAmount,
             })
             return created
