@@ -136,7 +136,7 @@ Only the private local inference service is used. Hosted AI credentials are neit
 ### Master Bypass (for admin testing)
 
 ```
-MASTER_MOBILE_NUMBER=9101555075
+MASTER_MOBILE_NUMBER=<SET_IN_RAILWAY_SECRET_MANAGER>
 ADMIN_EMAIL=admin@bizbook.pro
 INFRASTRUCTURE_OWNER_EMAIL=your-email@example.com
 ```
