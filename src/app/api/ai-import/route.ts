@@ -385,7 +385,7 @@ async function handleFileUpload(req: NextRequest) {
 
     if (dataType === 'excel' || dataType === 'csv') {
       // For spreadsheets, summarize the data structure and content
-      // v6.19.1: Truncate to avoid Gemini 400 errors on large files (303+ rows)
+      // v6.19.1: Truncate context to avoid model endpoint request-size errors on large files (303+ rows)
       const sheets = parsedData as Record<string, any[]>
       // Analyze every parsed row in bounded batches instead of sending a
       // 30-row sample or truncating a single oversized prompt.
