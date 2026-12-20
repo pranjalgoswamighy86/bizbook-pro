@@ -1343,6 +1343,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
               date: created.date,
               partyName: created.partyName,
               partyGst: created.partyGst,
+              placeOfSupply: created.placeOfSupply,
               subtotal: created.subtotal,
               gstAmount: created.gstAmount,
               totalAmount: created.totalAmount,
