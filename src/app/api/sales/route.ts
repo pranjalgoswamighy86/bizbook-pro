@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db-soft-delete'
 import { roundTo2, splitGSTAmount } from '@/lib/gst-utils'
-import { isInterStateForSale, normalizePlaceOfSupply, validateOptionalShipTo } from '@/lib/gst-compliance-policy'
+import { isInterStateForSale, normalizePlaceOfSupply, resolveSupplyJurisdiction, validateOptionalShipTo } from '@/lib/gst-compliance-policy'
 import { assertJEBalance, createBalancedJournalEntry } from '@/lib/je-balance'
 import { findInvalidStockTrackedLines } from '@/lib/stock-line-validation'
 // ---- SECURITY PATCH v1 imports ----
@@ -36,6 +36,27 @@ function normalizeSaleGstFacts(data: Record<string, any>): { error: string; code
   if (!shipTo.valid) return { error: shipTo.error || 'Invalid Ship-To details.', code: 'INVALID_SHIP_TO' }
   if (!shipTo.provided) {
     data.shipToName = data.shipToAddress = data.shipToPin = data.shipToStateCode = null
+  }
+  return null
+}
+
+async function validateSaleGstJurisdiction(
+  tenantId: string,
+  sale: { gstAmount?: unknown; partyGst?: string | null; placeOfSupply?: string | null },
+): Promise<string | null> {
+  if (Number(sale.gstAmount || 0) <= 0) return null
+  const tenant = await db.tenant.findFirst({
+    where: { id: tenantId, isDeleted: false },
+    select: { gstNumber: true },
+  })
+  if (!tenant?.gstNumber) return 'Configure the business GSTIN before posting a taxable sale.'
+  const jurisdiction = resolveSupplyJurisdiction({
+    supplierGstin: tenant.gstNumber,
+    placeOfSupply: sale.placeOfSupply,
+    buyerGstin: sale.partyGst,
+  })
+  if (jurisdiction.interState === null) {
+    return 'Enter a valid Place of Supply or buyer GSTIN before posting GST.'
   }
   return null
 }
@@ -101,6 +122,10 @@ export async function POST(req: NextRequest) {
       {
         const gstFacts = normalizeSaleGstFacts(data as Record<string, any>)
         if (gstFacts) return NextResponse.json(gstFacts, { status: 422 })
+      }
+      const gstJurisdictionError = await validateSaleGstJurisdiction(access.tenantId, data)
+      if (gstJurisdictionError) {
+        return NextResponse.json({ error: gstJurisdictionError, code: 'SALE_GST_JURISDICTION_REQUIRED' }, { status: 422 })
       }
       data.notes = data.notes || null
       data.invoiceFile = data.invoiceFile || null
@@ -369,6 +394,16 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'Discount percentage must be between 0 and 100', code: 'SALE_INVALID_DISCOUNT' }, { status: 422 })
         }
         data[field] = roundTo2(parsed)
+      }
+
+      const effectiveGstFacts = {
+        gstAmount: data.gstAmount !== undefined ? data.gstAmount : oldSale.gstAmount,
+        partyGst: data.partyGst !== undefined ? data.partyGst : oldSale.partyGst,
+        placeOfSupply: data.placeOfSupply !== undefined ? data.placeOfSupply : oldSale.placeOfSupply,
+      }
+      const updateGstJurisdictionError = await validateSaleGstJurisdiction(access.tenantId, effectiveGstFacts)
+      if (updateGstJurisdictionError) {
+        return NextResponse.json({ error: updateGstJurisdictionError, code: 'SALE_GST_JURISDICTION_REQUIRED' }, { status: 422 })
       }
 
       // Validate replacement items before any database write. A string quantity
