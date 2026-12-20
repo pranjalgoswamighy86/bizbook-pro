@@ -24,8 +24,9 @@ export function isValidStateCode(code: unknown): code is string {
 /** Accepts "27", or "27-Maharashtra"; returns the 2-digit code or null. */
 export function normalizePlaceOfSupply(value: unknown): string | null {
   if (typeof value !== 'string') return null
-  const code = value.trim().slice(0, 2)
-  return /^\d{2}$/.test(code) && isValidStateCode(code) ? code : null
+  const match = value.trim().match(/^(\d{2})(?:\s*[-:]\s*.+)?$/)
+  const code = match?.[1] || ''
+  return Boolean(match) && isValidStateCode(code) ? code : null
 }
 
 export type SupplyJurisdiction = {
@@ -96,8 +97,10 @@ export function einvoiceObligation(panAato: number | null | undefined): Einvoice
 
 /** Whole days from invoice date to now; the 30-day window is inclusive of day 30. */
 export function isWithinReportingWindow(invoiceDate: Date, now: Date, windowDays: number | null): boolean {
+  const elapsedDays = (now.getTime() - invoiceDate.getTime()) / DAY_MS
+  if (elapsedDays < 0) return false
   if (windowDays === null) return true
-  return (now.getTime() - invoiceDate.getTime()) / DAY_MS <= windowDays
+  return elapsedDays <= windowDays
 }
 
 export type EwbDecision = { mandatory: boolean; allowed: boolean; voluntary: boolean; reason: string }
