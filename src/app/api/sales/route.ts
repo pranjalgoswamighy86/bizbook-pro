@@ -10,6 +10,7 @@ import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } 
 // v4.155: Auto Excel backup after every sale create/update/delete
 import { triggerAutoBackup } from '@/lib/auto-backup'
 import { finalizeSaleInTransaction } from '@/lib/sale-finalization'
+import { allocateBatchStock, reverseBatchAllocations } from '@/lib/batch-allocation'
 
 // Client-controlled sale fields only. Tenant ownership, creator identity, soft-delete
 // state, optimistic version and government-issued identifiers are server-managed.
@@ -469,6 +470,7 @@ export async function POST(req: NextRequest) {
         })
         if (oldSale.invoiceStatus !== 'QUOTATION' || existingPostedSaleJE) {
   // v4.159: Reverse old inventory with BOM awareness (was name-only — silently corrupted raw material stock)
+          await reverseBatchAllocations(tx, { tenantId: access.tenantId, sourceType: 'SALE', sourceId: oldSale.id })
           const oldItems = JSON.parse(oldSale.items || '[]')
           for (const item of oldItems) {
             // v4.66: Skip SERVICE items — they were never deducted from inventory at create time
@@ -533,6 +535,18 @@ export async function POST(req: NextRequest) {
                   value: roundTo2(consumedItem.currentStock * consumedItem.purchasePrice),
                   ...(item.rate && item.rate > 0 ? { salePrice: roundTo2(item.rate) } : {}),
                 },
+              })
+            }
+            const activeBatchCount = await tx.batch.count({
+              where: { tenantId: access.tenantId, inventoryItemId: existingItem.id, isActive: true },
+            })
+            if (activeBatchCount > 0) {
+              await allocateBatchStock(tx, {
+                tenantId: access.tenantId,
+                inventoryItemId: existingItem.id,
+                quantity: Number(item.qty),
+                sourceType: 'SALE',
+                sourceId: sale.id,
               })
             }
           }
@@ -817,6 +831,7 @@ export async function POST(req: NextRequest) {
         })
         if (sale.invoiceStatus !== 'QUOTATION' || existingPostedSaleJE) {
   // v4.159: Reverse inventory with BOM awareness (was name-only — raw materials stayed consumed forever)
+          await reverseBatchAllocations(tx, { tenantId: access.tenantId, sourceType: 'SALE', sourceId: sale.id })
           const items = JSON.parse(sale.items || '[]')
           for (const item of items) {
             // v4.66: Skip SERVICE items — they were never deducted from inventory at create time
