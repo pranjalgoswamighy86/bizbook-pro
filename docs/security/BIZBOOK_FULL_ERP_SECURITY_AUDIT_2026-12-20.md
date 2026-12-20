@@ -1,6 +1,6 @@
 # BizBook Pro full ERP security and accounting audit (2026-12-20)
 
-Scope: PR 377, branch feat/full-erp-audit-and-pranbhai-upgrade, base df10ad3. Static review plus automated scripts. No production database, data or configuration was touched.
+Scope: PR 377, branch feat/full-erp-audit-and-pranbhai-upgrade, base main commit 700c945. Static review plus automated scripts. No production database, data or configuration was touched.
 
 ## Inventory
 
@@ -45,7 +45,7 @@ Tenant identity is never trusted from the client alone. Business routes call req
 
 ## Limitations (not done)
 
-- batch-allocation and uom-conversion are not yet called from sales, POS or purchases. Batch quantities are currently independent of inventory item quantity, and wiring them in without a proven semantic would risk double decrement. Next step: define the stock model, then call allocateBatchStock and reverseBatchAllocations inside the sale create, edit, delete and return transactions.
+- batch-allocation and uom-conversion are not yet called from sales, POS or purchases. Batch quantities are currently independent of inventory item quantity, and wiring them in without a proven semantic would risk double decrement. The current reversal helper supports full reversals only; partial-return allocation accounting is not implemented. Next step: define the stock model, then call allocateBatchStock and reverseBatchAllocations inside the sale create, edit, delete and return transactions with explicit partial-return support.
 - No schema for staff advances or loans; payroll-calculation takes the balance as input.
 - No screen yet for entering Place of Supply, Ship-To or AATO; the API accepts them.
 - No notification was sent about these changes (it would write production data).
