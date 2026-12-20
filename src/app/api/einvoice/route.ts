@@ -356,10 +356,27 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'generate-purchase-payload') {
-      // Purchases are supplier-issued invoices; BizBook Pro records the IRN
-      // supplied by the vendor and must never generate one on the buyer's behalf.
+      const documentPurpose = String(body?.documentPurpose || '').trim().toUpperCase()
+      const requestedSupplyType = String(body?.supplyType || '').trim().toUpperCase()
+
+      // From 1 January 2027, eligible recipients may need IRNs for specified
+      // recipient-generated RCM self-invoices (RCMDOM / RCMIMP). This purchase
+      // model does not yet capture the legal facts or document metadata needed
+      // to build that payload safely. Fail closed; never misroute it as a
+      // supplier-issued invoice or claim that an IRN has been generated.
+      if (documentPurpose === 'RCM_SELF_INVOICE' || ['RCMDOM', 'RCMIMP'].includes(requestedSupplyType)) {
+        return NextResponse.json({
+          error: 'Recipient-generated RCM self-invoice e-invoicing (RCMDOM/RCMIMP) is not enabled in this release. Do not submit this document through the supplier-issued IRN workflow. Verify supplier registration, reverse-charge liability, document issuer, taxpayer applicability and effective date before enabling this workflow.',
+          code: 'RCM_SELF_INVOICE_NOT_SUPPORTED',
+          affectedSupplyTypes: ['RCMDOM', 'RCMIMP'],
+          effectiveFrom: '2027-01-01',
+        }, { status: 501 })
+      }
+
+      // Ordinary purchase invoices are supplier-issued: the buyer records
+      // the IRN supplied by the vendor and must not generate a duplicate IRN.
       return NextResponse.json({
-        error: 'A supplier must generate the IRN for a purchase invoice. Enter the supplier-issued IRN and acknowledgement details instead.',
+        error: 'A supplier must generate the IRN for an ordinary purchase invoice. Enter the supplier-issued IRN and acknowledgement details instead.',
         code: 'SUPPLIER_ISSUED_EINVOICE',
       }, { status: 400 })
     }
