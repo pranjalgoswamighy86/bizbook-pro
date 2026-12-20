@@ -76,6 +76,15 @@ test('sale creation, edits and AI imports validate and preserve Place of Supply'
   assert.match(imports, /placeOfSupply: created\.placeOfSupply/)
 })
 
+test('AI-imported cash sales are fully paid and imported discounts balance the journal', () => {
+  const imports = read('src/app/api/ai-import/route.ts')
+  assert.match(imports, /const isCashSale = partyName\.trim\(\)\.toLowerCase\(\) === 'cash'/)
+  assert.match(imports, /const amountReceived = isCashSale \? roundTo2\(totalAmount\)/)
+  assert.match(imports, /discountPercent,\s*amountReceived/)
+  assert.match(imports, /discountPercent: created\.discountPercent/)
+  assert.match(imports, /A received sale must record the full invoice amount as received/)
+})
+
 test('account and ledger reads use the verified tenant context', () => {
   const accounts = read('src/app/api/accounts/route.ts')
   const ledger = read('src/app/api/ledger/route.ts')
