@@ -72,26 +72,48 @@ export async function POST(req: NextRequest) {
         }, { status: 400 })
       }
 
-      const entry = await db.journalEntry.create({
-        data: {
-          entryDate: parsedEntryDate,
-          reference: reference || null,
-          description,
-          sourceType: 'MANUAL',
-          sourceId: null,
-          isPosted: true,
-          tenantId: access.tenantId,
-          createdBy: access.userId,
-          lines: {
-            create: normalizedLines.map((l: { accountId: string; debit: number; credit: number; description?: string | null }) => ({
-              accountId: l.accountId,
-              debit: l.debit,
-              credit: l.credit,
-              description: l.description || null,
-            }))
-          }
-        },
-        include: { lines: { include: { account: true } } }
+      const entry = await db.$transaction(async (tx) => {
+        const created = await tx.journalEntry.create({
+          data: {
+            entryDate: parsedEntryDate,
+            reference: reference || null,
+            description,
+            sourceType: 'MANUAL',
+            sourceId: null,
+            isPosted: true,
+            tenantId: access.tenantId,
+            createdBy: access.userId,
+            lines: {
+              create: normalizedLines.map((l: { accountId: string; debit: number; credit: number; description?: string | null }) => ({
+                accountId: l.accountId,
+                debit: l.debit,
+                credit: l.credit,
+                description: l.description || null,
+              }))
+            }
+          },
+          include: { lines: { include: { account: true } } }
+        })
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user?.name || 'Unknown',
+            action: 'CREATE',
+            entityType: 'JournalEntry',
+            entityId: created.id,
+            entityName: created.reference || created.description,
+            changes: JSON.stringify({
+              entryDate: created.entryDate,
+              reference: created.reference,
+              description: created.description,
+              lineCount: created.lines.length,
+              totalDebits: normalizedLines.reduce((sum, line) => sum + line.debit, 0),
+              totalCredits: normalizedLines.reduce((sum, line) => sum + line.credit, 0),
+            }),
+          },
+        })
+        return created
       })
 
       return NextResponse.json({ entry })
