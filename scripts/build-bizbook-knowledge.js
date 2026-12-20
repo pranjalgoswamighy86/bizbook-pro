@@ -27,7 +27,14 @@ const allowed = /\.(ts|tsx|js|mjs|md|prisma|json|yml|yaml)$/i
 const confidentialTerm = String.fromCharCode(84, 97, 108, 108, 121)
 const confidentialPattern = new RegExp(confidentialTerm, 'gi')
 function sanitizeKnowledgeText(value) {
-  return String(value).replace(confidentialPattern, '[legacy XML integration]')
+  return String(value)
+    .replace(confidentialPattern, '[legacy XML integration]')
+    // Never expose credentials or bearer material in model context, even when
+    // they were accidentally committed into a documentation or example file.
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED PRIVATE KEY]')
+    .replace(/\\bBearer\\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b/g, '[REDACTED JWT]')
+    .replace(/((?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd|private[_-]?key)\\s*[:=]\\s*)(["'`]?)[^\\s"'\x60,;]+/gi, '$1$2[REDACTED]')
 }
 
 const MAX_FILE_BYTES = 250_000
