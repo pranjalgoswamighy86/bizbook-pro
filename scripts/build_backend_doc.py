@@ -273,8 +273,8 @@ add_table(
         ["Auth", "JWT (cookie) + OTP", "—", "Session + 2FA"],
         ["Validation", "Zod", "4.0.2", "Schema validation"],
         ["Payments", "Razorpay", "2.9.6", "Subscription checkout"],
-        ["Email", "Brevo + Resend + Nodemailer", "latest", "OTP + notifications"],
-        ["SMS", "2Factor.in / custom", "—", "OTP fallback"],
+        ["Email", "SMTP delivery", "configured", "OTP + notifications"],
+        ["SMS", "Configured SMS gateway", "—", "OTP fallback"],
         ["Excel", "SheetJS (xlsx)", "0.18.5", "Backup export/import"],
         ["PDF", "pdf-parse + mammoth", "2.4.5 / 1.12.0", "Invoice parsing"],
     ],
@@ -289,15 +289,15 @@ add_table(
         ["Builder", "electron-builder", "25.1.8", "NSIS / DMG / AppImage"],
         ["Packaging", "asar", "enabled", "Source protection"],
         ["Auto-update", "electron-updater", "via GitHub", "Release-based updates"],
-        ["Fingerprint", "SecuGen / DigitalPersona SDK", "—", "Biometric attendance"],
+        ["Fingerprint", "USB fingerprint reader integration", "—", "Biometric attendance"],
         ["Printing", "ESC/POS raw + webContents.print", "—", "Thermal + A4 silent print"],
     ],
     col_widths=[3, 4, 2.5, 6]
 )
 
 add_heading("3.4 AI Layer — Private Local LLM", level=2)
-add_para("The AI layer uses only the private Local LLM through src/lib/multi-ai.ts. Hosted providers and fallback paths are removed. The service must be reachable over private Railway networking and configured with AI_PROVIDER_MODE=local-only, LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL.")
-add_para("Used by: AI Smart Import (photo/Excel to entry), AI Business Valuation, AI Support Chat, Invoice Analysis, Smart Search. All AI processing is server-side; no business data is retained by providers — only transient prompts.")
+add_para("The AI layer uses only the private PranBhai Local LLM through src/lib/multi-ai.ts. Hosted inference and automatic external fallback are disabled. The service must be reachable over private Railway networking and configured with AI_PROVIDER_MODE=local-only, LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL.")
+add_para("Used by: AI Smart Import, AI Business Valuation, AI Support Chat, Invoice Analysis and Smart Search. All inference is server-side through the private local service; do not send business records to hosted inference services.")
 add_page_break()
 
 # ============================================================
@@ -853,7 +853,7 @@ add_table(
         ["src/app/api/sales/route.ts", "Sale CRUD, confirm-sale, inventory deduction, JE creation", "Feature work"],
         ["src/app/api/auth/route.ts", "Login, register, OTP, password reset, user creation", "Security work"],
         ["src/app/api/repair/route.ts", "Auto-repair: merge wallets, fix owner roles", "Startup + manual"],
-        ["src/lib/multi-ai.ts", "4-provider AI fallback chain", "Rare"],
+        ["src/lib/multi-ai.ts", "Private local PranBhai inference gateway", "Rare"],
         ["src/lib/db-soft-delete.ts", "Prisma client with soft-delete extension", "Rare"],
         ["src/lib/api-helpers.ts", "requireAuthAndTenant, requireAuthAndRole, writeAuditLog", "Rare"],
         ["src/lib/auth-fetch.ts", "Authenticated fetch wrapper (sends cookie)", "Rare"],
