@@ -60,7 +60,7 @@ export async function allocateBatchStock(
   // concurrent transactions from both passing the idempotency check.
   if (typeof tx.$queryRawUnsafe === 'function') {
     const lockKey = `batch-allocation:${args.tenantId}:${args.sourceType}:${args.sourceId}:${args.inventoryItemId}`
-    await tx.$queryRawUnsafe('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', lockKey)
+    await tx.$queryRawUnsafe('WITH lock_guard AS MATERIALIZED (SELECT pg_advisory_xact_lock(hashtextextended($1, 0))) SELECT 1::int AS locked FROM lock_guard', lockKey)
   } else if (typeof tx.batchAllocation?.count !== 'function') {
     throw new Error('BATCH_TRANSACTION_REQUIRED')
   }
