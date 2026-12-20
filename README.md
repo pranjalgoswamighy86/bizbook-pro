@@ -15,7 +15,7 @@ Deployed on Railway with PostgreSQL. Multi-business, role-based, subscription-bi
 | **Auth** | Cookie-based sessions, scrypt password hashing, OTP (Brevo email + 2Factor SMS), TOTP 2FA |
 | **Payments** | Razorpay checkout + UPI deep-link, subscription wallet with time-based usage deduction |
 | **AI** | Private local PranBhai assistant — Smart Import, Invoice Analyzer, Support Chat, Smart Search, Valuation |
-| **Accounting** | Double-entry General Ledger, Journal Entry balance assertion (Dr=Cr ±0.01), Trial Balance, P&L, Balance Sheet |
+| **Accounting** | Double-entry General Ledger, Journal Entry balance assertion (exact paise; Dr=Cr), Trial Balance, P&L, Balance Sheet |
 | **GST** | GSTIN validation + checksum, CGST/SGST/IGST split, HSN validation, e-invoice IRN/IRP integration, GSTR reports |
 | **Desktop** | Electron wrapper (Windows/macOS/Linux) with fingerprint binding |
 | **Offline** | IndexedDB cache, Service Worker, queued writes with sync |
