@@ -185,7 +185,9 @@ export function GstReports() {
       const purchasesData = purchasesRes.ok ? await purchasesRes.json() : { purchases: [] }
 
       // All sales/purchases for summary
-      const allSales: SaleWithGst[] = salesData.sales || []
+      const allSales: SaleWithGst[] = (salesData.sales || []).filter(
+        (sale: SaleWithGst) => sale.invoiceStatus === 'CONFIRMED'
+      )
       const allPurchases: PurchaseWithGst[] = purchasesData.purchases || []
 
       const totalSales = allSales.reduce((sum: number, s: SaleWithGst) => sum + s.totalAmount, 0)
@@ -299,7 +301,9 @@ export function GstReports() {
       ])
       const salesData = salesRes.ok ? await salesRes.json() : { sales: [] }
       const purchasesData = purchasesRes.ok ? await purchasesRes.json() : { purchases: [] }
-      const fySales: SaleWithGst[] = salesData.sales || []
+      const fySales: SaleWithGst[] = (salesData.sales || []).filter(
+        (sale: SaleWithGst) => sale.invoiceStatus === 'CONFIRMED'
+      )
       const fyPurchases: PurchaseWithGst[] = purchasesData.purchases || []
       const tenantGstin = tenant.gstNumber || ''
 
@@ -480,7 +484,7 @@ export function GstReports() {
         </Card>
 
         <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-3 text-sm text-amber-900 dark:text-amber-100">
-          <strong>Compliance review required.</strong> Purchase GST is shown as unverified potential ITC only. This report does not reconcile GSTR-2B/IMS, blocked credits, reversals, RCM, place of supply, filed returns or tax payments. Do not use these figures as a GST filing or payment calculation.
+          <strong>Compliance review required.</strong> Purchase GST is shown as unverified potential ITC only. This report does not reconcile GSTR-2B/IMS, blocked credits, reversals, RCM, place of supply, filed returns or tax payments. Quotations are excluded; only confirmed invoices are included. Do not use these figures as a GST filing or payment calculation.
         </div>
 
         {/* Summary Cards */}
