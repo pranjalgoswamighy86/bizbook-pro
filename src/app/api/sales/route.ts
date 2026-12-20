@@ -774,20 +774,22 @@ export async function POST(req: NextRequest) {
             }
 
             if (sale.gstAmount > 0) {
-              const tenant = await tx.tenant.findUnique({ where: { id: access.tenantId } })
+              const tenant = await tx.tenant.findFirst({ where: { id: access.tenantId, isDeleted: false }, select: { gstNumber: true } })
               const tenantGstin = tenant?.gstNumber || ''
               const partyGst = sale.partyGst || ''
-              if (tenantGstin && (partyGst || sale.placeOfSupply)) {
-                const interState = isInterStateForSale({ supplierGstin: tenantGstin, placeOfSupply: sale.placeOfSupply, buyerGstin: partyGst })
-                const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, interState)
-                if (interState) {
-                  if (igst > 0) newJELines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
-                } else {
-                  if (cgst > 0) newJELines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
-                  if (sgst > 0) newJELines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
-                }
+              if (!tenantGstin) throw new Error('SALE_GST_SUPPLIER_STATE_MISSING')
+              const jurisdiction = resolveSupplyJurisdiction({
+                supplierGstin: tenantGstin,
+                placeOfSupply: sale.placeOfSupply,
+                buyerGstin: partyGst,
+              })
+              if (jurisdiction.interState === null) throw new Error('SALE_GST_JURISDICTION_UNDETERMINED')
+              const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, jurisdiction.interState)
+              if (jurisdiction.interState) {
+                if (igst > 0) newJELines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
               } else {
-                newJELines.push({ accountId: gstPayableAccount!.id, debit: 0, credit: roundTo2(sale.gstAmount), description: `GST on sale ${sale.invoiceNumber} (GSTINs missing)` })
+                if (cgst > 0) newJELines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
+                if (sgst > 0) newJELines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
               }
             }
 
