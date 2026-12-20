@@ -7,7 +7,7 @@
 
 import { STATE_CODES, getStateCode } from './gst-utils'
 
-/** E-invoicing applies when PAN-level AATO in any FY since 2017-18 exceeds this. */
+/** E-invoicing applies when PAN-level AATO in any FY since 2017-18 is at or above this. */
 export const EINVOICE_AATO_THRESHOLD_INR = 5_00_00_000
 /** Taxpayers at or above this AATO must report an invoice to the IRP within 30 days. */
 export const EINVOICE_30_DAY_AATO_INR = 10_00_00_000
@@ -88,8 +88,8 @@ export function einvoiceObligation(panAato: number | null | undefined): Einvoice
   if (panAato === null || panAato === undefined || !Number.isFinite(panAato) || panAato < 0) {
     return { applicable: null, reportingWindowDays: null, reason: 'AATO not recorded; applicability cannot be determined' }
   }
-  if (panAato <= EINVOICE_AATO_THRESHOLD_INR) {
-    return { applicable: false, reportingWindowDays: null, reason: 'PAN AATO does not exceed the e-invoice threshold' }
+  if (panAato < EINVOICE_AATO_THRESHOLD_INR) {
+    return { applicable: false, reportingWindowDays: null, reason: 'PAN AATO is below the e-invoice threshold' }
   }
   const window = panAato >= EINVOICE_30_DAY_AATO_INR ? EINVOICE_REPORTING_WINDOW_DAYS : null
   return { applicable: true, reportingWindowDays: window, reason: window ? 'E-invoice applicable; 30-day IRP reporting window applies' : 'E-invoice applicable; no separate 30-day window recorded for this AATO band' }
