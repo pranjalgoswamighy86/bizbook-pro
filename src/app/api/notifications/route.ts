@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'A valid action is required' }, { status: 400 })
     }
     const requestedTenantId = typeof body.tenantId === 'string' ? body.tenantId : undefined
-    const tenantIds = await getAllowedTenantIds(auth.userId, auth.user.tenantId, requestedTenantId)
+    const tenantIds = await getAllowedTenantIds(auth.userId, requestedTenantId)
     if (!tenantIds) return NextResponse.json({ error: 'Tenant access denied' }, { status: 403 })
     const scopedWhere = { recipientUserId: auth.userId, tenantId: { in: tenantIds }, archivedAt: null }
 
