@@ -46,3 +46,11 @@ test('reversal audit identity comes from the authenticated session, not the requ
   assert.match(block, /createdBy: access\.userId/)
   assert.doesNotMatch(block, /const \{ id, reason, createdBy \} = body/)
 })
+
+
+test('journal reversal records an audit event in the same transaction', () => {
+  assert.match(block, /tx\.auditLog\.create\(/)
+  assert.match(block, /entityType: 'JournalEntry'/)
+  assert.match(block, /reversalOf: originalEntry\.id/)
+  assert.match(block, /alreadyReversed: false/)
+})
