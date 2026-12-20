@@ -87,8 +87,9 @@ export function computePayroll(input: PayrollInput): PayrollResult {
     ['esiGrossCeiling', p.esiGrossCeiling, true],
   ] as const
   for (const [field, value, mustBePositive] of policyValues) {
-    if (!Number.isFinite(value) || value < 0 || (mustBePositive && value === 0) ||
-        (field.endsWith('Rate') && value > 1)) {
+    const numericValue = Number(value)
+    if (!Number.isFinite(numericValue) || numericValue < 0 || (mustBePositive && numericValue === 0) ||
+        (field.endsWith('Rate') && numericValue > 1)) {
       throw new Error(`PAYROLL_INVALID_POLICY_${field.toUpperCase()}`)
     }
   }
