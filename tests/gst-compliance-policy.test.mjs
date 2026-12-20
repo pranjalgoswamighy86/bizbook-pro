@@ -67,6 +67,8 @@ test('30-day reporting window applies separately at 10 crore and above', () => {
   assert.equal(isWithinReportingWindow(new Date('2026-05-30T23:00:00Z'), now, 30), false)
   assert.equal(isWithinReportingWindow(new Date('2020-01-01T00:00:00Z'), now, null), true)
   assert.equal(isWithinReportingWindow(new Date('2026-07-01T00:00:00Z'), now, 30), false)
+  assert.equal(isWithinReportingWindow(new Date('invalid'), now, null), false)
+  assert.equal(isWithinReportingWindow(new Date('2026-06-01T00:00:00Z'), new Date('invalid'), null), false)
 })
 
 test('e-way bill: mandatory above 50,000, voluntary at or below, never blocked', () => {
