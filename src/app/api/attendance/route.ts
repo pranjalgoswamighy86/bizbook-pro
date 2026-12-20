@@ -11,7 +11,7 @@ function parseAttendanceDay(value: unknown): Date | null {
 
 function parseAttendanceInstant(value: unknown, fallback: Date): Date | null {
   if (value === undefined || value === null || value === '') return fallback
-  if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) return null
+  if (typeof value !== 'string' && typeof value !== 'number') return null
   const parsed = new Date(value)
   return Number.isNaN(parsed.getTime()) ? null : parsed
 }
