@@ -67,9 +67,31 @@ export function computePayroll(input: PayrollInput): PayrollResult {
   const days = nonNeg(input.daysInMonth, 'days')
   if (!Number.isInteger(days) || days < 28 || days > 31) throw new Error('PAYROLL_INVALID_DAYS')
   const a = input.attendance
-  const payableDays = nonNeg(a.present, 'present') + 0.5 * nonNeg(a.halfDay, 'halfday') + nonNeg(a.paidLeave, 'leave') + nonNeg(a.holidayOrWeekOff, "holiday")
-  nonNeg(a.absent, 'absent')
+  const present = nonNeg(a.present, 'present')
+  const halfDay = nonNeg(a.halfDay, 'halfday')
+  const paidLeave = nonNeg(a.paidLeave, 'leave')
+  const holidayOrWeekOff = nonNeg(a.holidayOrWeekOff, 'holiday')
+  const absent = nonNeg(a.absent, 'absent')
+  const payableDays = present + 0.5 * halfDay + paidLeave + holidayOrWeekOff
+  const recordedDays = present + halfDay + paidLeave + holidayOrWeekOff + absent
   if (payableDays > days) throw new Error('PAYROLL_PAYABLE_DAYS_EXCEED_MONTH')
+  if (recordedDays > days) throw new Error('PAYROLL_ATTENDANCE_DAYS_EXCEED_MONTH')
+
+  const policyValues = [
+    ['overtimeMultiplier', p.overtimeMultiplier, true],
+    ['standardHoursPerDay', p.standardHoursPerDay, true],
+    ['pfEmployeeRate', p.pfEmployeeRate, false],
+    ['pfWageCeiling', p.pfWageCeiling, true],
+    ['esiEmployeeRate', p.esiEmployeeRate, false],
+    ['esiEmployerRate', p.esiEmployerRate, false],
+    ['esiGrossCeiling', p.esiGrossCeiling, true],
+  ] as const
+  for (const [field, value, mustBePositive] of policyValues) {
+    if (!Number.isFinite(value) || value < 0 || (mustBePositive && value === 0) ||
+        (field.endsWith('Rate') && value > 1)) {
+      throw new Error(`PAYROLL_INVALID_POLICY_${field.toUpperCase()}`)
+    }
+  }
 
   const perDay = salary / days
   const basicEarned = r2(perDay * payableDays)
