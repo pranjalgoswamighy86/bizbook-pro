@@ -73,6 +73,11 @@ jobs:
         env:
           DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
 
+      - name: Verify standalone runtime contents
+        run: node scripts/verify-standalone.js
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+
       - name: Full TypeScript project check
         run: npx tsc --noEmit
         env:
