@@ -33,6 +33,7 @@ test('missing facts are undetermined and never treated as inter-state', () => {
 test('Place of Supply must be a real GST state code', () => {
   assert.equal(normalizePlaceOfSupply('27'), '27')
   assert.equal(normalizePlaceOfSupply('27-Maharashtra'), '27')
+  assert.equal(normalizePlaceOfSupply('27-Fake State'), null)
   assert.equal(normalizePlaceOfSupply('27000'), null)
   assert.equal(normalizePlaceOfSupply('27abc'), null)
   assert.equal(normalizePlaceOfSupply('99'), null)
