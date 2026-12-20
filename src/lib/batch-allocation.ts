@@ -58,7 +58,7 @@ export async function allocateBatchStock(
   // Serialize allocations for the same tenant/document/item. The row-level
   // quantity guard below protects individual lots; this lock also prevents two
   // concurrent transactions from both passing the idempotency check.
-  if (typeof tx.$queryRawUnsafe === 'function') {
+  if (typeof tx.$queryRaw === 'function') {
     const lockKey = `batch-allocation:${args.tenantId}:${args.sourceType}:${args.sourceId}:${args.inventoryItemId}`
     await tx.$queryRaw`WITH lock_guard AS MATERIALIZED (SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))) SELECT 1::int AS locked FROM lock_guard`
   } else if (typeof tx.batchAllocation?.count !== 'function') {
