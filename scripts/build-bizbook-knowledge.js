@@ -35,7 +35,6 @@ function sanitizeKnowledgeText(value) {
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED JWT]')
     .replace(/((?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd|private[_-]?key)\s*[:=]\s*)(["'`]?)[^\s"'`,;]+/gi, '$1$2[REDACTED]')
-    .replace(/((?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd|private[_-]?key)\\s*[:=]\\s*)(["'`]?)[^\\s"'\x60,;]+/gi, '$1$2[REDACTED]')
 }
 
 const MAX_FILE_BYTES = 250_000
