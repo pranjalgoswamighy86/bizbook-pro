@@ -1,4 +1,4 @@
-import { roundTo2, splitGSTAmount } from '@/lib/gst-utils'
+import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
 import { resolveSupplyJurisdiction } from '@/lib/gst-compliance-policy'
 import { assertJEBalance } from '@/lib/je-balance'
 
