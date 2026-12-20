@@ -444,7 +444,22 @@ Copy printed invoice totals exactly; do not invent missing values. Use empty str
 
           // Load tenant inventory once and keep the snapshot synchronized for
           // duplicate invoice lines. All writes use this transaction client.
-          const allItems = await tx.inventoryItem.findMany({ where: { tenantId: authorizedTenantId, isDeleted: false } })
+          const allItems = await tx.inventoryItem.findMany({
+            where: { tenantId: authorizedTenantId, isDeleted: false },
+            // Auto-save matching and weighted-average valuation use only these fields.
+            select: {
+              id: true,
+              name: true,
+              hsnCode: true,
+              itemType: true,
+              currentStock: true,
+              purchasePrice: true,
+              category: true,
+              unit: true,
+              mrp: true,
+              value: true,
+            },
+          })
           const inventoryUpdates: string[] = []
           for (const item of items) {
             if (!item.name || !item.qty || item.qty <= 0) continue
