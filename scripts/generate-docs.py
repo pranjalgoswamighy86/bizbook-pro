@@ -849,7 +849,7 @@ def generate_chat_log():
          "both email + SMS OTP, forgot password should use email only. Implemented: "
          "Modified src/lib/otp/dispatcher.ts to handle 3 OTP purposes differently. "
          "Login now uses password-only authentication. Registration dispatches via "
-         "multi-channel pipeline (Brevo email + 2Factor SMS)."),
+         "multi-channel email and SMS delivery pipeline."),
         
         ("UPI Payment Verification (3-layer)",
          "User requested reliable UPI payment verification for subscriptions. Implemented: "
