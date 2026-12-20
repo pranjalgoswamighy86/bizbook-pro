@@ -1,6 +1,6 @@
 # Indian GST compliance policy reference
 
-**Reference checked:** 16 December 2026  
+**Reference checked:** 20 December 2026  
 **Scope:** E-invoice and e-way bill decision support for BizBook Pro.  
 **Use:** Operational knowledge for validation, prompts, and pre-save warnings. This reference does not replace the applicable Act, Rules, notifications, or professional review. Recheck official sources before changing a statutory rule.
 
@@ -60,3 +60,39 @@ The GSTN/NIC E-Way Bill API's EXTENDVALIDITY schema requires the current place, 
 - IRP 30-day reporting restriction advisory: https://einvoice6.gst.gov.in/content/revised-time-limit-for-e-invoice-reporting-for-businesses-with-aato-of-%E2%82%B910-crores-above/
 - CBIC e-way bill rules, including Rule 138: https://cbic-gst.gov.in/ewaybill-rules.html
 - E-way bill system FAQ: https://docs.ewaybillgst.gov.in/html/faq_new.html
+
+
+## Current ITC reconciliation and Invoice Management System controls — checked 20 December 2026
+
+GSTR-2B is a static, auto-drafted statement of inward-supply and ITC information. The GST Portal guidance identifies supplier-filed GSTR-1/1A/IFF, GSTR-5, ISD GSTR-6 and import-of-goods data received through ICEGATE as sources. It is a reconciliation input, not a final legal determination that every listed amount is eligible.
+
+- Reconcile the purchase register against GSTR-2B at document level using supplier GSTIN, document type/number/date, taxable value, tax heads, amendments and credit/debit notes. Detect duplicate claims and preserve a traceable match status and source period.
+- Respect IMS states: accepted, rejected and pending. Rejected records must not be treated as available ITC; pending records remain unresolved and are not included in that period's GSTR-2B; records accepted or left with no action flow according to current portal rules. Recompute/review the relevant GSTR-2B after post-generation IMS actions and before GSTR-3B filing.
+- Credit-note handling must preserve the actual ITC previously availed. Where the current IMS workflow permits a partial reversal, calculate the reversal from the amount actually availed, not automatically from the full credit-note tax amount. Do not assume the same workflow applies to every document type or period.
+- GSTR-2B's "ITC available" classification is not sufficient by itself. Apply the conditions in CGST Act sections 16 and 17, Rule 36(4), blocked-credit rules, business-use/apportionment rules, receipt of supply, valid tax documents, tax-payment conditions, and applicable time limits. The portal itself cautions that other ineligibility scenarios may exist outside its displayed "ITC not available" cases.
+- Section 16(4) generally sets the cut-off at 30 November following the end of the relevant financial year or furnishing of the annual return, whichever is earlier. Preserve the applicable statutory exceptions in sections 16(5) and 16(6); do not hard-code a single date without checking document year and exception facts.
+- Under the second proviso to section 16(2) and Rule 37, where applicable to a non-RCM supply, failure to pay the supplier the value plus tax within 180 days requires proportionate reversal/payment with applicable interest. Re-availment is tied to subsequent payment. Do not apply this 180-day supplier-payment condition to reverse-charge supplies.
+- Separate import-of-goods credit supported by bill of entry/ICEGATE data, ISD distributions, domestic supplier invoices and import-of-services RCM. Import-of-services RCM credit is not simply a domestic supplier invoice in GSTR-2B; require evidence of tax payment and normal eligibility checks.
+- Never auto-claim, post or file ITC solely because an invoice appears in GSTR-2B or is accepted in IMS. Present matched, missing, mismatched, pending, rejected, duplicate, blocked and review-required states distinctly, with a human review before filing.
+
+**Official portal references**
+- GST Portal, Form GSTR-2B FAQs and data sources: https://tutorial.gst.gov.in/userguide/returns/FAQ_gstr2b.htm
+- GST Portal, IMS Dashboard manual and accepted/rejected/pending states: https://tutorial.gst.gov.in/userguide/returns/Manual_IMS_Dashboard.htm
+- GSTN, IMS credit-note partial reversal advisory: https://cgstcustvmzone.gov.in/returns-advisory-new-changes-in-invoice-management-system-ims/
+- GSTN, 22 October 2025 clarification that GSTR-2B generation and ITC auto-population remain unchanged: https://cgstcustvmzone.gov.in/returns-attention-important-advisory-on-ims/
+- CBIC, Input Tax Credit Rules including Rule 37: https://cbic-gst.gov.in/input-tax-credit-rules.html
+- GST Council, Circular No. 237/31/2024-GST (sections 16(5) and 16(6)): https://gstcouncil.gov.in/node/5219
+
+## E-Way Bill operational limits and paused enhancements — checked 20 December 2026
+
+- The standard validity for regular transport is one day for every 200 km or part thereof; for over-dimensional cargo it is one day for every 20 km or part thereof. Apply the relevant rule and any notified special category rather than assuming one distance rule for every movement.
+- The NIC E-Way Bill API advisory specifies a 180-day maximum age for the document date when generating an EWB and a 360-day outer limit from EWB generation for extension. These are separate controls: validate the source document age at generation and the EWB age at extension.
+- Two-factor authentication is mandatory for taxpayers and transporters from 1 April 2025, per the E-Way Bill portal advisory. Treat authentication as a portal-access requirement, not as a substitute for business authorization.
+- GSTN's 29 July 2026 advisory states that the proposed E-Way Bill enhancements previously announced for 1 August 2026 were put on hold until further notice. Do not implement those paused enhancements in production unless a later official advisory reactivates them.
+- Continue to apply the general ₹50,000 threshold with statutory exceptions and state-specific intra-state rules; do not make a blanket assumption that every movement below the threshold is exempt.
+
+**Official NIC references**
+- E-Way Bill FAQ (threshold, validity and distance rules): https://docs.ewaybillgst.gov.in/html/faq1.html
+- NIC API validations (180-day document-age and 360-day extension cap): https://docs.ewaybillgst.gov.in/apidocs/downloads/Additional_Validations_20241217.pdf
+- GSTN advisory placing proposed EWB enhancements on hold, 29 July 2026: https://docs.ewaybillgst.gov.in/Documents/eWaybill_hold_Advisory.pdf
+- E-Way Bill portal updates, including 2FA effective 1 April 2025: https://docs.ewaybillgst.gov.in/ewb.html

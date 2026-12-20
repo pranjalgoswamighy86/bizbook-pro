@@ -261,9 +261,9 @@ def generate_blueprint():
             ["Database", "PostgreSQL", "18.4"],
             ["Deployment", "Railway.app", "—"],
             ["Process Manager", "PM2", "Cluster (2 instances)"],
-            ["Email Service", "Brevo (primary) + Resend + SMTP", "—"],
-            ["SMS Service", "2Factor.in", "—"],
-            ["AI SDK", "ZAI Web Dev SDK", "Latest"],
+            ["Email Service", "Configured SMTP delivery", "—"],
+            ["SMS Service", "Configured SMS gateway", "—"],
+            ["AI Runtime", "PranBhai private local inference", "Local-only"],
             ["Payment Verification", "SMS Webhook + IMAP + UTR Screenshot", "3-layer"],
             ["Authentication", "Session cookie + Bearer token", "Stateless"],
         ]
@@ -709,10 +709,10 @@ def generate_dev_doc():
     # 10. AI Smart Import
     add_heading_styled(doc, "10. AI Smart Import", level=1)
     add_paragraph_styled(doc,
-        "The AI Smart Import module uses ZAI Web Dev SDK (Vision model) to extract "
-        "data from invoice images and PDFs. Users upload a file, the AI analyzes it "
-        "and returns structured data (invoice number, date, party name, items, amounts, "
-        "GST). The user reviews and confirms before saving."
+        "The AI Smart Import module uses the private PranBhai inference service. "
+        "Searchable documents are converted to text locally before inference. "
+        "Image and scanned-document extraction requires a deployed private vision model. "
+        "Users review and confirm extracted invoice fields before saving."
     )
     add_paragraph_styled(doc, "Implementation:", bold=True)
     add_bullet(doc, "AI extraction uses the private Local LLM through the shared application gateway.")
@@ -799,7 +799,7 @@ def generate_dev_doc():
     add_bullet(doc, "COGS/Inventory Relief: Inventory account (10400) is never touched by the GL — only stock quantities are adjusted")
     add_bullet(doc, "Active time estimation: Staff active time uses 30 min per login session estimate — full logout tracking not yet implemented")
     add_bullet(doc, "Bank reconcile JE: Bank reconciliation updates sub-ledgers but does not post Dr Bank / Cr AR journal entry")
-    add_bullet(doc, "2Factor SMS 404: SMS OTP sometimes returns 404 from 2Factor.in — email OTP still works as fallback")
+    add_bullet(doc, "SMS delivery can be temporarily unavailable; email OTP remains an independent recovery channel.")
     add_bullet(doc, "Railway degraded performance: Platform-wide incidents can cause ChunkLoadError in browser — requires hard refresh")
     
     filepath = os.path.join(OUTPUT_DIR, "BizBook_Pro_Complete_Development_Document.docx")
@@ -849,7 +849,7 @@ def generate_chat_log():
          "both email + SMS OTP, forgot password should use email only. Implemented: "
          "Modified src/lib/otp/dispatcher.ts to handle 3 OTP purposes differently. "
          "Login now uses password-only authentication. Registration dispatches via "
-         "multi-channel pipeline (Brevo email + 2Factor SMS)."),
+         "multi-channel email and SMS delivery pipeline."),
         
         ("UPI Payment Verification (3-layer)",
          "User requested reliable UPI payment verification for subscriptions. Implemented: "
@@ -860,9 +860,9 @@ def generate_chat_log():
         
         ("AI Chat Support",
          "User wanted AI-powered help chat to replace contact information. Implemented: "
-         "Created /api/help-chat using ZAI SDK. Added zai-client.ts with Railway "
-         "fallback configuration. Added 'English-only' instruction in prompt to "
-         "prevent Chinese responses. Created HelpSupportTicket model for ticket tracking."),
+         "Implemented /api/help-chat using the private PranBhai inference service. "
+         "Removed hosted inference and automatic external fallback. Added language-aware "
+         "response guidance and HelpSupportTicket tracking."),
         
         ("Premium Theme Redesign",
          "User requested a premium dark theme. Implemented: Dark sidebar (oklch 0.17), "
