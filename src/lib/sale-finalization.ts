@@ -1,5 +1,5 @@
 import { roundTo2, splitGSTAmount } from '@/lib/gst-utils'
-import { isInterStateForSale } from '@/lib/gst-compliance-policy'
+import { resolveSupplyJurisdiction } from '@/lib/gst-compliance-policy'
 import { assertJEBalance } from '@/lib/je-balance'
 import { allocateBatchStock } from '@/lib/batch-allocation'
 
@@ -300,17 +300,21 @@ const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId 
     const tenantGstin = tenant?.gstNumber || ''
     const partyGst = sale.partyGst || ''
 
-    if (tenantGstin && (partyGst || sale.placeOfSupply)) {
-      const interState = isInterStateForSale({ supplierGstin: tenantGstin, placeOfSupply: sale.placeOfSupply, buyerGstin: partyGst })
-      const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, interState)
-      if (interState) {
-        if (igst > 0) jeLines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
-      } else {
-        if (cgst > 0) jeLines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
-        if (sgst > 0) jeLines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
-      }
+    if (!tenantGstin) throw new Error(`SALE_GST_SUPPLIER_STATE_MISSING: Configure the business GSTIN before posting GST for ${sale.invoiceNumber}.`)
+    const jurisdiction = resolveSupplyJurisdiction({
+      supplierGstin: tenantGstin,
+      placeOfSupply: sale.placeOfSupply,
+      buyerGstin: partyGst,
+    })
+    if (jurisdiction.interState === null) {
+      throw new Error(`SALE_GST_JURISDICTION_UNDETERMINED: Enter a valid Place of Supply or buyer GSTIN for ${sale.invoiceNumber}.`)
+    }
+    const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, jurisdiction.interState)
+    if (jurisdiction.interState) {
+      if (igst > 0) jeLines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })
     } else {
-      jeLines.push({ accountId: gstPayableAccount!.id, debit: 0, credit: roundTo2(sale.gstAmount), description: `GST on sale ${sale.invoiceNumber} (GSTINs missing)` })
+      if (cgst > 0) jeLines.push({ accountId: cgstPayableAccount!.id, debit: 0, credit: roundTo2(cgst), description: `CGST on sale ${sale.invoiceNumber}` })
+      if (sgst > 0) jeLines.push({ accountId: sgstPayableAccount!.id, debit: 0, credit: roundTo2(sgst), description: `SGST on sale ${sale.invoiceNumber}` })
     }
   }
 
