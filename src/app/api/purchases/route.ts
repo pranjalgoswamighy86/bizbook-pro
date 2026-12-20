@@ -199,7 +199,23 @@ export async function POST(req: NextRequest) {
         // Load tenant inventory once per purchase, not once per line item.
         // Keep this local snapshot in sync so repeated lines for the same item
         // accumulate stock and newly created items are reused by later lines.
-        const allItems = await tx.inventoryItem.findMany({ where: { tenantId, isDeleted: false } })
+        const allItems = await tx.inventoryItem.findMany({
+          where: { tenantId, isDeleted: false },
+          // Purchase receipt matching and weighted-average valuation need only these fields.
+          select: {
+            id: true,
+            name: true,
+            hsnCode: true,
+            itemType: true,
+            currentStock: true,
+            purchasePrice: true,
+            version: true,
+            value: true,
+            category: true,
+            unit: true,
+            mrp: true,
+          },
+        })
         for (const item of items) {
           if (!item.name || !item.qty || item.qty <= 0) continue
           // Service lines are expenses, not stock receipts.
