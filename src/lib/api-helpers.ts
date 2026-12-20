@@ -81,10 +81,9 @@ export interface TenantAccessResult extends AuthResult {
  *   2. `Authorization: Bearer <token>` header (fallback — works in cross-site
  *      iframes where SameSite cookies are blocked)
  *
- * The Bearer token fallback is essential for the platform's preview panel,
- * which embeds the app in an iframe at preview-chat-{id}.space-z.ai.
- * In that cross-site iframe context, browsers may block SameSite cookies
- * on fetch/XHR requests even though the login cookie was set successfully.
+ * The Bearer token fallback supports embedded preview panels where browsers
+ * may block SameSite cookies on cross-site fetch/XHR requests even though
+ * the login cookie was set successfully.
  *
  * Returns:
  *   - AuthResult (with user row from DB) on success
