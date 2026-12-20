@@ -89,9 +89,9 @@ interface AnnualSummary {
   purchaseGstCessUnverified: number
   totalInwardValue: number
   netTaxPayable: number | null
-  lateFee: number
-  interest: number
-  penalty: number
+  lateFee: number | null
+  interest: number | null
+  penalty: number | null
   totalTaxPaid: number | null
   itcCarriedForward: number | null
 }
@@ -357,7 +357,7 @@ export function GstReports() {
         totalInwardValue: totalInward,
         // Filing liability, tax paid and carried-forward ITC require return and payment data.
         netTaxPayable: null,
-        lateFee: 0, interest: 0, penalty: 0,
+        lateFee: null, interest: null, penalty: null,
         totalTaxPaid: null,
         itcCarriedForward: null,
       })
