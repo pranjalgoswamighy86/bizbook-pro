@@ -1,6 +1,6 @@
 # India GST compliance change register
 
-**Last verified:** 18 December 2026  
+**Last verified:** 20 December 2026  
 **Purpose:** Versioned reference for BizBook Pro's local assistant, pre-save checks and future statutory configuration.  
 **Important:** This is an implementation reference, not legal or tax advice. Eligibility and exceptions must be validated against the current notification, GST portal enablement status and the taxpayer's facts. Never infer a tenant's statutory applicability only from its invoice total or a GSTIN format check.
 
@@ -34,13 +34,23 @@ CBIC Notification No. **04/2026-Central Tax**, dated 26 October 2026, amends the
 3. Supply of goods or services or both received from an unregistered person where tax is payable by the recipient on reverse charge basis.
 4. Import of services.
 
-The amendment changes the described categories of supplies. Do not infer that every RCM transaction or every import automatically requires an IRN: the applicability of the notified person, statutory invoice/document issuer, underlying reverse-charge treatment, exclusions and other conditions still need to be assessed. In particular, distinguish a supplier tax invoice from a recipient-issued self-invoice/document where the underlying law requires one.
+The new supply-type identifiers are **RCMDOM** for recipient-generated self-invoices for specified domestic supplies received from unregistered persons, and **RCMIMP** for recipient-generated self-invoices for imports of services. GSTN's 17 November 2026 advisory states that eligible taxpayers may voluntarily generate IRNs for these types from 15 December through 31 December 2026 (for documents dated 15 December 2026 or later); the mandatory effective date is 1 January 2027. Sandbox support is available on the authorised IRPs. Production submission must use genuine transactions only.\n\nThe amendment changes the described categories of supplies. Do not infer that every RCM transaction or every import automatically requires an IRN: the applicability of the notified person, statutory invoice/document issuer, underlying reverse-charge treatment, exclusions and other conditions still need to be assessed. In particular, distinguish a supplier tax invoice from a recipient-issued self-invoice/document where the underlying law requires one.
 
 **Product requirements**
 - Model supply category, supplier registration status, recipient liability under reverse charge, import-of-services status, document issuer and statutory document type as distinct fields.
 - Use an effective-dated rule configuration, so transactions before 1 January 2027 retain the prior rule version.
 - Validate that the correct party/document is being reported. Do not generate or attach an IRN to a document merely because it is an RCM or import transaction.
 - Retain the source notification and the decision facts with the compliance result for later audit.
+
+## Implementation status — RCM self-invoice readiness (20 December 2026)
+
+The current e-invoice API builds sales-side B2B payloads and records supplier-issued IRNs on ordinary purchase invoices. It does **not** yet implement recipient-generated RCMDOM or RCMIMP self-invoice creation or IRP submission. The current Purchase model does not capture the required supplier-registration status, reverse-charge category, import-of-services classification, recipient document issuer/type, or the linked self-invoice lifecycle. The ordinary purchase action therefore remains supplier-IRN-only.
+
+The API now returns `RCM_SELF_INVOICE_NOT_SUPPORTED` with HTTP 501 when a caller explicitly requests `documentPurpose=RCM_SELF_INVOICE` or `supplyType=RCMDOM|RCMIMP`. This is an intentional fail-closed guard, not feature completion. Do not label these workflows as supported until the schema, purchase UI, tax/journal treatment, IRP payload mapping, idempotency, audit trail, cancellation rules and tenant-isolated tests are implemented and verified end-to-end.
+
+Before enabling the feature, require evidence for: taxpayer/PAN-level e-invoice applicability and exclusions; domestic unregistered-supplier status or import-of-services status; recipient's reverse-charge liability; statutory document issuer and document type; effective-date handling; correct tax and ITC accounting; IRP schema/version and provider sandbox validation. Never infer any of these facts solely from a missing GSTIN.
+
+Primary source: GSTN advisory dated 17 November 2026: https://cgstcustvmzone.gov.in/subject-advisory-on-implementation-of-e-invoicing-for-rcm-domestic-supplies-rcmdom-and-import-of-services-rcmimp-with-effect-from-1st-january-2027-2/
 
 ## Effective 1 January 2027: E-Way Bill number formats
 
@@ -106,7 +116,7 @@ https://docs.ewaybillgst.gov.in/apidocs/release-notes.html
 
 ## Primary sources
 
-1. CBIC, Notification No. 04/2026-Central Tax, 26 October 2026, effective 1 January 2027: https://egazette.gov.in/WriteReadData/2026/277451.pdf
+0. GSTN, advisory on RCMDOM / RCMIMP recipient-generated self-invoices, 17 November 2026: https://cgstcustvmzone.gov.in/subject-advisory-on-implementation-of-e-invoicing-for-rcm-domestic-supplies-rcmdom-and-import-of-services-rcmimp-with-effect-from-1st-january-2027-2/\n1. CBIC, Notification No. 04/2026-Central Tax, 26 October 2026, effective 1 January 2027: https://egazette.gov.in/WriteReadData/2026/277451.pdf
 2. GSTN, Revision in E-Way Bill and Consolidated E-Way Bill Numbering Formats w.e.f. 1 January 2027, 4 November 2026: https://docs.ewaybillgst.gov.in/Documents/ewb_no_14digits_advisory.pdf
 3. GSTN E-Way Bill API developer portal, Release Notes (21 November 2026): https://docs.ewaybillgst.gov.in/apidocs/release-notes.html
 4. IRP, E-Invoicing Mandate and applicability timeline: https://einvoice6.gst.gov.in/content/einvoice-mandate/
