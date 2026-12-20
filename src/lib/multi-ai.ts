@@ -52,7 +52,7 @@ export async function analyzeWithAI(prompt: string, context?: string, imageBase6
   }
 }
 
-/** Stream token deltas from the private Ollama OpenAI-compatible endpoint. */
+/** Stream token deltas from the private local chat-completions endpoint. */
 export async function streamWithLocalAI(
   prompt: string,
   options: AIRequestOptions = {},
