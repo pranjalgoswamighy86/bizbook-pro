@@ -26,4 +26,6 @@ test('annual report does not infer tax liability, paid tax or carried-forward IT
   assert.ok(source.includes('Net Tax Payable</p>'))
   assert.ok(source.includes('Not calculated'))
   assert.ok(source.includes('place of supply'))
+  assert.ok(source.includes("sale.invoiceStatus === 'CONFIRMED'"))
+  assert.equal((source.match(/sale\.invoiceStatus === 'CONFIRMED'/g) || []).length, 2)
 })
