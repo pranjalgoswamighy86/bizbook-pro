@@ -33,6 +33,8 @@ test('missing facts are undetermined and never treated as inter-state', () => {
 test('Place of Supply must be a real GST state code', () => {
   assert.equal(normalizePlaceOfSupply('27'), '27')
   assert.equal(normalizePlaceOfSupply('27-Maharashtra'), '27')
+  assert.equal(normalizePlaceOfSupply('27000'), null)
+  assert.equal(normalizePlaceOfSupply('27abc'), null)
   assert.equal(normalizePlaceOfSupply('99'), null)
   assert.equal(normalizePlaceOfSupply('7'), null)
   assert.equal(normalizePlaceOfSupply(27), null)
@@ -64,6 +66,7 @@ test('30-day reporting window applies separately at 10 crore and above', () => {
   assert.equal(isWithinReportingWindow(new Date('2026-05-31T00:00:00Z'), now, 30), true)
   assert.equal(isWithinReportingWindow(new Date('2026-05-30T23:00:00Z'), now, 30), false)
   assert.equal(isWithinReportingWindow(new Date('2020-01-01T00:00:00Z'), now, null), true)
+  assert.equal(isWithinReportingWindow(new Date('2026-07-01T00:00:00Z'), now, 30), false)
 })
 
 test('e-way bill: mandatory above 50,000, voluntary at or below, never blocked', () => {
