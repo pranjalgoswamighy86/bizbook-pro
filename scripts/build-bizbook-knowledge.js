@@ -34,6 +34,10 @@ function sanitizeKnowledgeText(value) {
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED PRIVATE KEY]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED JWT]')
+    // Redact personal data: email addresses, tenant/user ids and phone numbers.
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, '[REDACTED EMAIL]')
+    .replace(/(tenantId|userId|tenant_id|user_id)(\s*[:=]\s*)(["'`])c[a-z0-9]{20,30}\3/g, '$1$2$3[REDACTED ID]$3')
+    .replace(/(?<![\d.])(?:\+91[ -]?)?[6-9]\d{9}(?![\d.])/g, '[REDACTED PHONE]')
     .replace(/((?:api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|password|passwd|private[_-]?key)\s*[:=]\s*)(["'`]?)[^\s"'`,;]+/gi, '$1$2[REDACTED]')
 }
 
@@ -56,6 +60,8 @@ function walk(rel) {
 const generatedKnowledgePath = 'src/lib/bizbook-source-index.json'
 // Historical document generators contain superseded deployment and AI-provider guidance.
 // Keep them in the repository for archival regeneration, but never present them to PranBhai.
+// One-off tenant operation scripts name real tenants/users; never index them.
+const tenantOperationScript = /(^|\/)scripts\/(audit-tahigo|audit-tenant|tahigo-tenant|protect-tenants|find-tenant|dedupe-subscriptions|import-sales-purchases|import-sarma|final-import|try-api-import|seed-admin|seed-dev-admin|migrate-passwords)/i
 const staleKnowledgeSources = new Set([
   'scripts/generate-docs.py',
   'scripts/build_backend_doc.py',
@@ -63,7 +69,7 @@ const staleKnowledgeSources = new Set([
 // Never ingest the previous generated index into its own next build. Doing so
 // creates self-referential chunks and can preserve stale knowledge indefinitely.
 const files = [...new Set(sources.flatMap(walk))].filter(rel =>
-  rel !== generatedKnowledgePath && !staleKnowledgeSources.has(rel) && !excluded.test(rel) && !sensitiveSource.test(rel)
+  rel !== generatedKnowledgePath && !staleKnowledgeSources.has(rel) && !tenantOperationScript.test(rel) && !excluded.test(rel) && !sensitiveSource.test(rel)
 ).sort()
 const chunks = []
 for (const rel of files) {
