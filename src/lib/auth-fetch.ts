@@ -9,11 +9,10 @@
  *   5. v4.155: On network error (offline): throw OfflineError so callers can fall back to cache
  *
  * Why Bearer header instead of relying on cookies?
- *   The platform's preview panel embeds the app in an iframe at
- *   preview-chat-{id}.space-z.ai. Browsers block SameSite cookies in
- *   cross-site iframes for subresource requests (fetch/XHR), even though
- *   the login cookie was set successfully. The Bearer header bypasses
- *   this entirely — it's just an HTTP header, no cookie policy applies.
+ *   Embedded preview panels may block SameSite cookies for cross-site
+ *   subresource requests (fetch/XHR), even when the login cookie is set.
+ *   The Bearer header provides an authenticated fallback without changing
+ *   the browser's cookie policy.
  *
  * Usage (replace `fetch` with `authFetch` in modules):
  *   import { authFetch } from '@/lib/auth-fetch'

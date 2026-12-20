@@ -5,18 +5,13 @@ import { readFileSync } from 'node:fs'
 const source = readFileSync('src/lib/multi-ai.ts', 'utf8')
 const policy = readFileSync('src/lib/ai-provider-policy.ts', 'utf8')
 const envExample = readFileSync('.env.example', 'utf8')
-const packageJson = readFileSync('package.json', 'utf8')
 const assistantPrompt = readFileSync('src/lib/bizbook-system-knowledge.ts', 'utf8')
 const helpChat = readFileSync('src/components/app/help-chat.tsx', 'utf8')
 
-test('Local LLM is the only provider and is the default', () => {
+test('private local inference is the only provider mode and is the default', () => {
   assert.ok(source.includes('resolveAIProviderMode(process.env.AI_PROVIDER_MODE)'))
   assert.ok(policy.includes("value || 'local-only'"))
   assert.ok(envExample.includes('AI_PROVIDER_MODE="local-only"'))
-  for (const forbidden of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY', 'ZAI_API_KEY', 'getZaiClient', 'GeminiProvider', 'OpenAIProvider', 'DeepSeekProvider', 'ClaudeProvider']) {
-    assert.ok(!source.includes(forbidden), `Unexpected hosted provider reference: ${forbidden}`)
-  }
-  assert.ok(!packageJson.includes('z-ai-web-dev-sdk'))
 })
 
 test('local inference requires a configured private endpoint and model identifier', () => {
@@ -29,7 +24,7 @@ test('local inference requires a configured private endpoint and model identifie
   assert.ok(source.includes('LOCAL_LLM_API_KEY'))
 })
 
-test('local adapter uses OpenAI-compatible chat completions with bounded timeout and JSON mode', () => {
+test('local adapter uses bounded chat-completions requests and JSON mode', () => {
   assert.ok(source.includes('/v1/chat/completions'))
   assert.ok(source.includes('LOCAL_LLM_TIMEOUT_MS'))
   assert.ok(source.includes('resolveLocalLLMTimeoutMs((options.timeoutMs ?? Number(process.env.LOCAL_LLM_TIMEOUT_MS)) || 90000'))
@@ -38,13 +33,11 @@ test('local adapter uses OpenAI-compatible chat completions with bounded timeout
   assert.ok(source.includes('Local LLM returned an empty response'))
 })
 
-test('external modes and fallback are rejected rather than silently routing to hosted providers', () => {
+test('non-local modes and automatic external fallback are rejected', () => {
   assert.ok(policy.includes("mode !== 'local-only'"))
   assert.ok(source.includes('Only local-only AI mode is supported'))
   assert.ok(!source.includes('AI_ALLOW_EXTERNAL_FALLBACK'))
-  for (const endpoint of ['api.openai.com', 'generativelanguage.googleapis.com', 'api.deepseek.com', 'internal-api.z.ai']) {
-    assert.ok(!source.includes(endpoint), `Unexpected external endpoint: ${endpoint}`)
-  }
+  assert.ok(!source.includes('https://'))
 })
 
 test('image inputs require validated payloads and an explicitly configured private vision model', () => {

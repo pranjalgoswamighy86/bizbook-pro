@@ -51,7 +51,7 @@ export async function sendWhatsAppTextOtp(payload: WhatsAppOtpPayload): Promise<
   }
 
   // ---------- Sanitize phone ----------
-  // Meta expects international format without + (e.g., 919101555075)
+  // Meta expects international format without + (e.g., 91XXXXXXXXXX)
   let phone = payload.to.replace(/\D/g, '');
   if (!phone.startsWith('91') && phone.length === 10) {
     phone = `91${phone}`;

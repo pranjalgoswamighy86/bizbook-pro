@@ -14,15 +14,15 @@ Deployed on Railway with PostgreSQL. Multi-business, role-based, subscription-bi
 | **Database** | PostgreSQL (Railway managed) — multi-tenant, soft-delete, audit-logged |
 | **Auth** | Cookie-based sessions, scrypt password hashing, OTP (Brevo email + 2Factor SMS), TOTP 2FA |
 | **Payments** | Razorpay checkout + UPI deep-link, subscription wallet with time-based usage deduction |
-| **AI** | Multi-provider (Gemini, OpenAI, DeepSeek) — Smart Import, Invoice Analyzer, Support Chat, Smart Search, Valuation |
-| **Accounting** | Double-entry General Ledger, Journal Entry balance assertion (Dr=Cr ±0.01), Trial Balance, P&L, Balance Sheet |
+| **AI** | Private local PranBhai assistant — Smart Import, Invoice Analyzer, Support Chat, Smart Search, Valuation |
+| **Accounting** | Double-entry General Ledger, Journal Entry balance assertion (exact paise; Dr=Cr), Trial Balance, P&L, Balance Sheet |
 | **GST** | GSTIN validation + checksum, CGST/SGST/IGST split, HSN validation, e-invoice IRN/IRP integration, GSTR reports |
 | **Desktop** | Electron wrapper (Windows/macOS/Linux) with fingerprint binding |
 | **Offline** | IndexedDB cache, Service Worker, queued writes with sync |
 
-## AI Provider Configuration
+## AI Runtime Configuration
 
-The AI gateway supports the existing external-provider mode plus an opt-in private local LLM adapter. Local inference is not enabled by default and requires a separately provisioned private inference service. See [Local LLM Provider Configuration](docs/LOCAL_LLM_PROVIDER_SETUP.md) for routing modes, private-network requirements, vision limitations and staging rollout.
+All AI features use the private local PranBhai inference service. Hosted inference and automatic external fallback are disabled. Configure the private endpoint and model through Railway secrets; see [Local LLM Configuration](docs/LOCAL_LLM_PROVIDER_SETUP.md) for network, vision and staging requirements.
 
 ## Modules
 

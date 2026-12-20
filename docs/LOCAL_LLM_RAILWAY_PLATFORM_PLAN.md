@@ -11,13 +11,13 @@ Status: local-only AI gateway implemented. Visual image input is supported by th
 - `LOCAL_LLM_TIMEOUT_MS` is bounded to 15–300 seconds (default 180 seconds).
 - `LOCAL_LLM_API_KEY` is an optional private inference credential.
 
-Public inference URLs, embedded URL credentials, hosted-provider modes and fallback are rejected. Gemini, OpenAI, DeepSeek, Anthropic and ZAI integrations are not used.
+Public inference URLs, embedded URL credentials, hosted-provider modes and automatic external fallback are rejected. All model inference remains on the private local service.
 
 ## Visual analyzer
 
 - The AI Smart Import UI accepts PNG, JPEG and WebP images.
 - The server validates the inline data URL, MIME type, actual file signature and a 1 MB byte limit before inference.
-- Image prompts are sent to Ollama's private OpenAI-compatible `/v1/chat/completions` endpoint as text plus a base64 `image_url` content part.
+- Image prompts are sent to the private local chat-completions endpoint as text plus a base64 `image_url` content part.
 - Image requests use `LOCAL_LLM_VISION_MODEL`; text requests continue to use `LOCAL_LLM_MODEL`.
 - No image URL is fetched, no public URL is accepted, and no file is forwarded to a hosted AI provider.
 - Recommended initial model for the current 4-vCPU / 8-GB service: `qwen3-vl:2b-instruct` (approximately 1.9 GB). Ollama must be at least 0.12.7 for Qwen3-VL. Benchmark OCR quality, latency, RAM and disk usage before promoting it.

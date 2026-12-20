@@ -19,7 +19,7 @@
  * Notification:
  *   - If all OK: returns 200 with stats (no email sent — avoid spam)
  *   - If issues found: sends alert email to pranjalgoswamighy86@gmail.com via Brevo
- *   - If CRITICAL: also sends SMS to 9101555075 via 2Factor (if configured)
+ *   - If CRITICAL: also sends SMS to the configured master mobile number via 2Factor (if configured)
  */
 
 import { NextRequest, NextResponse } from 'next/server';

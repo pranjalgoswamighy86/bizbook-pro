@@ -171,12 +171,12 @@ TWOFACTOR_TEMPLATE_NAME         = BizBook Pro
 TWOFACTOR_SENDER                = BIZBOK
 
 # Auth
-MASTER_MOBILE_NUMBER            = 9101555075
+MASTER_MOBILE_NUMBER            = <SET_IN_RAILWAY_SECRET_MANAGER>
 ADMIN_EMAIL                     = admin@bizbook.pro
 SESSION_SECRET                  = <any random 32+ char string>
 
 # UPI Payments
-MASTER_UPI_VPA                  = 9101555075@kotakbank
+MASTER_UPI_VPA                  = <SET_IN_RAILWAY_SECRET_MANAGER>
 
 # App
 NODE_ENV                        = production

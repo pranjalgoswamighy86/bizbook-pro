@@ -130,13 +130,13 @@ LOCAL_LLM_MODEL=qwen2.5:3b
 LOCAL_LLM_TIMEOUT_MS=180000
 ```
 
-No Gemini, OpenAI, DeepSeek, Anthropic or ZAI credentials are required or read by the application.
+Only the private local inference service is used. Hosted AI credentials are neither required nor read by the application.
 
 
 ### Master Bypass (for admin testing)
 
 ```
-MASTER_MOBILE_NUMBER=9101555075
+MASTER_MOBILE_NUMBER=<SET_IN_RAILWAY_SECRET_MANAGER>
 ADMIN_EMAIL=admin@bizbook.pro
 INFRASTRUCTURE_OWNER_EMAIL=your-email@example.com
 ```
