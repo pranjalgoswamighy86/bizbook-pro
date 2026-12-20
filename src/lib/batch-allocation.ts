@@ -55,6 +55,13 @@ export async function allocateBatchStock(
   tx: Tx,
   args: { tenantId: string; inventoryItemId: string; quantity: number; sourceType: string; sourceId: string; now?: Date },
 ) {
+  // Serialize allocations for the same tenant/document/item. The row-level
+  // quantity guard below protects individual lots; this lock also prevents two
+  // concurrent transactions from both passing the idempotency check.
+  if (typeof tx.$executeRawUnsafe === 'function') {
+    const lockKey = `batch-allocation:${args.tenantId}:${args.sourceType}:${args.sourceId}:${args.inventoryItemId}`
+    await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', lockKey)
+  }
   const existing = await tx.batchAllocation.count({
     where: { tenantId: args.tenantId, sourceType: args.sourceType, sourceId: args.sourceId, inventoryItemId: args.inventoryItemId, reversedAt: null },
   })
@@ -66,7 +73,7 @@ export async function allocateBatchStock(
   const plan = planBatchAllocation(batches, args.quantity, args.now)
   for (const line of plan) {
     const res = await tx.batch.updateMany({
-      where: { id: line.batchId, tenantId: args.tenantId, quantity: { gte: line.quantity } },
+      where: { id: line.batchId, tenantId: args.tenantId, isActive: true, quantity: { gte: line.quantity } },
       data: { quantity: { decrement: line.quantity } },
     })
     if (res.count !== 1) throw new Error('BATCH_INSUFFICIENT_STOCK')
