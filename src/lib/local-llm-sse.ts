@@ -1,4 +1,4 @@
-/** Helpers for parsing OpenAI-compatible server-sent event streams. */
+/** Helpers for parsing chat-completions-compatible server-sent event streams. */
 
 /**
  * Normalize SSE line endings without consuming a trailing CR that may be the
