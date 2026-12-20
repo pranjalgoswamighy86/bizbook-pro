@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { FileSpreadsheet, Loader2, Download, TrendingUp, TrendingDown, Minus } from 'lucide-react'
+import { FileSpreadsheet, Loader2, Download } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
 import { formatCurrency, formatDate } from '@/lib/formulas'
 import { splitGSTAmount, isInterStateSupply, roundTo2 } from '@/lib/gst-utils'
@@ -27,8 +27,8 @@ interface GstSummary {
   cgstPaid: number
   sgstPaid: number
   igstPaid: number
-  netGstPayable: number
-  itc: number
+  netGstPayable: number | null
+  itc: number | null
 }
 
 interface SaleWithGst {
@@ -83,17 +83,17 @@ interface AnnualSummary {
   totalCgstCollected: number
   totalSgstCollected: number
   totalCessCollected: number
-  totalItcIgst: number
-  totalItcCgst: number
-  totalItcSgst: number
-  totalItcCess: number
+  purchaseGstIgstUnverified: number
+  purchaseGstCgstUnverified: number
+  purchaseGstSgstUnverified: number
+  purchaseGstCessUnverified: number
   totalInwardValue: number
-  netTaxPayable: number
-  lateFee: number
-  interest: number
-  penalty: number
-  totalTaxPaid: number
-  itcCarriedForward: number
+  netTaxPayable: number | null
+  lateFee: number | null
+  interest: number | null
+  penalty: number | null
+  totalTaxPaid: number | null
+  itcCarriedForward: number | null
 }
 
 interface PurchaseWithGst {
@@ -185,7 +185,9 @@ export function GstReports() {
       const purchasesData = purchasesRes.ok ? await purchasesRes.json() : { purchases: [] }
 
       // All sales/purchases for summary
-      const allSales: SaleWithGst[] = salesData.sales || []
+      const allSales: SaleWithGst[] = (salesData.sales || []).filter(
+        (sale: SaleWithGst) => sale.invoiceStatus === 'CONFIRMED'
+      )
       const allPurchases: PurchaseWithGst[] = purchasesData.purchases || []
 
       const totalSales = allSales.reduce((sum: number, s: SaleWithGst) => sum + s.totalAmount, 0)
@@ -222,10 +224,9 @@ export function GstReports() {
         igstPaid = roundTo2(igstPaid + igst)
       }
 
-      // ITC (Input Tax Credit) = total GST paid on purchases
-      // Net GST payable = Output GST (sales) - Input GST (purchases)
-      const itc = roundTo2(purchaseGst)
-      const netGstPayable = roundTo2(salesGst - itc)
+      // Purchase-register tax is not verified ITC. GSTR-2B, IMS and statutory eligibility are not reconciled here.
+      const itc = null
+      const netGstPayable = null
 
       setSummary({
         period: selectedPeriod,
@@ -300,7 +301,9 @@ export function GstReports() {
       ])
       const salesData = salesRes.ok ? await salesRes.json() : { sales: [] }
       const purchasesData = purchasesRes.ok ? await purchasesRes.json() : { purchases: [] }
-      const fySales: SaleWithGst[] = salesData.sales || []
+      const fySales: SaleWithGst[] = (salesData.sales || []).filter(
+        (sale: SaleWithGst) => sale.invoiceStatus === 'CONFIRMED'
+      )
       const fyPurchases: PurchaseWithGst[] = purchasesData.purchases || []
       const tenantGstin = tenant.gstNumber || ''
 
@@ -342,11 +345,6 @@ export function GstReports() {
       const totalIgstCollected = roundTo2(b2bIgst + b2cIgst + cdnrIgst)
       const totalCgstCollected = roundTo2(b2bCgst + b2cCgst + cdnrCgst)
       const totalSgstCollected = roundTo2(b2bSgst + b2cSgst + cdnrSgst)
-      const netTaxPayable = roundTo2(
-        totalIgstCollected + totalCgstCollected + totalSgstCollected
-        - itcIgst - itcCgst - itcSgst
-      )
-
       setAnnualSummary({
         financialYear: `${fyYear}-${String(fyYear + 1).slice(2)}`,
         b2bTaxableValue: b2bTaxable, b2bIgst, b2bCgst, b2bSgst, b2bCess: 0,
@@ -355,12 +353,13 @@ export function GstReports() {
         cdnrTaxableValue: cdnrTaxable, cdnrIgst, cdnrCgst, cdnrSgst,
         totalOutwardValue: totalOutward,
         totalIgstCollected, totalCgstCollected, totalSgstCollected, totalCessCollected: 0,
-        totalItcIgst: itcIgst, totalItcCgst: itcCgst, totalItcSgst: itcSgst, totalItcCess: 0,
+        purchaseGstIgstUnverified: itcIgst, purchaseGstCgstUnverified: itcCgst, purchaseGstSgstUnverified: itcSgst, purchaseGstCessUnverified: 0,
         totalInwardValue: totalInward,
-        netTaxPayable,
-        lateFee: 0, interest: 0, penalty: 0,
-        totalTaxPaid: netTaxPayable,
-        itcCarriedForward: netTaxPayable < 0 ? Math.abs(netTaxPayable) : 0,
+        // Filing liability, tax paid and carried-forward ITC require return and payment data.
+        netTaxPayable: null,
+        lateFee: null, interest: null, penalty: null,
+        totalTaxPaid: null,
+        itcCarriedForward: null,
       })
     } catch {
       toast({ title: 'Error', description: 'Failed to load annual summary', variant: 'destructive' })
@@ -393,8 +392,10 @@ export function GstReports() {
         outwardSupplies: summary.totalSales,
         inwardSupplies: summary.totalPurchases,
         gstCollected: summary.salesGst,
-        itcClaimed: summary.itc,
-        netGstPayable: summary.netGstPayable,
+        itcClaimed: null,
+        itcStatus: 'NOT_RECONCILED',
+        purchaseGstUnverified: summary.purchaseGst,
+        netGstPayable: null,
       },
     }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
@@ -482,6 +483,10 @@ export function GstReports() {
           </CardContent>
         </Card>
 
+        <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-3 text-sm text-amber-900 dark:text-amber-100">
+          <strong>Compliance review required.</strong> Purchase GST is shown as unverified potential ITC only. This report does not reconcile GSTR-2B/IMS, blocked credits, reversals, RCM, place of supply, filed returns or tax payments. Quotations are excluded; only confirmed invoices are included. Do not use these figures as a GST filing or payment calculation.
+        </div>
+
         {/* Summary Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <Card className="border-0 shadow-sm">
@@ -500,18 +505,16 @@ export function GstReports() {
           </Card>
           <Card className="border-0 shadow-sm">
             <CardContent className="p-4">
-              <p className="text-xs text-muted-foreground">ITC (Input Tax Credit)</p>
-              <p className="text-lg font-bold text-blue-600">{formatCurrency(summary.itc, tenant?.currency)}</p>
-              <p className="text-xs text-muted-foreground">From purchases</p>
+              <p className="text-xs text-muted-foreground">Verified ITC</p>
+              <p className="text-lg font-bold text-blue-600">Not verified</p>
+              <p className="text-xs text-muted-foreground">GSTR-2B/IMS and eligibility not reconciled</p>
             </CardContent>
           </Card>
           <Card className="border-0 shadow-sm">
             <CardContent className="p-4">
               <p className="text-xs text-muted-foreground">Net GST Payable</p>
-              <p className={`text-lg font-bold ${summary.netGstPayable >= 0 ? 'text-red-600' : 'text-emerald-600'}`}>
-                {formatCurrency(summary.netGstPayable, tenant?.currency)}
-              </p>
-              <p className="text-xs text-muted-foreground">Collected - ITC</p>
+              <p className="text-lg font-bold text-muted-foreground">Not calculated</p>
+              <p className="text-xs text-muted-foreground">Verified ITC and filed return data required</p>
             </CardContent>
           </Card>
         </div>
@@ -609,7 +612,7 @@ export function GstReports() {
 
                   {/* ITC */}
                   <div className="bg-blue-50 dark:bg-blue-950 p-4 rounded-lg">
-                    <h4 className="text-sm font-semibold text-blue-700 dark:text-blue-300 mb-3">Input Tax Credit (GST Paid on Purchases)</h4>
+                    <h4 className="text-sm font-semibold text-blue-700 dark:text-blue-300 mb-3">GST on Purchases (unverified potential ITC)</h4>
                     <div className="grid grid-cols-3 gap-4">
                       <div>
                         <p className="text-xs text-muted-foreground">CGST</p>
@@ -625,8 +628,9 @@ export function GstReports() {
                       </div>
                     </div>
                     <div className="mt-2 pt-2 border-t border-blue-200 dark:border-blue-800">
-                      <p className="text-xs text-muted-foreground">Total ITC</p>
-                      <p className="text-xl font-bold text-blue-700 dark:text-blue-300">{formatCurrency(summary.itc, tenant?.currency)}</p>
+                      <p className="text-xs text-muted-foreground">Purchase GST recorded (not verified ITC)</p>
+                      <p className="text-xl font-bold text-blue-700 dark:text-blue-300">{formatCurrency(summary.purchaseGst, tenant?.currency)}</p>
+                      <p className="text-xs text-muted-foreground mt-1">Eligibility, GSTR-2B and IMS are not reconciled.</p>
                     </div>
                   </div>
 
@@ -668,29 +672,10 @@ export function GstReports() {
                   )}
 
                   {/* Net Payable */}
-                  <div className={`${summary.netGstPayable >= 0 ? 'bg-red-50 dark:bg-red-950' : 'bg-emerald-50 dark:bg-emerald-950'} p-4 rounded-lg`}>
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <h4 className="text-sm font-semibold">Net GST Payable</h4>
-                        <p className="text-xs text-muted-foreground">GST Collected − ITC</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {summary.netGstPayable >= 0 ? (
-                          <TrendingUp className="h-5 w-5 text-red-600" />
-                        ) : (
-                          <TrendingDown className="h-5 w-5 text-emerald-600" />
-                        )}
-                        <p className={`text-2xl font-bold ${summary.netGstPayable >= 0 ? 'text-red-600' : 'text-emerald-600'}`}>
-                          {formatCurrency(summary.netGstPayable, tenant?.currency)}
-                        </p>
-                      </div>
+                    <div className="bg-amber-50 dark:bg-amber-950 p-4 rounded-lg">
+                      <h4 className="text-sm font-semibold text-amber-800 dark:text-amber-200">Net GST Payable — not calculated</h4>
+                      <p className="text-sm mt-1">This report does not reconcile purchase invoices with GSTR-2B/IMS, blocked credits, reversals, RCM or filed returns. Do not use purchase GST as eligible ITC or treat this report as a filing figure.</p>
                     </div>
-                    {summary.netGstPayable < 0 && (
-                      <p className="text-xs text-emerald-600 mt-2">
-                        <Minus className="h-3 w-3 inline" /> You have a credit balance of {formatCurrency(Math.abs(summary.netGstPayable), tenant?.currency)} that can be carried forward.
-                      </p>
-                    )}
-                  </div>
                 </div>
               </CardContent>
             </Card>
@@ -798,20 +783,20 @@ export function GstReports() {
 
                     <div className="border-l-4 border-blue-500 pl-4">
                       <h4 className="text-sm font-semibold text-blue-700 dark:text-blue-300 mb-3">
-                        Part III — Details of Input Tax Credit
+                        Part III — Purchase GST summary (not verified ITC)
                       </h4>
                       <div className="grid grid-cols-3 gap-3">
                         <div className="bg-blue-50 dark:bg-blue-950 p-3 rounded">
-                          <p className="text-xs text-muted-foreground">Total ITC (IGST)</p>
-                          <p className="text-lg font-bold text-blue-700">{formatCurrency(annualSummary.totalItcIgst, tenant?.currency)}</p>
+                          <p className="text-xs text-muted-foreground">Purchase GST (IGST, unverified)</p>
+                          <p className="text-lg font-bold text-blue-700">{formatCurrency(annualSummary.purchaseGstIgstUnverified, tenant?.currency)}</p>
                         </div>
                         <div className="bg-blue-50 dark:bg-blue-950 p-3 rounded">
-                          <p className="text-xs text-muted-foreground">Total ITC (CGST)</p>
-                          <p className="text-lg font-bold text-blue-700">{formatCurrency(annualSummary.totalItcCgst, tenant?.currency)}</p>
+                          <p className="text-xs text-muted-foreground">Purchase GST (CGST, unverified)</p>
+                          <p className="text-lg font-bold text-blue-700">{formatCurrency(annualSummary.purchaseGstCgstUnverified, tenant?.currency)}</p>
                         </div>
                         <div className="bg-blue-50 dark:bg-blue-950 p-3 rounded">
-                          <p className="text-xs text-muted-foreground">Total ITC (SGST)</p>
-                          <p className="text-lg font-bold text-blue-700">{formatCurrency(annualSummary.totalItcSgst, tenant?.currency)}</p>
+                          <p className="text-xs text-muted-foreground">Purchase GST (SGST, unverified)</p>
+                          <p className="text-lg font-bold text-blue-700">{formatCurrency(annualSummary.purchaseGstSgstUnverified, tenant?.currency)}</p>
                         </div>
                       </div>
                     </div>
@@ -823,11 +808,11 @@ export function GstReports() {
                       <div className="grid grid-cols-2 gap-3">
                         <div className="bg-red-50 dark:bg-red-950 p-3 rounded">
                           <p className="text-xs text-muted-foreground">Net Tax Payable</p>
-                          <p className="text-xl font-bold text-red-700">{formatCurrency(annualSummary.netTaxPayable, tenant?.currency)}</p>
+                          <p className="text-xl font-bold text-red-700">Not calculated</p>
                         </div>
                         <div className="bg-emerald-50 dark:bg-emerald-950 p-3 rounded">
                           <p className="text-xs text-muted-foreground">ITC Carried Forward</p>
-                          <p className="text-xl font-bold text-emerald-700">{formatCurrency(annualSummary.itcCarriedForward, tenant?.currency)}</p>
+                          <p className="text-xl font-bold text-emerald-700">Not available</p>
                         </div>
                       </div>
                     </div>
@@ -858,7 +843,7 @@ export function GstReports() {
                     </div>
 
                     <p className="text-xs text-amber-600 dark:text-amber-400 mt-3">
-                      ⚠ System-generated summary. Verify against filed GSTR-1 and GSTR-3B returns before submitting GSTR-9.
+                      ⚠ System-generated sales/purchase summary only. ITC eligibility, GSTR-2B/IMS, RCM, place of supply, filed returns and tax payments are not reconciled; verify independently before filing.
                     </p>
                   </div>
                 )}
@@ -882,8 +867,8 @@ export function GstReports() {
                       <TableRow>
                         <TableHead>Component</TableHead>
                         <TableHead className="text-right">Collected (Sales)</TableHead>
-                        <TableHead className="text-right">Paid (Purchases)</TableHead>
-                        <TableHead className="text-right">Net</TableHead>
+                        <TableHead className="text-right">Purchase GST (unverified)</TableHead>
+                        <TableHead className="text-right">Difference (not payable)</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -909,7 +894,7 @@ export function GstReports() {
                         <TableCell>Total</TableCell>
                         <TableCell className="text-right">{formatCurrency(summary.salesGst, tenant?.currency)}</TableCell>
                         <TableCell className="text-right">{formatCurrency(summary.purchaseGst, tenant?.currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(summary.netGstPayable, tenant?.currency)}</TableCell>
+                        <TableCell className="text-right">Not calculated</TableCell>
                       </TableRow>
                     </TableBody>
                   </Table>
