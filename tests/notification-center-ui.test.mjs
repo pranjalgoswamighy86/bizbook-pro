@@ -33,3 +33,13 @@ test('notification center is reachable from the global header on desktop and mob
   assert.ok(header.includes('<NotificationCenterButton compact />'))
   assert.match(center, /compact \? 'relative inline-flex h-9 w-9/)
 })
+
+
+test('compact notification control is icon-only in the constrained global header', () => {
+  assert.ok(center.includes('!collapsed && !compact'))
+  assert.ok(header.includes('min-w-0 flex-1 items-center'))
+  assert.ok(header.includes('min-w-0 shrink-0 items-center'))
+  assert.ok(header.includes('w-9 shrink-0 gap-1.5 px-0 sm:w-auto'))
+  assert.ok(header.includes('hidden sm:inline text-[9px]'))
+  assert.ok(header.includes('max-w-[52px] truncate'))
+})
