@@ -130,8 +130,8 @@ export function NotificationCenterButton({ collapsed = false, compact = false }:
           <Bell className="h-4 w-4" />
           {unreadCount > 0 && <span className="absolute -right-2 -top-2 h-2 w-2 rounded-full bg-red-500" />}
         </span>
-        {!collapsed && <span className="flex-1 text-left">Notifications</span>}
-        {!collapsed && unreadCount > 0 && <Badge variant="destructive" className="h-5 min-w-5 justify-center px-1 text-[10px]">{unreadCount > 99 ? '99+' : unreadCount}</Badge>}
+        {!collapsed && !compact && <span className="flex-1 text-left">Notifications</span>}
+        {!collapsed && !compact && unreadCount > 0 && <Badge variant="destructive" className="h-5 min-w-5 justify-center px-1 text-[10px]">{unreadCount > 99 ? '99+' : unreadCount}</Badge>}
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>

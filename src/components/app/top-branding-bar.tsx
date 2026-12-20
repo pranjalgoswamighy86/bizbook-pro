@@ -118,11 +118,11 @@ export function TopBrandingBar() {
 
   return (
     <header
-      className="h-14 w-full bg-background/85 backdrop-blur-md border-b border-border flex items-center justify-between px-3 sm:px-6 sticky top-0 z-40 shrink-0"
+      className="min-h-14 w-full bg-background/85 backdrop-blur-md border-b border-border flex items-center justify-between gap-1 px-2 sm:gap-3 sm:px-6 sticky top-0 z-40 shrink-0"
       role="banner"
     >
       {/* ============= LEFT ZONE: Mobile hamburger + Tenant Name ============= */}
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
         {/* Mobile-only hamburger menu — opens sidebar drawer */}
         {isMobile && (
           <Button
@@ -135,7 +135,7 @@ export function TopBrandingBar() {
             <Menu className="h-5 w-5" />
           </Button>
         )}
-        <span className="text-sm sm:text-base font-bold text-foreground tracking-tight truncate max-w-[120px] sm:max-w-[250px]">
+        <span className="min-w-0 max-w-[min(38vw,180px)] truncate text-sm font-bold tracking-tight text-foreground sm:max-w-[250px] sm:text-base">
           {tenantName || 'BizBook Pro'}
         </span>
       </div>
@@ -144,13 +144,13 @@ export function TopBrandingBar() {
       <div className="flex-1 hidden md:block" aria-hidden="true" />
 
       {/* ============= RIGHT ZONE: Download Desktop (DESKTOP ONLY) + Subscription + Profile + Logout ============= */}
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+      <div className="flex min-w-0 shrink-0 items-center gap-0.5 sm:gap-3">
         <NotificationCenterButton compact />
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="h-9 px-2 sm:px-3 gap-1.5 shrink-0"
+          className="h-9 w-9 shrink-0 gap-1.5 px-0 sm:w-auto sm:px-3"
           onClick={() => { setHelpInitialTab('faq'); setShowHelp(true) }}
           aria-label="Help and Support"
           title="Help & Support"
@@ -167,7 +167,7 @@ export function TopBrandingBar() {
         {/* Subscription Badge */}
         <button
           onClick={handleSubscriptionClick}
-          className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full border transition-all cursor-pointer ${
+          className={`flex shrink-0 items-center gap-1 sm:gap-2 px-1.5 sm:px-3 py-1 sm:py-1.5 rounded-full border transition-all cursor-pointer ${
             isLow
               ? 'bg-rose-50 hover:bg-rose-100 border-rose-200'
               : subInfo?.isFreeTier
@@ -190,12 +190,12 @@ export function TopBrandingBar() {
             {planLabel}
           </span>
           {subInfo?.isFreeTier && (
-            <span className="text-[9px] sm:text-[10px] bg-amber-600 text-white font-black px-1.5 py-0.5 rounded">
+            <span className="hidden sm:inline text-[9px] sm:text-[10px] bg-amber-600 text-white font-black px-1.5 py-0.5 rounded">
               UPGRADE
             </span>
           )}
-          <span className="text-[10px] sm:text-[11px] text-muted-foreground font-bold whitespace-nowrap">
-            <span className="sm:hidden">{remainingHours}h{remainingMinutes > 0 ? ` ${remainingMinutes}m` : ''}</span>
+          <span className="max-w-[52px] truncate text-[10px] font-bold text-muted-foreground whitespace-nowrap sm:max-w-none sm:text-[11px]">
+            <span className="sm:hidden">{remainingHours}h</span>
             <span className="hidden sm:inline">{remainingHours}h {remainingMinutes}m left</span>
           </span>
         </button>

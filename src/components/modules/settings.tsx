@@ -919,13 +919,31 @@ export function SettingsPage() {
               </div>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <div><span className="text-muted-foreground">Name:</span> <span className="font-medium">{tenant?.name}</span></div>
-                <div><span className="text-muted-foreground">Phone:</span> <span className="font-medium">{tenant?.phone || '-'}</span></div>
-                <div><span className="text-muted-foreground">Email:</span> <span className="font-medium">{tenant?.email || '-'}</span></div>
-                <div><span className="text-muted-foreground">GST:</span> <span className="font-medium">{tenant?.gstNumber || '-'}</span></div>
-                <div><span className="text-muted-foreground">Address:</span> <span className="font-medium">{tenant?.address || '-'}</span></div>
-                <div><span className="text-muted-foreground">Plan:</span> <Badge className="bg-emerald-600">{tenant?.plan || 'Free'}</Badge></div>
+              <div className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
+                <div className="min-w-0">
+                  <span className="text-muted-foreground">Name:</span>{' '}
+                  <span className="font-medium [overflow-wrap:anywhere]">{tenant?.name}</span>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-muted-foreground">Phone:</span>{' '}
+                  <span className="font-medium [overflow-wrap:anywhere]">{tenant?.phone || '-'}</span>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-muted-foreground">Email:</span>{' '}
+                  <span className="font-medium [overflow-wrap:anywhere]">{tenant?.email || '-'}</span>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-muted-foreground">GST:</span>{' '}
+                  <span className="font-medium [overflow-wrap:anywhere]">{tenant?.gstNumber || '-'}</span>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-muted-foreground">Address:</span>{' '}
+                  <span className="font-medium [overflow-wrap:anywhere]">{tenant?.address || '-'}</span>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-muted-foreground">Plan:</span>{' '}
+                  <Badge className="bg-emerald-600">{tenant?.plan || 'Free'}</Badge>
+                </div>
               </div>
               {/* v4.114: Protected Tenant badge — every registered tenant is protected */}
               <div className="mt-3 flex items-start gap-2 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-lg p-2.5">
