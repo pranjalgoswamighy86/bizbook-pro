@@ -1295,12 +1295,26 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
           const gstAmount = requireImportNumber(s.gstAmount ?? 0, 'Sale GST amount')
           const totalAmount = requireImportNumber(s.totalAmount, 'Sale total')
           const rawPaymentStatus = String(s.paymentStatus || 'PENDING').toUpperCase()
-          const paymentStatus = rawPaymentStatus === 'PAID' ? 'RECEIVED' : rawPaymentStatus === 'UNPAID' ? 'PENDING' : rawPaymentStatus
+          let paymentStatus = rawPaymentStatus === 'PAID' ? 'RECEIVED' : rawPaymentStatus === 'UNPAID' ? 'PENDING' : rawPaymentStatus
           if (!['PENDING', 'PARTIAL', 'RECEIVED'].includes(paymentStatus)) throw new Error('Sale payment status is invalid.')
-          const amountReceived = requireImportNumber(s.amountReceived ?? s.amountPaid ?? (paymentStatus === 'RECEIVED' ? totalAmount : 0), 'Sale amount received')
-          if (roundTo2(amountReceived) > roundTo2(totalAmount)) {
+          const isCashSale = partyName.trim().toLowerCase() === 'cash'
+          const suppliedAmountReceived = requireImportNumber(s.amountReceived ?? s.amountPaid ?? (paymentStatus === 'RECEIVED' ? totalAmount : 0), 'Sale amount received')
+          const amountReceived = isCashSale ? roundTo2(totalAmount) : roundTo2(suppliedAmountReceived)
+          if (amountReceived > roundTo2(totalAmount)) {
             throw new Error('Sale amount received cannot exceed the sale total. Record customer advances separately.')
           }
+          if (isCashSale || paymentStatus === 'RECEIVED') {
+            if (!isCashSale && amountReceived < roundTo2(totalAmount)) {
+              throw new Error('A received sale must record the full invoice amount as received.')
+            }
+            paymentStatus = 'RECEIVED'
+          } else if (amountReceived > 0) {
+            paymentStatus = 'PARTIAL'
+          } else {
+            paymentStatus = 'PENDING'
+          }
+          const discountPercent = requireImportNumber(s.discountPercent ?? 0, 'Sale discount percent')
+          if (discountPercent < 0 || discountPercent > 100) throw new Error('Sale discount percent must be between 0 and 100.')
           // v6.29.0: dedup — skip if (tenantId, invoiceNumber) already exists
           const existing = await db.sale.findFirst({
             where: { tenantId: tid, invoiceNumber, isDeleted: false },
@@ -1333,6 +1347,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
                 subtotal,
                 gstAmount,
                 totalAmount,
+                discountPercent,
                 amountReceived,
                 amountPaid: amountReceived,
                 paymentStatus,
@@ -1361,7 +1376,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
               amountPaid: created.amountPaid,
               paymentStatus: created.paymentStatus,
               paymentMode: created.paymentMode,
-              discountPercent: 0,
+              discountPercent: created.discountPercent,
               cogsAmount: inventorySync.cogsAmount,
             })
             return created
