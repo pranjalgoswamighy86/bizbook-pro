@@ -64,3 +64,24 @@ test('debtor and creditor opening balances and deletion require administrator ro
     assert.match(route, /action === 'delete'[\s\S]*?requireAuthAndRole\(req, tenantId, \['JUNIOR_ADMIN', 'MAIN_ADMIN'\]\)/)
   }
 })
+
+
+test('attendance check-out is validated, ordered and idempotent under concurrent requests', () => {
+  const start = attendance.indexOf("if (action === 'check-out')")
+  const end = attendance.indexOf("// List attendance records", start)
+  const block = attendance.slice(start, end)
+  assert.match(block, /parseAttendanceInstant\(checkOutTime, now\)/)
+  assert.match(block, /if \(checkOut < existing\.checkIn\)/)
+  assert.match(block, /checkOut: null/)
+  assert.match(block, /updateMany\(/)
+  assert.match(block, /Already checked out/)
+  assert.doesNotMatch(block, /staffAttendance\.update\(/)
+})
+
+test('attendance date and month filters reject malformed calendar input before querying', () => {
+  assert.match(attendance, /function parseAttendanceDay/)
+  assert.match(attendance, /function parseAttendanceMonth/)
+  assert.match(attendance, /Date must be a valid YYYY-MM-DD calendar date/)
+  assert.match(attendance, /Month must be a valid YYYY-MM value/)
+  assert.match(attendance, /if \(!range\) return NextResponse\.json/)
+})
