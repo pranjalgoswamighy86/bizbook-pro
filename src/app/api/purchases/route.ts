@@ -572,6 +572,16 @@ export async function POST(req: NextRequest) {
       // Keep it in sync so duplicate lines and newly created items resolve consistently.
       const updateInventoryCandidates = await tx.inventoryItem.findMany({
         where: { tenantId: access.tenantId, isDeleted: false },
+        // The reconciliation only needs these columns; avoid loading every inventory field per purchase edit.
+        select: {
+          id: true,
+          name: true,
+          hsnCode: true,
+          itemType: true,
+          currentStock: true,
+          purchasePrice: true,
+          version: true,
+        },
       })
       const findPurchaseInventoryItem = (item: any) => {
         const normalizedItemName = String(item.name || '').trim().toLowerCase()
@@ -611,6 +621,7 @@ export async function POST(req: NextRequest) {
             existingItem.version += 1
             const updatedOldItem = await tx.inventoryItem.findFirst({
               where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+              select: { id: true, currentStock: true, purchasePrice: true },
             })
             if (!updatedOldItem) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
             await tx.inventoryItem.update({
@@ -665,6 +676,7 @@ export async function POST(req: NextRequest) {
               existingItem.version += 1
               const updatedItem = await tx.inventoryItem.findFirst({
                 where: { id: existingItem.id, tenantId: access.tenantId, isDeleted: false },
+                select: { id: true, currentStock: true, purchasePrice: true },
               })
               if (!updatedItem) throw new Error(`PURCHASE_UPDATE_INVENTORY_MISSING: ${item.name}`)
               inventoryUpdates.push(`${item.name}: stock adjusted to ${updatedItem.currentStock}`)
