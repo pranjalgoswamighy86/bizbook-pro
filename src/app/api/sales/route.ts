@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import type { Prisma } from '@prisma/client'
 import { db } from '@/lib/db-soft-delete'
-import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
-import { assertJEBalance } from '@/lib/je-balance'
+import { roundTo2, splitGSTAmount } from '@/lib/gst-utils'
+import { isInterStateForSale, normalizePlaceOfSupply, validateOptionalShipTo } from '@/lib/gst-compliance-policy'
+import { assertJEBalance, createBalancedJournalEntry } from '@/lib/je-balance'
 import { findInvalidStockTrackedLines } from '@/lib/stock-line-validation'
 // ---- SECURITY PATCH v1 imports ----
 import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
@@ -17,7 +18,26 @@ const SALE_CREATE_FIELDS = [
   'subtotal', 'gstAmount', 'totalAmount', 'paymentStatus', 'paymentMode',
   'invoiceStatus', 'upiAmount', 'amountReceived', 'amountPaid',
   'discountPercent', 'notes', 'invoiceFile',
+  'placeOfSupply', 'shipToName', 'shipToAddress', 'shipToPin', 'shipToStateCode',
 ] as const
+
+// Persisted statutory facts: Place of Supply (2-digit state code) and an optional Ship-To.
+// Returns an error body, or null after normalising the fields in place.
+function normalizeSaleGstFacts(data: Record<string, any>): { error: string; code: string } | null {
+  if (data.placeOfSupply !== undefined && data.placeOfSupply !== null && data.placeOfSupply !== '') {
+    const pos = normalizePlaceOfSupply(data.placeOfSupply)
+    if (!pos) return { error: 'Place of Supply must be a valid GST state code.', code: 'INVALID_PLACE_OF_SUPPLY' }
+    data.placeOfSupply = pos
+  } else {
+    data.placeOfSupply = null
+  }
+  const shipTo = validateOptionalShipTo({ name: data.shipToName, address: data.shipToAddress, pin: data.shipToPin, stateCode: data.shipToStateCode })
+  if (!shipTo.valid) return { error: shipTo.error || 'Invalid Ship-To details.', code: 'INVALID_SHIP_TO' }
+  if (!shipTo.provided) {
+    data.shipToName = data.shipToAddress = data.shipToPin = data.shipToStateCode = null
+  }
+  return null
+}
 
 function pickSaleCreateData(value: unknown): Record<string, any> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
@@ -77,6 +97,10 @@ export async function POST(req: NextRequest) {
       data.amountReceived = roundTo2(sanitize(data.amountReceived || data.amountPaid))
       data.partyAddress = data.partyAddress || null
       data.partyGst = data.partyGst || null
+      {
+        const gstFacts = normalizeSaleGstFacts(data as Record<string, any>)
+        if (gstFacts) return NextResponse.json(gstFacts, { status: 422 })
+      }
       data.notes = data.notes || null
       data.invoiceFile = data.invoiceFile || null
       // v4.106: Persist paymentMode, invoiceStatus, upiAmount
@@ -286,12 +310,24 @@ export async function POST(req: NextRequest) {
         'subtotal', 'gstAmount', 'totalAmount', 'paymentStatus', 'paymentMode',
         'upiAmount', 'amountReceived', 'amountPaid',
         'discountPercent', 'notes', 'invoiceFile',
+        'placeOfSupply', 'shipToName', 'shipToAddress', 'shipToPin', 'shipToStateCode',
       ])
       const data: Record<string, any> = Object.fromEntries(
         Object.entries(requestData).filter(([key]) => editableSaleFields.has(key))
       )
       if (Object.keys(data).length === 0) {
         return NextResponse.json({ error: 'No editable sale fields were supplied' }, { status: 400 })
+      }
+
+      if (data.placeOfSupply !== undefined) {
+        const pos = data.placeOfSupply === null || data.placeOfSupply === '' ? null : normalizePlaceOfSupply(data.placeOfSupply)
+        if (data.placeOfSupply && !pos) return NextResponse.json({ error: 'Place of Supply must be a valid GST state code.', code: 'INVALID_PLACE_OF_SUPPLY' }, { status: 422 })
+        data.placeOfSupply = pos
+      }
+      if (['shipToName', 'shipToAddress', 'shipToPin', 'shipToStateCode'].some((k) => data[k] !== undefined)) {
+        const shipTo = validateOptionalShipTo({ name: data.shipToName, address: data.shipToAddress, pin: data.shipToPin, stateCode: data.shipToStateCode })
+        if (!shipTo.valid) return NextResponse.json({ error: shipTo.error, code: 'INVALID_SHIP_TO' }, { status: 422 })
+        if (!shipTo.provided) data.shipToName = data.shipToAddress = data.shipToPin = data.shipToStateCode = null
       }
 
       // Validate and normalize the editable date before opening the transaction.
@@ -603,7 +639,7 @@ export async function POST(req: NextRequest) {
             include: { lines: true },
           })
           for (const existingJE of existingSaleJEs) {
-            await tx.journalEntry.create({
+            await createBalancedJournalEntry(tx, {
               data: {
                 entryDate: new Date(),
                 reference: `REVERSAL-${existingJE.reference || sale.id.slice(0, 8)}`,
@@ -692,8 +728,8 @@ export async function POST(req: NextRequest) {
               const tenant = await tx.tenant.findUnique({ where: { id: access.tenantId } })
               const tenantGstin = tenant?.gstNumber || ''
               const partyGst = sale.partyGst || ''
-              if (tenantGstin && partyGst) {
-                const interState = isInterStateSupply(tenantGstin, partyGst)
+              if (tenantGstin && (partyGst || sale.placeOfSupply)) {
+                const interState = isInterStateForSale({ supplierGstin: tenantGstin, placeOfSupply: sale.placeOfSupply, buyerGstin: partyGst })
                 const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, interState)
                 if (interState) {
                   if (igst > 0) newJELines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })

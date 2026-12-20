@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
+import { authenticateSessionToken, requireTenantAccess } from '@/lib/api-helpers'
 
 // =====================================================================
 // INVOICE PRINT ROUTE — v5.0 (COMPLETE REBUILD)
@@ -38,10 +39,22 @@ export async function GET(
   if (!cookie && !token) {
     return new NextResponse('Authentication required', { status: 401 })
   }
+  // The token must be cryptographically valid and the user active; mere
+  // presence of a cookie/token is not authentication.
+  const auth = await authenticateSessionToken(cookie || token)
+  if (auth instanceof NextResponse) {
+    return new NextResponse('Authentication required', { status: auth.status === 403 ? 403 : 401 })
+  }
 
   // Load data
   const sale = await db.sale.findUnique({ where: { id: saleId } })
   if (!sale) return new NextResponse('Sale not found', { status: 404 })
+  // Tenant scope comes from the verified session membership, never the URL.
+  const access = await requireTenantAccess(auth.userId, sale.tenantId)
+  if (access instanceof NextResponse) {
+    // Same response as a missing sale so sale ids cannot be probed across tenants.
+    return new NextResponse('Sale not found', { status: 404 })
+  }
   const tenant = await db.tenant.findUnique({ where: { id: sale.tenantId } })
   if (!tenant) return new NextResponse('Tenant not found', { status: 404 })
 

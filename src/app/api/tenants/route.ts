@@ -1,3 +1,4 @@
+import { omitTenantSecrets } from '@/lib/tenant-public'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 // ---- SECURITY PATCH v2 imports ----
@@ -58,6 +59,19 @@ export async function POST(req: NextRequest) {
         if (field in data) cleanData[field] = data[field]
       }
 
+      if ('aatoAmount' in data) {
+        const aato = data.aatoAmount === null || data.aatoAmount === '' ? null : Number(data.aatoAmount)
+        if (aato !== null && (!Number.isFinite(aato) || aato < 0)) {
+          return NextResponse.json({ error: 'Aggregate annual turnover must be a non-negative number.' }, { status: 422 })
+        }
+        cleanData.aatoAmount = aato
+        const fy = typeof data.aatoFinancialYear === 'string' ? data.aatoFinancialYear.trim() : ''
+        if (aato !== null && !/^\d{4}-\d{2}$/.test(fy)) {
+          return NextResponse.json({ error: 'Provide the financial year of the turnover figure, e.g. 2025-26.' }, { status: 422 })
+        }
+        cleanData.aatoFinancialYear = aato === null ? null : fy
+      }
+
       const tenant = await db.tenant.findFirst({ where: { id, isDeleted: false } })
       if (!tenant) {
         return NextResponse.json({ error: 'Tenant not found or has been deleted' }, { status: 404 })
@@ -76,7 +90,7 @@ export async function POST(req: NextRequest) {
         changes: cleanData,
       })
 
-      return NextResponse.json({ tenant: updated })
+      return NextResponse.json({ tenant: omitTenantSecrets(updated) })
     }
 
     // ============================================================
@@ -93,7 +107,7 @@ export async function POST(req: NextRequest) {
       if (!tenant) {
         return NextResponse.json({ error: 'Tenant not found or has been deleted' }, { status: 404 })
       }
-      return NextResponse.json({ tenant })
+      return NextResponse.json({ tenant: omitTenantSecrets(tenant) })
     }
 
     // ============================================================
@@ -149,7 +163,7 @@ export async function POST(req: NextRequest) {
         return updated
       })
 
-      return NextResponse.json({ tenant })
+      return NextResponse.json({ tenant: omitTenantSecrets(tenant) })
     }
 
     // ============================================================

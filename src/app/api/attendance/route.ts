@@ -1,3 +1,4 @@
+import { DEFAULT_PAYROLL_POLICY } from '@/lib/payroll-calculation'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { triggerAutoBackup } from '@/lib/auto-backup'
@@ -226,6 +227,10 @@ export async function POST(req: NextRequest) {
           updateData[field] = data[field]
         }
       }
+      // Monthly summaries count only these exact statuses; free text would be silently dropped from payroll inputs.
+      if (updateData.status !== undefined && !['PRESENT', 'ABSENT', 'HALF_DAY', 'LEAVE', 'HOLIDAY'].includes(updateData.status as string)) {
+        return NextResponse.json({ error: 'status must be PRESENT, ABSENT, HALF_DAY, LEAVE or HOLIDAY.' }, { status: 422 })
+      }
 
       const parseAttendanceDate = (value: unknown, field: string): Date | null => {
         if (value === null || value === '') return null
@@ -326,6 +331,12 @@ export async function POST(req: NextRequest) {
         const leave = staffRecords.filter((r) => r.status === 'LEAVE').length
         const holiday = staffRecords.filter((r) => r.status === 'HOLIDAY').length
         const totalWorkingHours = staffRecords.reduce((sum, r) => sum + (r.workingHours || 0), 0)
+        const weekOff = staffRecords.filter((r) => r.status === 'WEEK_OFF').length
+        // Overtime is hours beyond the standard day on full PRESENT days only.
+        const overtimeHours = staffRecords
+          .filter((r) => r.status === 'PRESENT')
+          .reduce((sum, r) => sum + Math.max(0, (r.workingHours || 0) - DEFAULT_PAYROLL_POLICY.standardHoursPerDay), 0)
+        const payableDays = present + 0.5 * halfDay + leave + holiday + weekOff
         return {
           staffId: staff.id,
           staffName: staff.name,
@@ -335,6 +346,9 @@ export async function POST(req: NextRequest) {
           halfDay,
           leave,
           holiday,
+          weekOff,
+          payableDays,
+          overtimeHours: Math.round(overtimeHours * 100) / 100,
           totalWorkingHours: Math.round(totalWorkingHours * 100) / 100,
         }
       })

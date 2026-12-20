@@ -31,6 +31,10 @@ model Tenant {
   showQrCode Boolean @default(true) // whether to show UPI QR code on invoices
   invoiceFooterText String?  // custom footer text for invoices
   einvoiceAutoGenerate Boolean @default(false)
+  // Declared PAN-level aggregate annual turnover (INR) for the stated financial year.
+  // Used only for e-invoice / HSN applicability decisions; null means not recorded.
+  aatoAmount           Float?
+  aatoFinancialYear    String?
   ewbAutoGenerate      Boolean @default(false)
   // Per-tenant GSP credentials. Secret values are AES-256-GCM ciphertext only.
   gspCode              String?
@@ -233,6 +237,13 @@ model Sale {
   distanceKm           Int?
   ewayBillCanceledAt   DateTime?
   ewayBillCancelReason String?
+  // Persisted statutory facts. placeOfSupply is a 2-digit GST state code; historic
+  // rows keep null and fall back to the legacy GSTIN-based determination.
+  placeOfSupply        String?
+  shipToName           String?
+  shipToAddress        String?
+  shipToPin            String?
+  shipToStateCode      String?
   tenantId      String
   tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   createdBy     String?
@@ -655,8 +666,28 @@ model Batch {
   isActive         Boolean  @default(true)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+  allocations      BatchAllocation[]
 
   @@unique([batchNumber, inventoryItemId, tenantId])
+}
+
+// Durable record of stock taken from a batch for a source document, so edits,
+// cancellations and returns restore exactly what was taken. Rows are never deleted;
+// reversal sets reversedAt.
+model BatchAllocation {
+  id              String   @id @default(cuid())
+  tenantId        String
+  batchId         String
+  batch           Batch    @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  inventoryItemId String
+  sourceType      String   // SALE, POS, PRODUCTION, ...
+  sourceId        String
+  quantity        Float
+  reversedAt      DateTime?
+  createdAt       DateTime @default(now())
+
+  @@index([tenantId, sourceType, sourceId])
+  @@index([batchId])
 }
 
 // ============================================================

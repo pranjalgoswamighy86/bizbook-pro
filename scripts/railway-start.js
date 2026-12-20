@@ -92,7 +92,7 @@ if (!process.env.DATABASE_URL) {
 console.log('CWD:', process.cwd());
 console.log('PORT:', process.env.PORT || '8080');
 // v6.20.0: Removed DATABASE_URL echo — was leaking password's first 8 chars to Railway logs
-// Audit finding P0-4: even truncated, "postgresql://postgres:ztiuIMNE..." reveals the
+// Audit finding P0-4: even truncated, a truncated connection string reveals the
 // DB username (postgres — the default superuser, itself a bad practice) and the first
 // 8 characters of the password. Engineers who need to verify the DB connection should
 // check the Railway dashboard Variables tab, NOT the deploy log.

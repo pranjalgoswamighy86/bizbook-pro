@@ -5,6 +5,7 @@ import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } 
 import { triggerAutoBackup } from '@/lib/auto-backup'
 import { roundTo2 } from '@/lib/gst-utils'
 import { parsePayrollDate } from '@/lib/payroll-validation'
+import { createBalancedJournalEntry } from '@/lib/je-balance'
 
 function getSalaryConflictResponse(error: unknown): NextResponse | null {
   if (error instanceof Error && error.message === 'SALARY_MONTH_ALREADY_RECORDED') {
@@ -273,7 +274,7 @@ export async function POST(req: NextRequest) {
           },
         ]
 
-        const je = await tx.journalEntry.create({
+        const je = await createBalancedJournalEntry(tx, {
           data: {
             entryDate: payrollDate,
             reference: `SAL/${month}/${staff.name.slice(0, 10)}`,
@@ -416,7 +417,7 @@ export async function POST(req: NextRequest) {
         if (!apAccount) apAccount = await tx.account.create({ data: { accountCode: '20100', name: 'Accounts Payable', type: 'Liability', tenantId: access.tenantId } })
 
         // 3. Post accrual JE: Dr Salary Expense / Cr Accounts Payable
-        const je = await tx.journalEntry.create({
+        const je = await createBalancedJournalEntry(tx, {
           data: {
             entryDate: payrollDate,
             reference: `SAL-ACCRUE/${month}/${staff.name.slice(0, 10)}`,
@@ -547,7 +548,7 @@ export async function POST(req: NextRequest) {
           ? bankAccount! : cashAccount!
 
         // 2. Post disbursement JE: Dr Accounts Payable / Cr Cash|Bank
-        const je = await tx.journalEntry.create({
+        const je = await createBalancedJournalEntry(tx, {
           data: {
             entryDate: disburseDate,
             reference: `SAL-PAY/${salaryPayment.month}/${salaryPayment.staff.name.slice(0, 10)}`,

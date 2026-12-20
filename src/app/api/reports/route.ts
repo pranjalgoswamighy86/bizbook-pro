@@ -1,3 +1,4 @@
+import { istDayWindow, istMonthWindow } from '@/lib/ist-date'
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
@@ -146,9 +147,11 @@ export async function POST(req: NextRequest) {
       if (access instanceof NextResponse) return access
 
       const { date } = body
-      const start = new Date(date)
-      const end = new Date(start.getTime() + 86400000)
-      const dateFilter = { tenantId, isDeleted: false, date: { gte: start, lt: end } }
+      // Day boundaries are IST calendar days (00:00 to 24:00 IST), not UTC days.
+      const dayWindow = istDayWindow(date)
+      if (!dayWindow) return NextResponse.json({ error: 'A valid report date is required.' }, { status: 400 })
+      const { start, end } = dayWindow
+      const dateFilter = { tenantId: access.tenantId, isDeleted: false, date: { gte: start, lt: end } }
 
       const [sales, purchases, expenses, receipts, payments, bankTxns] = await Promise.all([
         db.sale.findMany({ where: dateFilter }),
@@ -431,11 +434,9 @@ export async function POST(req: NextRequest) {
       // six month-batches sequentially. This preserves the same date windows
       // and calculations while removing avoidable database round-trip latency.
       const now = new Date()
-      const months = Array.from({ length: 6 }, (_, index) =>
-        new Date(now.getFullYear(), now.getMonth() - (5 - index), 1)
-      )
-      const monthlyTrend = await Promise.all(months.map(async (monthStart) => {
-        const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1)
+      // Month windows are IST calendar months, independent of server timezone.
+      const months = Array.from({ length: 6 }, (_, index) => istMonthWindow(now, 5 - index))
+      const monthlyTrend = await Promise.all(months.map(async ({ start: monthStart, end: monthEnd, label }) => {
         const monthFilter = { tenantId: access.tenantId, isDeleted: false, date: { gte: monthStart, lt: monthEnd } }
 
         const [monthSalesAgg, monthPurchasesAgg, monthExpensesAgg] = await Promise.all([
@@ -445,7 +446,7 @@ export async function POST(req: NextRequest) {
         ])
 
         return {
-          month: monthStart.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }),
+          month: label.toLocaleDateString('en-IN', { month: 'short', year: '2-digit', timeZone: 'UTC' }),
           sales: monthSalesAgg._sum.totalAmount || 0,
           purchases: monthPurchasesAgg._sum.totalAmount || 0,
           expenses: monthExpensesAgg._sum.amount || 0,
