@@ -15,7 +15,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { formatCurrency, formatDate, getDateFilterRange } from '@/lib/formulas'
-import { extractPinCode, isInterStateSupply, roundTo2, validateGSTIN } from '@/lib/gst-utils'
+import { extractPinCode, isInterStateSupply, roundTo2, validateGSTIN, STATE_CODES } from '@/lib/gst-utils'
 import { generateInvoiceHtml } from '@/lib/invoice-templates'
 import { Plus, Pencil, Trash2, Eye, ChevronDown, X, Loader2, CheckCircle2, Printer, Package, FileCheck, Sparkles, Truck } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
@@ -54,7 +54,7 @@ interface SaleItem {
 
 interface Sale {
   id: string; invoiceNumber: string; date: string; partyName: string; partyAddress: string | null
-  partyGst: string | null; items: string; subtotal: number; gstAmount: number; totalAmount: number
+  partyGst: string | null; placeOfSupply?: string | null; items: string; subtotal: number; gstAmount: number; totalAmount: number
   paymentStatus: string; paymentMode: string | null; invoiceStatus: string; upiAmount: number; amountPaid: number; amountReceived: number; discountPercent: number; notes: string | null; invoiceFile: string | null; createdBy: string | null
   einvoiceIrn: string | null; einvoiceAckNo: string | null; einvoiceAckDate: string | null
   einvoiceQrCodeText: string | null; einvoiceStatus: string
@@ -120,7 +120,7 @@ export function SaleRegister() {
 
   const [form, setForm] = useState({
     invoiceNumber: '', date: new Date().toISOString().split('T')[0],
-    partyName: 'Cash', partyAddress: '', partyGst: '',
+    partyName: 'Cash', partyAddress: '', partyGst: '', placeOfSupply: '',
     paymentStatus: 'RECEIVED', amountPaid: 0, amountReceived: 0, discountPercent: 0, notes: '',
     // v4.61: Payment Option dropdown
     paymentMode: 'CASH' as 'CASH' | 'UPI' | 'CARD' | 'PART_PAYMENT' | 'OTHERS',
@@ -357,7 +357,7 @@ export function SaleRegister() {
   const resetForm = () => {
     setForm({
       invoiceNumber: `INV-${Date.now().toString().slice(-6)}`, date: new Date().toISOString().split('T')[0],
-      partyName: 'Cash', partyAddress: '', partyGst: '',
+      partyName: 'Cash', partyAddress: '', partyGst: '', placeOfSupply: '',
       paymentStatus: 'RECEIVED', amountPaid: 0, amountReceived: 0, discountPercent: 0, notes: '',
       paymentMode: 'CASH', ppCash: 0, ppCard: 0, ppUpi: 0, ppOther: 0, ppCredit: 0, ppOtherRemarks: '', paymentRemarks: '',
     })
@@ -384,7 +384,7 @@ export function SaleRegister() {
     const normalizedStatus = normalizeStatus(sale.paymentStatus)
     setForm({
       invoiceNumber: sale.invoiceNumber, date: new Date(sale.date).toISOString().split('T')[0],
-      partyName: sale.partyName, partyAddress: sale.partyAddress || '', partyGst: sale.partyGst || '',
+      partyName: sale.partyName, partyAddress: sale.partyAddress || '', partyGst: sale.partyGst || '', placeOfSupply: sale.placeOfSupply || '',
       paymentStatus: normalizedStatus, amountPaid: sale.amountPaid, amountReceived: sale.amountReceived || sale.amountPaid, notes: sale.notes || '',
       // v6.28.2: CRITICAL FIX — preserve discountPercent and paymentMode on edit.
       // Previously, discountPercent was missing (defaulted to 0, silently removing
@@ -481,6 +481,7 @@ export function SaleRegister() {
         partyName: form.partyName,
         partyAddress: form.partyAddress || null,
         partyGst: form.partyGst || null,
+        placeOfSupply: form.placeOfSupply || null,
         paymentStatus: finalPaymentStatus,
         paymentMode: form.paymentMode,
         // v4.106: Save as QUOTATION by default, can be confirmed later
@@ -524,6 +525,7 @@ export function SaleRegister() {
           partyName: form.partyName,
           partyAddress: form.partyAddress || null,
           partyGst: form.partyGst || null,
+          placeOfSupply: form.placeOfSupply || null,
           items: JSON.stringify(items),
           subtotal: subtotal,
           gstAmount: totalTax,
@@ -1174,6 +1176,19 @@ export function SaleRegister() {
                 />
                 <div><Label>Customer Address</Label><Input value={form.partyAddress} onChange={(e) => setForm({ ...form, partyAddress: e.target.value })} placeholder="Full address" /></div>
                 <GstinInput label="Customer GSTIN" value={form.partyGst} onChange={(value) => setForm((prev) => ({ ...prev, partyGst: value }))} placeholder="Optional · 15-character GSTIN" />
+              </div>
+              <div className="max-w-md space-y-1.5">
+                <Label>Place of Supply (GST state)</Label>
+                <Select value={form.placeOfSupply || 'none'} onValueChange={(value) => setForm((prev) => ({ ...prev, placeOfSupply: value === 'none' ? '' : value }))}>
+                  <SelectTrigger><SelectValue placeholder="Select supply state" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Use buyer GSTIN state when available</SelectItem>
+                    {Object.entries(STATE_CODES).map(([code, stateName]) => (
+                      <SelectItem key={code} value={code}>{code} · {stateName}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">Required for taxable sales when the buyer GSTIN does not establish the supply state. This determines CGST/SGST versus IGST.</p>
               </div>
 
               {/* AI Smart Import hint */}
