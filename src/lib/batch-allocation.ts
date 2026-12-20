@@ -88,7 +88,8 @@ export async function allocateBatchStock(
  * Restore the exact quantities taken from each batch (edit, cancel, return).
  * Each allocation row is claimed (reversedAt set) before its quantity is
  * restored, so a repeated or concurrent reversal restores nothing twice.
- * Optionally restores only `quantity` units (partial return), newest rows first.
+ * This implementation performs a full reversal only. Partial-return allocation
+ * accounting is not implemented; callers must not use it for partial returns.
  */
 export async function reverseBatchAllocations(
   tx: Tx,
