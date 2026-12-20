@@ -75,31 +75,48 @@ export async function POST(req: NextRequest) {
       })
 
       if (existing) {
-        // Update check-in time if not already set
+        // Conditional update prevents two concurrent check-ins from overwriting
+        // the original timestamp when an attendance row exists without checkIn.
         if (!existing.checkIn) {
-          const updated = await db.staffAttendance.update({
-            where: { id: existing.id, tenantId: access.tenantId, isDeleted: false },
-            data: { checkIn, checkInMethod: method || 'MANUAL', status: 'PRESENT' },
+          const changed = await db.staffAttendance.updateMany({
+            where: { id: existing.id, tenantId: access.tenantId, isDeleted: false, checkIn: null },
+            data: { checkIn, checkInMethod: typeof method === 'string' && method.trim() ? method : 'MANUAL', status: 'PRESENT', version: { increment: 1 } },
           })
-          triggerAutoBackup(tenantId, 'attendance:check-in')
+          const updated = await db.staffAttendance.findFirst({
+            where: { id: existing.id, tenantId: access.tenantId, isDeleted: false },
+          })
+          if (!updated) return NextResponse.json({ error: 'Attendance record not found.' }, { status: 404 })
+          if (changed.count !== 1) return NextResponse.json({ attendance: updated, message: 'Already checked in' })
+          triggerAutoBackup(access.tenantId, 'attendance:check-in')
           return NextResponse.json({ attendance: updated })
         }
         return NextResponse.json({ attendance: existing, message: 'Already checked in' })
       }
 
-      const attendance = await db.staffAttendance.create({
-        data: {
-          staffId,
-          staffName: staff.name,
-          date: attendanceDate,
-          checkIn,
-          checkInMethod: method || 'MANUAL',
-          status: 'PRESENT',
-          tenantId: access.tenantId,
-        },
-      })
-      triggerAutoBackup(tenantId, 'attendance:check-in')
-      return NextResponse.json({ attendance })
+      try {
+        const attendance = await db.staffAttendance.create({
+          data: {
+            staffId,
+            staffName: staff.name,
+            date: attendanceDate,
+            checkIn,
+            checkInMethod: typeof method === 'string' && method.trim() ? method : 'MANUAL',
+            status: 'PRESENT',
+            tenantId: access.tenantId,
+          },
+        })
+        triggerAutoBackup(access.tenantId, 'attendance:check-in')
+        return NextResponse.json({ attendance })
+      } catch (error: any) {
+        // The unique staff/day key is the final concurrency guard when two
+        // check-in requests both observe that no row exists.
+        if (error?.code !== 'P2002') throw error
+        const current = await db.staffAttendance.findFirst({
+          where: { staffId, tenantId: access.tenantId, date: attendanceDate, isDeleted: false },
+        })
+        if (!current) throw error
+        return NextResponse.json({ attendance: current, message: 'Already checked in' })
+      }
     }
 
     // Check-out: record a staff member's check-out time
