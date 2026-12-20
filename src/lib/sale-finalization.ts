@@ -1,6 +1,7 @@
 import { roundTo2, splitGSTAmount } from '@/lib/gst-utils'
 import { isInterStateForSale } from '@/lib/gst-compliance-policy'
 import { assertJEBalance } from '@/lib/je-balance'
+import { allocateBatchStock } from '@/lib/batch-allocation'
 
 /**
  * Finalize a saved sale inside the caller's Prisma transaction.
@@ -87,6 +88,18 @@ for (const item of items) {
           value: roundTo2(updatedItem.currentStock * updatedItem.purchasePrice),
           ...(item.rate && item.rate > 0 ? { salePrice: roundTo2(item.rate) } : {}),
         },
+      })
+    }
+    const activeBatchCount = await tx.batch.count({
+      where: { tenantId: access.tenantId, inventoryItemId: existingItem.id, isActive: true },
+    })
+    if (activeBatchCount > 0) {
+      await allocateBatchStock(tx, {
+        tenantId: access.tenantId,
+        inventoryItemId: existingItem.id,
+        quantity: Number(item.qty),
+        sourceType: 'SALE',
+        sourceId: sale.id,
       })
     }
   } else {
