@@ -64,6 +64,22 @@ test('sale GST split reads persisted Place of Supply first', () => {
   assert.match(schema, /model BatchAllocation/)
 })
 
+test('sale creation, edits and AI imports validate and preserve Place of Supply', () => {
+  const sales = read('src/app/api/sales/route.ts')
+  const imports = read('src/app/api/ai-import/route.ts')
+  assert.match(sales, /validateSaleGstJurisdiction\(access\.tenantId, data\)/)
+  assert.match(sales, /validateSaleGstJurisdiction\(access\.tenantId, effectiveGstFacts\)/)
+  assert.match(imports, /normalizePlaceOfSupply\(s\.placeOfSupply\)/)
+  assert.match(imports, /placeOfSupply: created\.placeOfSupply/)
+})
+
+test('account and ledger reads use the verified tenant context', () => {
+  const accounts = read('src/app/api/accounts/route.ts')
+  const ledger = read('src/app/api/ledger/route.ts')
+  assert.match(accounts, /where: \{ tenantId: access\.tenantId \}/)
+  assert.match(ledger, /tenantId: access\.tenantId, isPosted: true/)
+})
+
 test('e-invoice and e-way bill generation reject unknown supply jurisdiction', () => {
   const einvoice = read('src/app/api/einvoice/route.ts')
   const eway = read('src/app/api/eway-bill/route.ts')
