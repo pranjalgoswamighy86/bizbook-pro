@@ -94,7 +94,7 @@ test('e-invoice and e-way bill generation reject unknown supply jurisdiction', (
 
 test('batch allocation uses a PostgreSQL query lock before idempotency checks', () => {
   const src = read('src/lib/batch-allocation.ts')
-  assert.match(src, /\$queryRawUnsafe\('WITH lock_guard AS MATERIALIZED \(SELECT pg_advisory_xact_lock\(hashtextextended/)
+  assert.match(src, /\$queryRaw`WITH lock_guard AS MATERIALIZED \(SELECT pg_advisory_xact_lock\(hashtextextended/)
   assert.ok(src.indexOf('pg_advisory_xact_lock') < src.indexOf('tx.batchAllocation.count'))
 })
 
