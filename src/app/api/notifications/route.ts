@@ -11,7 +11,10 @@ function parseNotificationIds(value: unknown): string[] | null {
   return [...new Set(value as string[])]
 }
 
-async function getAllowedTenantIds(userId: string, primaryTenantId: string, requestedTenantId?: string) {
+async function getAllowedTenantIds(userId: string, requestedTenantId?: string) {
+  // Match the business API authorization contract: an active UserTenant
+  // membership is required even when the User row still has a legacy
+  // primary tenantId. A stale primary pointer must never restore revoked access.
   const memberships = await db.userTenant.findMany({
     where: {
       userId,
@@ -20,11 +23,7 @@ async function getAllowedTenantIds(userId: string, primaryTenantId: string, requ
     },
     select: { tenantId: true },
   })
-  const primaryTenant = await db.tenant.findFirst({
-    where: { id: primaryTenantId, isDeleted: false },
-    select: { id: true },
-  })
-  const ids = [...new Set([...(primaryTenant ? [primaryTenant.id] : []), ...memberships.map((m) => m.tenantId)])]
+  const ids = [...new Set(memberships.map((membership) => membership.tenantId))]
   if (requestedTenantId && !ids.includes(requestedTenantId)) return null
   return requestedTenantId ? ids.filter((id) => id === requestedTenantId) : ids
 }
@@ -35,7 +34,7 @@ export async function GET(req: NextRequest) {
     if (auth instanceof NextResponse) return auth
 
     const requestedTenantId = req.nextUrl.searchParams.get('tenantId') || undefined
-    const tenantIds = await getAllowedTenantIds(auth.userId, auth.user.tenantId, requestedTenantId)
+    const tenantIds = await getAllowedTenantIds(auth.userId, requestedTenantId)
     if (!tenantIds) return NextResponse.json({ error: 'Tenant access denied' }, { status: 403 })
     if (!tenantIds.length) return NextResponse.json({ success: true, notifications: [], unreadCount: 0, hasMore: false, nextCursor: null })
 
@@ -92,7 +91,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'A valid action is required' }, { status: 400 })
     }
     const requestedTenantId = typeof body.tenantId === 'string' ? body.tenantId : undefined
-    const tenantIds = await getAllowedTenantIds(auth.userId, auth.user.tenantId, requestedTenantId)
+    const tenantIds = await getAllowedTenantIds(auth.userId, requestedTenantId)
     if (!tenantIds) return NextResponse.json({ error: 'Tenant access denied' }, { status: 403 })
     const scopedWhere = { recipientUserId: auth.userId, tenantId: { in: tenantIds }, archivedAt: null }
 

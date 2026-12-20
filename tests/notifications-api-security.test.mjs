@@ -9,9 +9,15 @@ test('notification endpoint authenticates and scopes records to the current reci
   assert.match(route, /recipientUserId: auth\.userId/)
 })
 
-test('tenant scope includes primary tenant and validated memberships', () => {
-  assert.match(route, /primaryTenantId/)
+test('tenant scope requires an active membership and rejects stale primary-tenant pointers', () => {
+  assert.match(route, /db\.userTenant\.findMany\(/)
   assert.match(route, /tenant: \{ isDeleted: false \}/)
+  assert.match(route, /const ids = \[\.\.\.new Set\(memberships\.map\(\(membership\) => membership\.tenantId\)\)\]/)
+  assert.match(route, /if \(requestedTenantId && !ids\.includes\(requestedTenantId\)\) return null/)
+  assert.doesNotMatch(route, /primaryTenantId/)
+  assert.doesNotMatch(route, /db\.tenant\.findFirst\(/)
+  assert.equal((route.match(/getAllowedTenantIds\(auth\.userId, requestedTenantId\)/g) || []).length, 2)
+  assert.doesNotMatch(route, /getAllowedTenantIds\(auth\.userId, auth\.user\.tenantId/)
   assert.match(route, /Tenant access denied/)
 })
 
