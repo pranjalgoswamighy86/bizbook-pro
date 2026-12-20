@@ -64,6 +64,28 @@ test('sale GST split reads persisted Place of Supply first', () => {
   assert.match(schema, /model BatchAllocation/)
 })
 
+test('e-invoice and e-way bill generation reject unknown supply jurisdiction', () => {
+  const einvoice = read('src/app/api/einvoice/route.ts')
+  const eway = read('src/app/api/eway-bill/route.ts')
+  assert.match(einvoice, /EINVOICE_PLACE_OF_SUPPLY_REQUIRED/)
+  assert.match(eway, /EWB_PLACE_OF_SUPPLY_REQUIRED/)
+  assert.doesNotMatch(einvoice, /interState === true/)
+  assert.doesNotMatch(eway, /interState === true/)
+})
+
+test('batch allocation uses a PostgreSQL query lock before idempotency checks', () => {
+  const src = read('src/lib/batch-allocation.ts')
+  assert.match(src, /\$queryRawUnsafe\('SELECT pg_advisory_xact_lock\(hashtextextended/)
+  assert.ok(src.indexOf('pg_advisory_xact_lock') < src.indexOf('tx.batchAllocation.count'))
+})
+
+test('payroll validates all attendance days and policy rates', () => {
+  const src = read('src/lib/payroll-calculation.ts')
+  assert.match(src, /recordedDays > days/)
+  assert.match(src, /PAYROLL_INVALID_POLICY_/)
+  assert.match(src, /field.endsWith\('Rate'\)/)
+})
+
 test('statutory-fact migration is additive only', () => {
   const dir = readdirSync('prisma/migrations').find((d) => d.includes('gst_statutory_facts'))
   const sql = read(`prisma/migrations/${dir}/migration.sql`)
