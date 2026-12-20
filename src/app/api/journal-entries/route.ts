@@ -72,26 +72,52 @@ export async function POST(req: NextRequest) {
         }, { status: 400 })
       }
 
-      const entry = await db.journalEntry.create({
-        data: {
-          entryDate: parsedEntryDate,
-          reference: reference || null,
-          description,
-          sourceType: 'MANUAL',
-          sourceId: null,
-          isPosted: true,
-          tenantId: access.tenantId,
-          createdBy: access.userId,
-          lines: {
-            create: normalizedLines.map((l: { accountId: string; debit: number; credit: number; description?: string | null }) => ({
-              accountId: l.accountId,
-              debit: l.debit,
-              credit: l.credit,
-              description: l.description || null,
-            }))
-          }
-        },
-        include: { lines: { include: { account: true } } }
+      const entry = await db.$transaction(async (tx) => {
+        const created = await tx.journalEntry.create({
+          data: {
+            entryDate: parsedEntryDate,
+            reference: reference || null,
+            description,
+            sourceType: 'MANUAL',
+            sourceId: null,
+            isPosted: true,
+            tenantId: access.tenantId,
+            createdBy: access.userId,
+            lines: {
+              create: normalizedLines.map((l: { accountId: string; debit: number; credit: number; description?: string | null }) => ({
+                accountId: l.accountId,
+                debit: l.debit,
+                credit: l.credit,
+                description: l.description || null,
+              }))
+            }
+          },
+          include: { lines: { include: { account: true } } }
+        })
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user?.name || 'Unknown',
+            action: 'CREATE',
+            entityType: 'JournalEntry',
+            entityId: created.id,
+            entityName: created.reference || created.description,
+            changes: JSON.stringify({
+              entryDate: created.entryDate,
+              reference: created.reference,
+              description: created.description,
+              lineCount: created.lines.length,
+              totalDebits: roundTo2(normalizedLines.reduce((sum, line) => sum + line.debit, 0)),
+              totalCredits: roundTo2(normalizedLines.reduce((sum, line) => sum + line.credit, 0)),
+              lines: normalizedLines.map(line => ({
+                accountId: line.accountId, debit: line.debit, credit: line.credit,
+                description: line.description,
+              })),
+            }),
+          },
+        })
+        return created
       })
 
       return NextResponse.json({ entry })
@@ -268,6 +294,24 @@ export async function POST(req: NextRequest) {
             lines: { create: reversalLines },
           },
           include: { lines: { include: { account: true } } },
+        })
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user?.name || 'Unknown',
+            action: 'CREATE',
+            entityType: 'JournalEntry',
+            entityId: reverseEntry.id,
+            entityName: reverseEntry.reference || reverseEntry.description,
+            changes: JSON.stringify({
+              reversalOf: originalEntry.id,
+              reason: reason || null,
+              lineCount: reversalLines.length,
+              totalDebits: roundTo2(reversalLines.reduce((sum, line) => sum + line.debit, 0)),
+              totalCredits: roundTo2(reversalLines.reduce((sum, line) => sum + line.credit, 0)),
+            }),
+          },
         })
         return { entry: reverseEntry, alreadyReversed: false as const }
       }, { isolationLevel: 'Serializable' })

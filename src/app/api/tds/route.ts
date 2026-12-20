@@ -57,10 +57,27 @@ export async function POST(req: NextRequest) {
         })
         const journal = await postTdsJournal(tx, access.tenantId, access.userId, created)
         const creditorId = await applyTdsSupplierSettlement(tx, access.tenantId, created.partyName, created.amount)
-        return tx.tDSRecord.update({
+        const saved = await tx.tDSRecord.update({
           where: { id: created.id },
           data: { currentJournalEntryId: journal.id, creditorId },
         })
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user?.name || 'Unknown',
+            action: 'CREATE',
+            entityType: 'TDSRecord',
+            entityId: saved.id,
+            entityName: saved.partyName,
+            changes: JSON.stringify({
+              date: saved.date, section: saved.section, amount: saved.amount, tdsRate: saved.tdsRate,
+              tdsAmount: saved.tdsAmount, paymentMode: saved.paymentMode,
+              journalEntryId: journal.id, creditorId,
+            }),
+          },
+        })
+        return saved
       })
       return NextResponse.json({ record, journalEntryPosted: true })
     }
@@ -113,7 +130,30 @@ export async function POST(req: NextRequest) {
           tx, access.tenantId, updated.partyName, updated.amount, false,
           sameSupplier ? existing.creditorId : null,
         )
-        return tx.tDSRecord.update({ where: { id: updated.id }, data: { currentJournalEntryId: journal.id, creditorId } })
+        const saved = await tx.tDSRecord.update({ where: { id: updated.id }, data: { currentJournalEntryId: journal.id, creditorId } })
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user?.name || 'Unknown',
+            action: 'UPDATE',
+            entityType: 'TDSRecord',
+            entityId: saved.id,
+            entityName: saved.partyName,
+            changes: JSON.stringify({
+              before: {
+                date: existing.date, partyName: existing.partyName, section: existing.section, amount: existing.amount,
+                tdsRate: existing.tdsRate, tdsAmount: existing.tdsAmount, paymentMode: existing.paymentMode,
+              },
+              after: {
+                date: saved.date, partyName: saved.partyName, section: saved.section, amount: saved.amount,
+                tdsRate: saved.tdsRate, tdsAmount: saved.tdsAmount, paymentMode: saved.paymentMode,
+                journalEntryId: journal.id, creditorId,
+              },
+            }),
+          },
+        })
+        return saved
       })
       return NextResponse.json({ record })
     }
@@ -134,6 +174,23 @@ export async function POST(req: NextRequest) {
           data: { isDeleted: true, deletedAt: new Date(), version: { increment: 1 } },
         })
         if (archived.count !== 1) throw new Error('TDS_CONFLICT')
+        await tx.auditLog.create({
+          data: {
+            tenantId: access.tenantId,
+            userId: access.userId,
+            userName: access.user?.name || 'Unknown',
+            action: 'DELETE',
+            entityType: 'TDSRecord',
+            entityId: existing.id,
+            entityName: existing.partyName,
+            changes: JSON.stringify({
+              date: existing.date, section: existing.section, amount: existing.amount, tdsRate: existing.tdsRate,
+              tdsAmount: existing.tdsAmount, paymentMode: existing.paymentMode,
+              journalEntryId: existing.currentJournalEntryId, creditorId: existing.creditorId,
+              isDeleted: true,
+            }),
+          },
+        })
       })
       return NextResponse.json({ success: true })
     }
