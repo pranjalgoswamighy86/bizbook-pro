@@ -24,9 +24,15 @@ export function isValidStateCode(code: unknown): code is string {
 /** Accepts "27", or "27-Maharashtra"; returns the 2-digit code or null. */
 export function normalizePlaceOfSupply(value: unknown): string | null {
   if (typeof value !== 'string') return null
-  const match = value.trim().match(/^(\d{2})(?:\s*[-:]\s*.+)?$/)
+  const match = value.trim().match(/^(\d{2})(?:\s*[-:]\s*(.+))?$/)
   const code = match?.[1] || ''
-  return Boolean(match) && isValidStateCode(code) ? code : null
+  if (!match || !isValidStateCode(code)) return null
+  const suppliedLabel = match[2]?.trim()
+  if (suppliedLabel) {
+    const normalizeLabel = (label: string) => label.toLowerCase().replace(/[^a-z0-9]/g, '')
+    if (normalizeLabel(suppliedLabel) !== normalizeLabel(STATE_CODES[code])) return null
+  }
+  return code
 }
 
 export type SupplyJurisdiction = {
