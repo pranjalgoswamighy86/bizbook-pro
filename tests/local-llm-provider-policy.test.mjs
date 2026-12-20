@@ -49,7 +49,7 @@ test('image inputs require validated payloads and an explicitly configured priva
 
 test('local inference errors expose only safe status and error-code summaries', () => {
   assert.ok(source.includes("console.error('[LocalLLM] Inference request failed:', detail)"))
-  assert.ok(!/console\\.error\\([^\\n]*response\\.data/.test(source))
+  assert.ok(!/console\.error\([^\n]*response\.data/.test(source))
 })
 
 test('PranBhai is the customer-facing name of the private assistant', () => {
