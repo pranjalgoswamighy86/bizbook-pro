@@ -174,7 +174,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const accounts = await db.account.findMany({
-        where: { tenantId },
+        where: { tenantId: access.tenantId },
         include: {
           parent: { select: { id: true, name: true, accountCode: true } },
           children: { select: { id: true, name: true, accountCode: true, isActive: true } },
