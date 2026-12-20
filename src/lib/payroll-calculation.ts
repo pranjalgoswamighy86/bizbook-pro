@@ -66,6 +66,9 @@ export function computePayroll(input: PayrollInput): PayrollResult {
   const salary = nonNeg(input.monthlySalary, 'salary')
   const days = nonNeg(input.daysInMonth, 'days')
   if (!Number.isInteger(days) || days < 28 || days > 31) throw new Error('PAYROLL_INVALID_DAYS')
+  if (!input || !input.attendance || typeof input.attendance !== 'object') {
+    throw new Error('PAYROLL_INVALID_ATTENDANCE')
+  }
   const a = input.attendance
   const present = nonNeg(a.present, 'present')
   const halfDay = nonNeg(a.halfDay, 'halfday')
@@ -74,6 +77,9 @@ export function computePayroll(input: PayrollInput): PayrollResult {
   const absent = nonNeg(a.absent, 'absent')
   const payableDays = present + 0.5 * halfDay + paidLeave + holidayOrWeekOff
   const recordedDays = present + halfDay + paidLeave + holidayOrWeekOff + absent
+  for (const [field, count] of Object.entries({ present, halfDay, paidLeave, holidayOrWeekOff, absent })) {
+    if (!Number.isInteger(count)) throw new Error(`PAYROLL_INVALID_ATTENDANCE_${field.toUpperCase()}`)
+  }
   if (payableDays > days) throw new Error('PAYROLL_PAYABLE_DAYS_EXCEED_MONTH')
   if (recordedDays > days) throw new Error('PAYROLL_ATTENDANCE_DAYS_EXCEED_MONTH')
 
