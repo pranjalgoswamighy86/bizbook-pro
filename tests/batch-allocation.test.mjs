@@ -76,13 +76,13 @@ test('allocation obtains a transaction-scoped lock before checking idempotency',
   const { tx } = fakeTx([{ id: 'a', quantity: 5, expiryDate: null, createdAt: d('2026-01-01') }])
   let lockSql = ''
   let lockKey = ''
-  tx.$executeRawUnsafe = async (sql, key) => {
+  tx.$queryRawUnsafe = async (sql, key) => {
     lockSql = sql
     lockKey = key
     return 1
   }
   await allocateBatchStock(tx, { tenantId: 't1', inventoryItemId: 'i1', quantity: 1, sourceType: 'SALE', sourceId: 's-lock', now })
-  assert.match(lockSql, /pg_advisory_xact_lock/)
+  assert.match(lockSql, /pg_advisory_xact_lock\(hashtextextended/)
   assert.equal(lockKey, 'batch-allocation:t1:SALE:s-lock:i1')
 })
 
