@@ -21,3 +21,17 @@ test('purchase updates load only the inventory fields required for reconciliatio
 test('purchase update follow-up inventory reads also use minimal projections', () => {
   assert.ok(source.includes('select: { id: true, currentStock: true, purchasePrice: true }'))
 })
+
+
+test('purchase creation projects only fields required for inventory matching and valuation', () => {
+  const start = source.indexOf('const allItems = await tx.inventoryItem.findMany({')
+  assert.notEqual(start, -1)
+  const end = source.indexOf('\n        })', start)
+  assert.notEqual(end, -1)
+  const query = source.slice(start, end)
+  for (const field of ['id', 'name', 'hsnCode', 'itemType', 'currentStock', 'purchasePrice', 'version', 'category', 'unit', 'mrp']) {
+    assert.ok(query.includes(field + ': true'), 'missing selected field: ' + field)
+  }
+  assert.ok(query.includes('tenantId, isDeleted: false'))
+  assert.ok(!query.includes('select: true'))
+})
