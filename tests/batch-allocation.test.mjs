@@ -72,6 +72,20 @@ test('allocation decrements batches and records durable rows; reversal restores 
   assert.equal(second.restored, 0, 'a repeated reversal must not restore stock twice')
 })
 
+test('allocation obtains a transaction-scoped lock before checking idempotency', async () => {
+  const { tx } = fakeTx([{ id: 'a', quantity: 5, expiryDate: null, createdAt: d('2026-01-01') }])
+  let lockSql = ''
+  let lockKey = ''
+  tx.$executeRawUnsafe = async (sql, key) => {
+    lockSql = sql
+    lockKey = key
+    return 1
+  }
+  await allocateBatchStock(tx, { tenantId: 't1', inventoryItemId: 'i1', quantity: 1, sourceType: 'SALE', sourceId: 's-lock', now })
+  assert.match(lockSql, /pg_advisory_xact_lock/)
+  assert.equal(lockKey, 'batch-allocation:t1:SALE:s-lock:i1')
+})
+
 test('a second allocation for the same document is rejected', async () => {
   const { tx } = fakeTx(batches.map(({ id, quantity, expiryDate, createdAt }) => ({ id, quantity, expiryDate, createdAt })))
   await allocateBatchStock(tx, { tenantId: 't1', inventoryItemId: 'i1', quantity: 1, sourceType: 'SALE', sourceId: 's1', now })
