@@ -74,3 +74,15 @@ test('generated architecture documents describe the private local assistant accu
   assert.ok(backendDocs.includes('Private local PranBhai inference gateway'))
   assert.ok(!backendDocs.includes('4-provider AI fallback chain'))
 })
+
+test('PranBhai GST guidance is grounded in the current versioned compliance policy', () => {
+  const gstPolicy = readFileSync('docs/INDIAN_GST_COMPLIANCE_POLICY.md', 'utf8')
+  assert.ok(gstPolicy.includes('Reference checked:** 20 December 2026'))
+  assert.ok(gstPolicy.includes('Current ITC reconciliation and Invoice Management System controls'))
+  assert.ok(gstPolicy.includes('E-Way Bill operational limits and paused enhancements'))
+  assert.ok(gstPolicy.includes('180 days'))
+  assert.ok(gstPolicy.includes('360-day outer limit'))
+  assert.ok(gstPolicy.includes('GSTR-2B'))
+  assert.ok(gstPolicy.includes('29 July 2026'))
+  assert.ok(assistantPrompt.includes('retrieve the current versioned Indian GST compliance policy/changelog'))
+})
