@@ -3,6 +3,7 @@ import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 // v4.155: Auto Excel backup after every expense create/update/delete
 import { triggerAutoBackup } from '@/lib/auto-backup'
+import { createBalancedJournalEntry } from '@/lib/je-balance'
 
 // =====================================================================
 // v6.27.5: Expense → General Ledger auto-posting
@@ -79,7 +80,7 @@ async function postExpenseJE(
 
   if (!reversal) {
     // Normal posting: Dr Expense / Cr Cash|Bank
-    await tx.journalEntry.create({
+    await createBalancedJournalEntry(tx, {
       data: {
         entryDate: expenseDate,
         reference: ref,
@@ -99,7 +100,7 @@ async function postExpenseJE(
     })
   } else {
     // Reversal: swap debit/credit
-    await tx.journalEntry.create({
+    await createBalancedJournalEntry(tx, {
       data: {
         entryDate: new Date(),
         reference: ref,
@@ -126,7 +127,7 @@ async function reverseOriginalExpenseJE(tx: any, tenantId: string, userId: strin
     include: { lines: true },
   })
   if (originalJE) {
-    await tx.journalEntry.create({
+    await createBalancedJournalEntry(tx, {
       data: {
         entryDate: new Date(),
         reference: `REVERSAL-${originalJE.reference || expenseId.slice(0, 8)}`,

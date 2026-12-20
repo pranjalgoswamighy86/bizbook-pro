@@ -17,7 +17,7 @@ test('payment reversal detects ambiguous legacy journal entries instead of guess
 
 test('payment reversal marks the original entry reversed before creating its reversal', () => {
   const markReversed = reversal.indexOf("data: { sourceType: 'PAYMENT_REVERSED' }")
-  const createReversal = reversal.indexOf('await tx.journalEntry.create({')
+  const createReversal = reversal.indexOf('await createBalancedJournalEntry(tx, {')
   assert.ok(markReversed >= 0, 'original JE must be marked as reversed')
   assert.ok(createReversal > markReversed, 'reversal must be posted only after claiming the original')
   assert.ok(reversal.includes("throw new Error('PAYMENT_JOURNAL_ALREADY_REVERSED')"))

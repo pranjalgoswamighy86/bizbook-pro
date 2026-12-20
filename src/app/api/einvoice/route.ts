@@ -5,7 +5,6 @@ import {
   validateGSTIN,
   validateHSN,
   getStateCode,
-  isInterStateSupply,
   calculateItemGST,
   calculateInvoiceTotals,
   allocateInvoiceDiscountToItems,
@@ -17,6 +16,7 @@ import {
 // v4.152: IRP direct integration
 import { submitToIrp, cancelIrn, getIrpBaseUrl } from '@/lib/irp-integration'
 import { getEffectiveGspConfig } from '@/lib/gsp-credentials'
+import { resolveSupplyJurisdiction, einvoiceObligation, isWithinReportingWindow } from '@/lib/gst-compliance-policy'
 
 // Sale items may store GST as one GST entry (18%) or split CGST + SGST
 // entries (9% + 9%). IRP needs the combined GST rate.
@@ -139,7 +139,9 @@ export async function POST(req: NextRequest) {
           error: `A valid six-digit PIN code is missing for the ${missingPins.join(' and ')} address. Enter the PIN shown on the registered business/customer address to continue.`,
         }, { status: 400 })
       }
-      const isInterState = isInterStateSupply(tenant.gstNumber, sale.partyGst)
+      const supplyJurisdiction = resolveSupplyJurisdiction({ supplierGstin: tenant.gstNumber, placeOfSupply: sale.placeOfSupply, buyerGstin: sale.partyGst })
+      const isInterState = supplyJurisdiction.interState === true
+      const placeOfSupplyCode = supplyJurisdiction.placeOfSupplyCode || buyerState
 
       // BUG FIX: SupTyp should correctly reflect supply type
       // For B2B, it's always 'B2B' regardless of intra/inter-state
@@ -244,7 +246,7 @@ export async function POST(req: NextRequest) {
           Addr1: sale.partyAddress || '',
           Loc: '',
           Pin: buyerPin,
-          Pos: buyerState,
+          Pos: placeOfSupplyCode,
           Stcd: buyerState,
         },
         ItemList: calculatedItems,
@@ -476,6 +478,16 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Company GSTIN not configured. Update Settings first.' }, { status: 400 })
       }
 
+      // Separate 30-day IRP reporting window for PAN-level AATO of 10 crore or more.
+      // Applies only when the tenant's declared AATO is recorded; nothing is assumed otherwise.
+      const obligation = einvoiceObligation(tenant.aatoAmount)
+      if (!isWithinReportingWindow(new Date(sale.date), new Date(), obligation.reportingWindowDays)) {
+        return NextResponse.json({
+          code: 'EINVOICE_REPORTING_WINDOW_EXPIRED',
+          error: `This invoice is older than the ${obligation.reportingWindowDays}-day e-invoice reporting window. It cannot be reported to the IRP.`,
+        }, { status: 422 })
+      }
+
       // Build the INV-01 payload (reuses existing logic from generate-payload)
       // For brevity, we'll call the internal helper — in a refactor this would be extracted
       let items: any[]
@@ -521,7 +533,9 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const interState = isInterStateSupply(tenant.gstNumber, buyerGstin)
+      const supplyJurisdiction = resolveSupplyJurisdiction({ supplierGstin: tenant.gstNumber, placeOfSupply: sale.placeOfSupply, buyerGstin })
+      const interState = supplyJurisdiction.interState === true
+      const placeOfSupplyCode = supplyJurisdiction.placeOfSupplyCode || getStateCode(buyerGstin)
       let discountAllocation: ReturnType<typeof allocateInvoiceDiscountToItems>
       try {
         discountAllocation = allocateInvoiceDiscountToItems(
@@ -594,7 +608,7 @@ export async function POST(req: NextRequest) {
           Addr1: sale.partyAddress || '',
           Pin: buyerPin,
           Stcd: getStateCode(buyerGstin),
-          Pos: getStateCode(buyerGstin),
+          Pos: placeOfSupplyCode,
         },
         ItemList: itemDetails,
         ValDtls: {

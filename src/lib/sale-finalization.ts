@@ -1,4 +1,5 @@
-import { roundTo2, isInterStateSupply, splitGSTAmount } from '@/lib/gst-utils'
+import { roundTo2, splitGSTAmount } from '@/lib/gst-utils'
+import { isInterStateForSale } from '@/lib/gst-compliance-policy'
 import { assertJEBalance } from '@/lib/je-balance'
 
 /**
@@ -286,8 +287,8 @@ const accounts = await tx.account.findMany({ where: { tenantId: access.tenantId 
     const tenantGstin = tenant?.gstNumber || ''
     const partyGst = sale.partyGst || ''
 
-    if (tenantGstin && partyGst) {
-      const interState = isInterStateSupply(tenantGstin, partyGst)
+    if (tenantGstin && (partyGst || sale.placeOfSupply)) {
+      const interState = isInterStateForSale({ supplierGstin: tenantGstin, placeOfSupply: sale.placeOfSupply, buyerGstin: partyGst })
       const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, interState)
       if (interState) {
         if (igst > 0) jeLines.push({ accountId: igstPayableAccount!.id, debit: 0, credit: roundTo2(igst), description: `IGST on sale ${sale.invoiceNumber}` })

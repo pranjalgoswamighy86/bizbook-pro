@@ -1,4 +1,5 @@
 import { roundTo2 } from './gst-utils'
+import { createBalancedJournalEntry } from './je-balance'
 
 export type TdsInput = {
   date: Date
@@ -62,7 +63,7 @@ export async function postTdsJournal(tx: any, tenantId: string, userId: string |
   const cash = await ensureTdsAccount(tx, tenantId, cashCode, cashCode === '10100' ? 'Cash' : 'Bank Account', 'Asset')
   const payable = await ensureTdsAccount(tx, tenantId, '20300', 'TDS Payable', 'Liability')
   const net = roundTo2(record.amount - record.tdsAmount)
-  return tx.journalEntry.create({
+  return createBalancedJournalEntry(tx, {
     data: {
       entryDate: record.date,
       reference: `TDS/${record.id.slice(0, 8)}`,
@@ -97,7 +98,7 @@ export async function reverseOriginalTdsJE(tx: any, tenantId: string, userId: st
     data: { sourceType: 'TDS_REVERSED' },
   })
   if (claimed.count !== 1) throw new Error('TDS_JOURNAL_ALREADY_REVERSED')
-  await tx.journalEntry.create({
+  await createBalancedJournalEntry(tx, {
     data: {
       entryDate: new Date(),
       reference: `REVERSAL-${original.reference || recordId.slice(0, 8)}`,

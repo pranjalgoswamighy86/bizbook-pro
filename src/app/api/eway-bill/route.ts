@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { resolveSupplyJurisdiction } from '@/lib/gst-compliance-policy'
 import { requireAuthAndTenant, requireTenantRole, writeAuditLog, requireAuth } from '@/lib/api-helpers'
 import { db } from '@/lib/db-soft-delete'
 import {
   validateGSTIN,
   getStateCode,
-  isInterStateSupply,
   calculateItemGST,
   allocateInvoiceDiscountToItems,
   splitGSTAmount,
@@ -260,7 +260,7 @@ export async function POST(req: NextRequest) {
       // No IRN — generate direct EWB (Part A + Part B)
       const supplierState = getStateCode(tenant.gstNumber)
       const buyerState = sale.partyGst ? getStateCode(sale.partyGst) : supplierState
-      const isInterState = sale.partyGst ? isInterStateSupply(tenant.gstNumber, sale.partyGst) : false
+      const isInterState = resolveSupplyJurisdiction({ supplierGstin: tenant.gstNumber, placeOfSupply: sale.placeOfSupply, buyerGstin: sale.partyGst }).interState === true
 
       let items: Record<string, any>[]
       try {

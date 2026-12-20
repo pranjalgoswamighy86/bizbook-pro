@@ -101,7 +101,15 @@ export async function requireAuth(req: NextRequest): Promise<AuthResult | NextRe
       token = authHeader.slice(7).trim()
     }
   }
+  return authenticateSessionToken(token)
+}
 
+/**
+ * Fully verify a raw session token (signature, expiry, user state and
+ * session version). Shared by requireAuth and by GET routes opened in a new
+ * browser tab that cannot send an Authorization header.
+ */
+export async function authenticateSessionToken(token: string | undefined | null): Promise<AuthResult | NextResponse> {
   if (!token) {
     return NextResponse.json(
       { error: 'Authentication required. Please log in.' },

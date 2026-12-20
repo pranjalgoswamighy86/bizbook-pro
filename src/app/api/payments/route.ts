@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndTenant, requireAuthAndRole, requireAuth, writeAuditLog } from '@/lib/api-helpers'
 import { roundTo2 } from '@/lib/gst-utils'
+import { createBalancedJournalEntry } from '@/lib/je-balance'
 
 // =====================================================================
 // v6.28.0: Payments → General Ledger auto-posting + Creditor/Purchase linkage
@@ -66,7 +67,7 @@ async function postPaymentJE(
   const ref = `${reversal ? 'REVERSAL-' : ''}PMT/${payment.id.slice(0, 8)}`
 
   if (!reversal) {
-    await tx.journalEntry.create({
+    await createBalancedJournalEntry(tx, {
       data: {
         entryDate: paymentDate,
         reference: ref,
@@ -85,7 +86,7 @@ async function postPaymentJE(
       },
     })
   } else {
-    await tx.journalEntry.create({
+    await createBalancedJournalEntry(tx, {
       data: {
         entryDate: new Date(),
         reference: ref,
@@ -131,7 +132,7 @@ async function reverseOriginalPaymentJE(tx: any, tenantId: string, userId: strin
     throw new Error('PAYMENT_JOURNAL_ALREADY_REVERSED')
   }
 
-  await tx.journalEntry.create({
+  await createBalancedJournalEntry(tx, {
     data: {
       entryDate: new Date(),
       reference: `REVERSAL-${originalJE.reference || paymentId.slice(0, 8)}`,

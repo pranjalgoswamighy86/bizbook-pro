@@ -9,7 +9,7 @@ const dashboardBlock = source.slice(dashboardStart, dashboardEnd)
 
 test('dashboard monthly trend schedules all six month aggregates concurrently', () => {
   assert.ok(dashboardBlock.includes('Array.from({ length: 6 }'))
-  assert.ok(dashboardBlock.includes('const monthlyTrend = await Promise.all(months.map(async (monthStart)'))
+  assert.ok(dashboardBlock.includes('const monthlyTrend = await Promise.all(months.map(async ({ start: monthStart, end: monthEnd, label })'))
   assert.ok(dashboardBlock.includes('const [monthSalesAgg, monthPurchasesAgg, monthExpensesAgg] = await Promise.all(['))
   assert.ok(!/for\s*\(let i = 5; i >= 0; i--\)/.test(dashboardBlock), 'monthly batches must not be awaited sequentially')
 })
