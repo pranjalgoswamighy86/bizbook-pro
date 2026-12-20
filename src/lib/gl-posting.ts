@@ -141,7 +141,7 @@ export async function postSaleJE(
 
   const [
     debtorsAccount, cashAccount, salesAccount,
-    cgstPayableAccount, sgstPayableAccount, igstPayableAccount, gstPayableAccount,
+    cgstPayableAccount, sgstPayableAccount, igstPayableAccount,
   ] = await Promise.all([
     accounts.ensure(AC.DEBTORS, 'Accounts Receivable', 'Asset'),
     accounts.ensure(AC.CASH, 'Cash', 'Asset'),
@@ -149,7 +149,6 @@ export async function postSaleJE(
     accounts.ensure(AC.CGST_PAYABLE, 'CGST Payable', 'Liability'),
     accounts.ensure(AC.SGST_PAYABLE, 'SGST Payable', 'Liability'),
     accounts.ensure(AC.IGST_PAYABLE, 'IGST Payable', 'Liability'),
-    accounts.ensure(AC.GST_PAYABLE, 'GST Payable', 'Liability'),
   ])
 
   const isCashSale = (sale.partyName || '').trim().toLowerCase() === 'cash'
