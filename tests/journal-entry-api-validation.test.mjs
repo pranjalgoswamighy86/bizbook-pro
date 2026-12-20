@@ -9,7 +9,7 @@ const createBlock = route.slice(createStart, listStart)
 
 test('manual journal API uses the shared exact-paise balance guard before persistence', () => {
   assert.match(createBlock, /assertJEBalance\(normalizedLines, 'Manual journal entry'\)/)
-  assert.ok(createBlock.indexOf('assertJEBalance(') < createBlock.indexOf('db.journalEntry.create('))
+  assert.ok(createBlock.indexOf('assertJEBalance(') < createBlock.indexOf('tx.journalEntry.create('))
   assert.match(createBlock, /JOURNAL_ENTRY_INVALID_BALANCE/)
   assert.doesNotMatch(createBlock, /const tolerance = 0\.01/)
 })
