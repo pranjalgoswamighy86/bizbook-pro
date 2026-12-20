@@ -5,6 +5,7 @@ import { requireAuth, requireAuthAndTenant, requireAuthAndRole } from '@/lib/api
 import { postSaleJE, postPurchaseJE, postExpenseJE } from '@/lib/gl-posting'
 import { getPurchaseLineUnitCost } from '@/lib/purchase-inventory-cost'
 import { roundTo2 } from '@/lib/gst-utils'
+import { normalizePlaceOfSupply } from '@/lib/gst-compliance-policy'
 import { chunkSpreadsheetRows, mergeSpreadsheetImportData, reconcileSourceRows, reconcileImportedRecordSources, type SourceRowResult, type SpreadsheetBatch } from '@/lib/ai-import-chunking'
 import { isLikelyScannedPdf, preparePdfText, MAX_PDF_IMPORT_PAGES, MAX_PDF_IMPORT_TEXT_CHARS } from '@/lib/pdf-import-policy'
 import { getLocalLlmImportFileRejection } from '@/lib/ai-import-file-policy'
@@ -1311,6 +1312,14 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
             continue
           }
 
+          const placeOfSupply = s.placeOfSupply
+            ? normalizePlaceOfSupply(s.placeOfSupply)
+            : null
+          if (s.placeOfSupply && !placeOfSupply) {
+            results.sales.errors.push(`Sale ${invoiceNumber}: invalid Place of Supply; correct the state code and retry`)
+            continue
+          }
+
           const sale = await db.$transaction(async (tx) => {
             const created = await tx.sale.create({
               data: {
@@ -1319,6 +1328,7 @@ async function handleApplyImport(req: NextRequest, formData: FormData, tenantId:
                 partyName,
                 partyAddress: s.partyAddress || null,
                 partyGst: s.partyGst || null,
+                placeOfSupply,
                 items: JSON.stringify(saleItems),
                 subtotal,
                 gstAmount,
