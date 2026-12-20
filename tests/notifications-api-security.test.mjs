@@ -16,6 +16,8 @@ test('tenant scope requires an active membership and rejects stale primary-tenan
   assert.match(route, /if \(requestedTenantId && !ids\.includes\(requestedTenantId\)\) return null/)
   assert.doesNotMatch(route, /primaryTenantId/)
   assert.doesNotMatch(route, /db\.tenant\.findFirst\(/)
+  assert.equal((route.match(/getAllowedTenantIds\(auth\.userId, requestedTenantId\)/g) || []).length, 2)
+  assert.doesNotMatch(route, /getAllowedTenantIds\(auth\.userId, auth\.user\.tenantId/)
   assert.match(route, /Tenant access denied/)
 })
 
