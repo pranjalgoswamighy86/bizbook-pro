@@ -233,8 +233,11 @@ export async function postSaleJE(
       placeOfSupply: sale.placeOfSupply,
       buyerGstin: partyGst,
     })
+    if (!tenantGstin) {
+      throw new Error(`SALE_GST_SUPPLIER_STATE_MISSING: Configure the business GSTIN before posting GST for ${sale.invoiceNumber}.`)
+    }
     if (jurisdiction.interState === null) {
-      throw new Error(`SALE_GST_JURISDICTION_UNDETERMINED: Place of Supply is required to post GST for ${sale.invoiceNumber}.`)
+      throw new Error(`SALE_GST_JURISDICTION_UNDETERMINED: Enter a valid Place of Supply or buyer GSTIN for ${sale.invoiceNumber}.`)
     }
     const { cgst, sgst, igst } = splitGSTAmount(sale.gstAmount, jurisdiction.interState)
     if (jurisdiction.interState) {
