@@ -59,3 +59,18 @@ test('PranBhai is the customer-facing name of the private assistant', () => {
   assert.ok(helpChat.includes('                    PranBhai'))
   assert.ok(source.includes("provider: 'PranBhai'"))
 })
+
+test('generated architecture documents describe the private local assistant accurately', () => {
+  const generatedDocs = readFileSync('scripts/generate-docs.py', 'utf8')
+  const backendDocs = readFileSync('scripts/build_backend_doc.py', 'utf8')
+  const smartImportSection = generatedDocs.slice(
+    generatedDocs.indexOf('add_heading_styled(doc, "10. AI Smart Import"'),
+    generatedDocs.indexOf('# 11. Biometric Attendance'),
+  )
+  assert.ok(smartImportSection.includes('private PranBhai inference service'))
+  assert.ok(smartImportSection.includes('private vision model'))
+  assert.ok(!smartImportSection.includes('SDK'))
+  assert.ok(backendDocs.includes('private PranBhai Local LLM'))
+  assert.ok(backendDocs.includes('Private local PranBhai inference gateway'))
+  assert.ok(!backendDocs.includes('4-provider AI fallback chain'))
+})
