@@ -22,8 +22,10 @@ This guide describes verified implementation boundaries, not a promise that ever
 ## Inventory, batches and units
 
 - FEFO planning and durable batch-allocation/reversal helpers exist, with unit and PostgreSQL integration tests.
-- **Important implementation boundary:** Batch allocation is not yet wired end-to-end through sale creation/edit/cancel/return, POS and purchase receipt flows. Aggregate InventoryItem stock and Batch quantities can therefore diverge. Do not tell users that live sales currently enforce FEFO or that batch quantities are guaranteed to reconcile.
-- The current batch reversal helper supports full reversals only; partial-return allocation accounting is not implemented.
+- Confirmed sale creation, sale edits and sale cancellation now allocate/reverse quantities against existing active Batch records inside the sale transaction. Allocation is FEFO, skips expired lots, guards lot quantities and serializes concurrent allocations for the same sale/item.
+- **Important implementation boundary:** Purchase receipts do not yet create or update batch lots automatically, and legacy/opening stock may have no matching Batch records. Sales use aggregate stock when no active batches exist; when active batches exist, the full requested quantity must be available in eligible batches or the transaction is rejected. Reconcile batch totals with aggregate stock before enabling batch tracking for a tenant.
+- POS, production, purchase receipt and partial-return batch lifecycles are not yet fully integrated. The current batch reversal helper supports full reversals only; partial-return allocation accounting is not implemented.
+- Batch valuation currently uses the inventory item's weighted-average purchase price, not per-lot acquisition cost. Do not represent batch-level COGS valuation as implemented.
 - Unit-conversion helpers reject unknown conversions rather than guessing. Do not claim every inventory or import screen uses the conversion helper until its call sites are verified.
 - Never advise a user to manually change stock or batch quantities to hide a discrepancy. Preserve audit history and reconcile source documents first.
 
