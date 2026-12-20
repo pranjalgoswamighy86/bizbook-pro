@@ -21,6 +21,7 @@ test('annual report does not infer tax liability, paid tax or carried-forward IT
   assert.ok(source.includes('netTaxPayable: null'))
   assert.ok(source.includes('totalTaxPaid: null'))
   assert.ok(source.includes('itcCarriedForward: null'))
+  assert.ok(source.includes('lateFee: null, interest: null, penalty: null'))
   assert.ok(source.includes('purchaseGstIgstUnverified'))
   assert.ok(source.includes('Purchase GST summary (not verified ITC)'))
   assert.ok(source.includes('Net Tax Payable</p>'))
