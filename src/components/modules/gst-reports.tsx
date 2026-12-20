@@ -88,7 +88,7 @@ interface AnnualSummary {
   purchaseGstSgstUnverified: number
   purchaseGstCessUnverified: number
   totalInwardValue: number
-  netTaxPayable: number
+  netTaxPayable: number | null
   lateFee: number
   interest: number
   penalty: number
@@ -222,8 +222,6 @@ export function GstReports() {
         igstPaid = roundTo2(igstPaid + igst)
       }
 
-      // ITC (Input Tax Credit) = total GST paid on purchases
-      // Net GST payable = Output GST (sales) - Input GST (purchases)
       // Purchase-register tax is not verified ITC. GSTR-2B, IMS and statutory eligibility are not reconciled here.
       const itc = null
       const netGstPayable = null
@@ -343,11 +341,6 @@ export function GstReports() {
       const totalIgstCollected = roundTo2(b2bIgst + b2cIgst + cdnrIgst)
       const totalCgstCollected = roundTo2(b2bCgst + b2cCgst + cdnrCgst)
       const totalSgstCollected = roundTo2(b2bSgst + b2cSgst + cdnrSgst)
-      const netTaxPayable = roundTo2(
-        totalIgstCollected + totalCgstCollected + totalSgstCollected
-        - itcIgst - itcCgst - itcSgst
-      )
-
       setAnnualSummary({
         financialYear: `${fyYear}-${String(fyYear + 1).slice(2)}`,
         b2bTaxableValue: b2bTaxable, b2bIgst, b2bCgst, b2bSgst, b2bCess: 0,
@@ -485,6 +478,10 @@ export function GstReports() {
             </div>
           </CardContent>
         </Card>
+
+        <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 p-3 text-sm text-amber-900 dark:text-amber-100">
+          <strong>Compliance review required.</strong> Purchase GST is shown as unverified potential ITC only. This report does not reconcile GSTR-2B/IMS, blocked credits, reversals, RCM, place of supply, filed returns or tax payments. Do not use these figures as a GST filing or payment calculation.
+        </div>
 
         {/* Summary Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -842,7 +839,7 @@ export function GstReports() {
                     </div>
 
                     <p className="text-xs text-amber-600 dark:text-amber-400 mt-3">
-                      ⚠ System-generated sales/purchase summary only. ITC eligibility, GSTR-2B/IMS, RCM, filed returns and tax payments are not reconciled; verify independently before filing.
+                      ⚠ System-generated sales/purchase summary only. ITC eligibility, GSTR-2B/IMS, RCM, place of supply, filed returns and tax payments are not reconciled; verify independently before filing.
                     </p>
                   </div>
                 )}
@@ -893,7 +890,7 @@ export function GstReports() {
                         <TableCell>Total</TableCell>
                         <TableCell className="text-right">{formatCurrency(summary.salesGst, tenant?.currency)}</TableCell>
                         <TableCell className="text-right">{formatCurrency(summary.purchaseGst, tenant?.currency)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(summary.netGstPayable, tenant?.currency)}</TableCell>
+                        <TableCell className="text-right">Not calculated</TableCell>
                       </TableRow>
                     </TableBody>
                   </Table>
