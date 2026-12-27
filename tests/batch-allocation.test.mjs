@@ -107,3 +107,19 @@ test('other tenants cannot see or reverse allocations', async () => {
   assert.equal(r.restored, 0)
   assert.equal(state.batches[0].quantity, 3)
 })
+
+test('fractional batch quantities are allocated without rounding up or down', () => {
+  const lots = [{ id: 'tiny', quantity: 0.0006, expiryDate: null, createdAt: now }]
+  assert.deepEqual(planBatchAllocation(lots, 0.0004, now), [{ batchId: 'tiny', quantity: 0.0004 }])
+  assert.deepEqual(planBatchAllocation(lots, 0.0006, now), [{ batchId: 'tiny', quantity: 0.0006 }])
+  assert.throws(() => planBatchAllocation(lots, 0.0007, now), /BATCH_INSUFFICIENT_STOCK/)
+})
+
+test('floating-point residue does not reject sufficient batch stock', () => {
+  const lots = [0.1, 0.2].map((quantity, index) => ({
+    id: String(index), quantity, expiryDate: null, createdAt: now,
+  }))
+  const plan = planBatchAllocation(lots, 0.1 + 0.2, now)
+  assert.ok(Math.abs(plan.reduce((sum, line) => sum + line.quantity, 0) - (0.1 + 0.2)) < 1e-15)
+  assert.ok(plan.every((line) => line.quantity <= lots.find((lot) => lot.id === line.batchId).quantity))
+})

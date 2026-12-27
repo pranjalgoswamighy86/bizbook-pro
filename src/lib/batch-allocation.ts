@@ -12,9 +12,6 @@ export type AllocatableBatch = {
 
 export type AllocationPlanLine = { batchId: string; quantity: number }
 
-const EPS = 1e-9
-const q3 = (v: number) => Math.round(v * 1000) / 1000
-
 /**
  * Plan a FEFO allocation: batches expiring soonest first, batches without an
  * expiry last (FIFO by creation among equals). Expired batches are never used.
@@ -23,7 +20,7 @@ const q3 = (v: number) => Math.round(v * 1000) / 1000
 export function planBatchAllocation(batches: AllocatableBatch[], requested: number, now: Date = new Date()): AllocationPlanLine[] {
   if (!Number.isFinite(requested) || requested <= 0) throw new Error('BATCH_INVALID_QUANTITY')
   const usable = batches
-    .filter((b) => b.isActive !== false && b.quantity > EPS && (!b.expiryDate || b.expiryDate.getTime() > now.getTime()))
+    .filter((b) => b.isActive !== false && Number.isFinite(b.quantity) && b.quantity > 0 && (!b.expiryDate || b.expiryDate.getTime() > now.getTime()))
     .sort((a, b) => {
       const ea = a.expiryDate ? a.expiryDate.getTime() : Number.POSITIVE_INFINITY
       const eb = b.expiryDate ? b.expiryDate.getTime() : Number.POSITIVE_INFINITY
@@ -31,15 +28,17 @@ export function planBatchAllocation(batches: AllocatableBatch[], requested: numb
       const c = a.createdAt.getTime() - b.createdAt.getTime()
       return c !== 0 ? c : a.id.localeCompare(b.id)
     })
-  let remaining = q3(requested)
+  // Allow only floating-point residue relative to the requested quantity.
+  const tolerance = Number.EPSILON * requested * 4
+  let remaining = requested
   const plan: AllocationPlanLine[] = []
   for (const b of usable) {
-    if (remaining <= EPS) break
-    const take = q3(Math.min(b.quantity, remaining))
+    if (remaining <= tolerance) break
+    const take = Math.min(b.quantity, remaining)
     plan.push({ batchId: b.id, quantity: take })
-    remaining = q3(remaining - take)
+    remaining = Math.max(0, remaining - take)
   }
-  if (remaining > EPS) throw new Error('BATCH_INSUFFICIENT_STOCK')
+  if (remaining > tolerance) throw new Error('BATCH_INSUFFICIENT_STOCK')
   return plan
 }
 
