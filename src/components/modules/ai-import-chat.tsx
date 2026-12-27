@@ -259,8 +259,8 @@ export function AIImportChat({
     if (!activeQuestion || !reply.trim()) return
     const answer = normalizeFreeTextAnswer(activeQuestion.field, reply)
     if (!answer) return
-    if (answer.value.startsWith('free_text:') && ['targetModule', 'stockTreatment', 'accountingImpact'].includes(activeQuestion.field)) {
-      setError('Use one of the suggested choices so the preview can route this file safely.')
+    if (answer.value.startsWith('free_text:')) {
+      setError('That reply is unclear. Choose a suggested option or describe one choice more precisely.')
       return
     }
     void submitAnswer(activeQuestion, answer.value, answer.label)
