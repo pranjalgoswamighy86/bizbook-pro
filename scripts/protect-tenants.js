@@ -4,7 +4,7 @@
  * v4.114 CHANGE: Every registered tenant is now a protected tenant.
  * Previously, only a hardcoded list of emails were checked. Now we
  * dynamically query ALL tenants from the database and verify they
- * all exist (i.e. the database is accessible and tenant data is
+ * all exist (i.e., the database is accessible and tenant data is
  * intact).
  *
  * This script runs at container startup (before Next.js starts) to:
