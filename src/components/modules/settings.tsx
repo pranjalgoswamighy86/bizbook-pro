@@ -1687,6 +1687,14 @@ export function SettingsPage() {
                       ))}
                     </div>
                   )}
+                  {remediateResult.manualReviewRequired > 0 && (
+                    <div className="mt-2 max-h-40 overflow-y-auto space-y-1">
+                      <p className="text-sm font-semibold text-amber-700 dark:text-amber-400">Source-level review required</p>
+                      {(remediateResult.manualReview || []).map((finding: string, i: number) => (
+                        <p key={i} className="text-xs text-muted-foreground">{finding}</p>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </CardContent>
