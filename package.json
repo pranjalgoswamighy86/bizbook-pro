@@ -7,7 +7,7 @@
   "description": "Premium Business Software — GST billing, inventory, accounting, payroll for Indian SMEs",
   "scripts": {
     "dev": "next dev -p 3000 -H 0.0.0.0",
-    "build": "node scripts/build-bizbook-knowledge.js && next build && node postbuild.js",
+    "build": "node scripts/build-bizbook-knowledge.js && node scripts/build-next.js",
     "postbuild": "node postbuild.js",
     "start": "NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000 node .next/standalone/server.js",
     "start:pm2": "pm2 start ecosystem.config.js",
