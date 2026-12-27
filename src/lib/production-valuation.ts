@@ -35,7 +35,7 @@ export function calculateProductionValuation(
   productionQuantity: number,
   finished: { currentStock: number; purchasePrice: number },
 ): ProductionValuation {
-  if (!Number.isFinite(productionQuantity) || productionQuantity <= 0) {
+  if (!ingredients.length || !Number.isFinite(productionQuantity) || productionQuantity <= 0) {
     throw new Error('PRODUCTION_VALUATION_INVALID')
   }
   if (!Number.isFinite(finished.currentStock) || finished.currentStock < 0 ||
@@ -75,6 +75,11 @@ export function calculateProductionValuation(
       throw new Error('PRODUCTION_INSUFFICIENT_STOCK')
     }
     const newStock = roundQuantity(item.currentStock - item.required)
+    // A movement below the stored quantity precision must not create finished
+    // stock without consuming its ingredients.
+    if (!Number.isFinite(newStock) || newStock < 0 || newStock >= item.currentStock) {
+      throw new Error('PRODUCTION_VALUATION_INVALID')
+    }
     const previousRawValue = item.currentStock * item.purchasePrice
     const remainingRawValue = newStock * item.purchasePrice
     if (!Number.isFinite(previousRawValue) || !Number.isFinite(remainingRawValue)) {
@@ -94,9 +99,15 @@ export function calculateProductionValuation(
   }
 
   const finishedStock = roundQuantity(finished.currentStock + productionQuantity)
+  if (!Number.isFinite(finishedStock) || finishedStock <= finished.currentStock) {
+    throw new Error('PRODUCTION_VALUATION_INVALID')
+  }
   const existingFinishedValue = roundMoney(finished.currentStock * finished.purchasePrice)
   const finishedValue = roundMoney(existingFinishedValue + totalProductionCost)
   const finishedPurchasePrice = finishedStock > 0 ? roundUnitCost(finishedValue / finishedStock) : 0
+  if (![totalProductionCost, existingFinishedValue, finishedValue, finishedPurchasePrice].every(Number.isFinite)) {
+    throw new Error('PRODUCTION_VALUATION_INVALID')
+  }
 
   return {
     ingredientChanges,

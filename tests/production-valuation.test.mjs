@@ -79,3 +79,19 @@ test('transfers the change in rounded stock value for fractional production', ()
   assert.equal(second.totalProductionCost, 0.01)
   assert.equal(second.finishedValue, 0.01)
 })
+
+test('rejects empty bills of materials and movements below stock precision', () => {
+  const finished = { currentStock: 0, purchasePrice: 0 }
+  const raw = { inventoryItemId: 'raw', quantityPerUnit: 1, purchasePrice: 10, currentStock: 1 }
+  assert.throws(() => calculateProductionValuation([], 1, finished), /PRODUCTION_VALUATION_INVALID/)
+  assert.throws(() => calculateProductionValuation([raw], 0.0000001, finished), /PRODUCTION_VALUATION_INVALID/)
+  assert.throws(() => calculateProductionValuation([
+    { ...raw, quantityPerUnit: 0.0000001 },
+  ], 1, finished), /PRODUCTION_VALUATION_INVALID/)
+})
+
+test('rejects non-finite derived finished-stock values', () => {
+  assert.throws(() => calculateProductionValuation([
+    { inventoryItemId: 'raw', quantityPerUnit: 1, purchasePrice: 10, currentStock: 2 },
+  ], 1, { currentStock: 1e308, purchasePrice: 1e308 }), /PRODUCTION_VALUATION_INVALID/)
+})
