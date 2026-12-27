@@ -3,6 +3,7 @@ import { db } from '@/lib/db-soft-delete'
 import { requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 import { roundTo2 } from '@/lib/gst-utils'
 import { auditOpeningBalanceJournals, syncOpeningBalanceJournal } from '@/lib/opening-balance-accounting'
+import { planReconciliation } from '@/lib/reconciliation-plan'
 
 // =====================================================================
 // v6.28.3: Comprehensive Database Reconciliation & Remediation API
@@ -316,175 +317,50 @@ async function runAudit(tenantId: string, userId: string, userName: string) {
 // REMEDIATE — transaction-safe fix of all identified discrepancies
 // =====================================================================
 async function runRemediation(tenantId: string, userId: string, userName: string, dryRun: boolean) {
-  // First run the audit to get the list of discrepancies
-  const auditResult = await runAuditInternal(tenantId)
-  const { discrepancies } = auditResult
-
-  if (discrepancies.length === 0) {
-    return NextResponse.json({
-      success: true,
-      message: 'No discrepancies found. Database is already in sync.',
-      fixed: 0,
-    })
-  }
-
+  const { discrepancies } = await runAuditInternal(tenantId)
+  const plan = planReconciliation(discrepancies)
   if (dryRun) {
     return NextResponse.json({
       success: true,
-      message: `DRY RUN: ${discrepancies.length} discrepancies would be fixed. Set dryRun=false to apply.`,
-      wouldFix: discrepancies.length,
-      discrepancies: discrepancies.slice(0, 20), // preview first 20
+      message: `Dry run: ${plan.automatic.length} opening-balance repairs available. ${plan.review.length} findings require source-level review.`,
+      wouldFix: plan.automatic.length,
+      manualReviewRequired: plan.review.length,
+      discrepancies: discrepancies.slice(0, 20),
     })
   }
 
-  // Group discrepancies by table for batch remediation
+  // Document totals and sub-ledger balances can include payments, adjustments,
+  // and posted journals absent from an invoice-only calculation. Never overwrite
+  // them from an incomplete estimate.
   const byTable: Record<string, Discrepancy[]> = {}
-  for (const d of discrepancies) {
-    if (!byTable[d.table]) byTable[d.table] = []
-    byTable[d.table].push(d)
+  for (const finding of plan.automatic) {
+    if (!byTable[finding.table]) byTable[finding.table] = []
+    byTable[finding.table].push(finding)
   }
-
+  const manualReview = plan.review.map(finding => `${finding.table} ${finding.id}: ${finding.field} requires source-level review.`)
   let fixed = 0
   const fixes: string[] = []
 
-  // Fix Sales: recalculate totalAmount, amountPaid, paymentStatus
-  if (byTable.Sale) {
-    for (const d of byTable.Sale) {
-      await db.$transaction(async (tx) => {
-        const sale = await tx.sale.findFirst({ where: { id: d.id, tenantId, isDeleted: false } })
-        if (!sale) return
-        const discountAmount = roundTo2((sale.subtotal || 0) * (sale.discountPercent || 0) / 100)
-        const correctTotal = roundTo2((sale.subtotal || 0) - discountAmount + (sale.gstAmount || 0))
-        const correctAmountPaid = sale.amountReceived || sale.amountPaid || 0
-        const correctStatus = correctAmountPaid >= correctTotal && correctTotal > 0 ? 'RECEIVED' : correctAmountPaid > 0 ? 'PARTIAL' : 'PENDING'
-        await tx.sale.update({
-          where: { id: d.id, tenantId, isDeleted: false },
-          data: {
-            totalAmount: correctTotal,
-            amountPaid: correctAmountPaid,
-            amountReceived: correctAmountPaid,
-            paymentStatus: correctStatus,
-          },
-        })
-        fixed++
-        fixes.push(`Sale ${sale.invoiceNumber}: totalAmount=${correctTotal}, status=${correctStatus}`)
-      })
-    }
-  }
-
-  // Fix Purchases: recalculate totalAmount, paymentStatus
-  if (byTable.Purchase) {
-    for (const d of byTable.Purchase) {
-      await db.$transaction(async (tx) => {
-        const purchase = await tx.purchase.findFirst({ where: { id: d.id, tenantId, isDeleted: false } })
-        if (!purchase) return
-        const correctTotal = roundTo2((purchase.subtotal || 0) + (purchase.gstAmount || 0))
-        const paid = purchase.amountPaid || 0
-        const correctStatus = paid >= correctTotal && correctTotal > 0 ? 'PAID' : paid > 0 ? 'PARTIAL' : 'UNPAID'
-        await tx.purchase.update({
-          where: { id: d.id, tenantId, isDeleted: false },
-          data: { totalAmount: correctTotal, paymentStatus: correctStatus },
-        })
-        fixed++
-        fixes.push(`Purchase ${purchase.invoiceNumber}: totalAmount=${correctTotal}, status=${correctStatus}`)
-      })
-    }
-  }
-
-  // Fix Debtors: recalculate currentBalance from outstanding sales
-  if (byTable.Debtor) {
-    for (const d of byTable.Debtor) {
-      await db.$transaction(async (tx) => {
-        const debtor = await tx.debtor.findFirst({ where: { id: d.id, tenantId, isDeleted: false } })
-        if (!debtor) return
-        const outstandingSales = await tx.sale.findMany({
-          where: { tenantId, partyName: debtor.name, isDeleted: false, paymentStatus: { not: 'RECEIVED' } },
-          select: { totalAmount: true, amountReceived: true, amountPaid: true },
-        })
-        const saleDerived = outstandingSales.reduce((sum, s) => {
-          const due = (s.totalAmount || 0) - (s.amountReceived || s.amountPaid || 0)
-          return sum + (due > 0 ? due : 0)
-        }, 0)
-        const correctBalance = roundTo2(saleDerived + (debtor.openingBalance || 0))
-        await tx.debtor.update({ where: { id: d.id, tenantId, isDeleted: false }, data: { currentBalance: correctBalance } })
-        fixed++
-        fixes.push(`Debtor "${debtor.name}": currentBalance=${correctBalance}`)
-      })
-    }
-  }
-
-  // Fix Creditors: recalculate currentBalance from outstanding purchases
-  if (byTable.Creditor) {
-    for (const d of byTable.Creditor) {
-      await db.$transaction(async (tx) => {
-        const creditor = await tx.creditor.findFirst({ where: { id: d.id, tenantId, isDeleted: false } })
-        if (!creditor) return
-        const outstandingPurchases = await tx.purchase.findMany({
-          where: { tenantId, partyName: creditor.name, isDeleted: false, paymentStatus: { not: 'PAID' } },
-          select: { totalAmount: true, amountPaid: true },
-        })
-        const purchaseDerived = outstandingPurchases.reduce((sum, p) => {
-          const due = (p.totalAmount || 0) - (p.amountPaid || 0)
-          return sum + (due > 0 ? due : 0)
-        }, 0)
-        const correctBalance = roundTo2(purchaseDerived + (creditor.openingBalance || 0))
-        await tx.creditor.update({ where: { id: d.id, tenantId, isDeleted: false }, data: { currentBalance: correctBalance } })
-        fixed++
-        fixes.push(`Creditor "${creditor.name}": currentBalance=${correctBalance}`)
-      })
-    }
-  }
-
-  // Opening balances must also be present in the general ledger control account.
-  // This repair is idempotent: it posts only the difference still missing from
-  // the immutable opening-balance journal history.
   if (byTable.OpeningBalance) {
-    for (const d of byTable.OpeningBalance) {
-      const kind = d.field === 'DEBTOR' ? 'DEBTOR' : d.field === 'CREDITOR' ? 'CREDITOR' : null
-      if (!kind) continue
+    for (const finding of byTable.OpeningBalance) {
+      const kind = finding.field === 'DEBTOR' ? 'DEBTOR' : 'CREDITOR'
       const model = kind === 'DEBTOR' ? 'debtor' : 'creditor'
-      const result = await db.$transaction(async (tx: any) => {
-        const ledger = await tx[model].findFirst({
-          where: { id: d.id, tenantId, isDeleted: false },
-          select: { id: true, name: true, openingBalance: true },
-        })
-        if (!ledger) return null
-        return syncOpeningBalanceJournal(tx, tenantId, userId, kind, ledger.id, ledger.name, ledger.openingBalance, { allowUntrackedInitialization: true })
-      }, { isolationLevel: 'Serializable' })
-      if (result?.changed) {
-        fixed++
-        fixes.push(`${kind} opening balance ${d.id}: GL adjusted by ${result.delta}`)
+      try {
+        const result = await db.$transaction(async (tx: any) => {
+          const ledger = await tx[model].findFirst({
+            where: { id: finding.id, tenantId, isDeleted: false },
+            select: { id: true, name: true, openingBalance: true },
+          })
+          if (!ledger) return null
+          return syncOpeningBalanceJournal(tx, tenantId, userId, kind, ledger.id, ledger.name, ledger.openingBalance, { allowUntrackedInitialization: false })
+        }, { isolationLevel: 'Serializable' })
+        if (result?.changed) {
+          fixed++
+          fixes.push(`${kind} opening balance ${finding.id}: GL adjusted by ${result.delta}`)
+        }
+      } catch {
+        manualReview.push(`${kind} opening balance ${finding.id}: repair could not be completed.`)
       }
-    }
-  }
-
-  // Fix Inventory: recalculate value
-  if (byTable.InventoryItem) {
-    for (const d of byTable.InventoryItem) {
-      await db.$transaction(async (tx) => {
-        const item = await tx.inventoryItem.findFirst({ where: { id: d.id, tenantId, isDeleted: false } })
-        if (!item) return
-        const correctValue = roundTo2((item.currentStock || 0) * (item.purchasePrice || 0))
-        await tx.inventoryItem.update({ where: { id: d.id, tenantId, isDeleted: false }, data: { value: correctValue } })
-        fixed++
-        fixes.push(`Inventory "${item.name}": value=${correctValue}`)
-      })
-    }
-  }
-
-  // Unbalanced posted entries are never auto-balanced with a plug account.
-  // The difference may represent a missing source posting, a wrong account, or
-  // a material accounting error; only source-level investigation can determine
-  // the correct correction. Preserve the immutable ledger and report for review.
-  const manualReview: string[] = []
-  if (byTable.JournalEntry) {
-    for (const d of byTable.JournalEntry) {
-      const je = await db.journalEntry.findFirst({
-        where: { id: d.id, tenantId, isPosted: true },
-        select: { id: true, reference: true },
-      })
-      if (!je) continue
-      manualReview.push(`JournalEntry ${je.reference || je.id}: debit/credit imbalance ${roundTo2(d.difference)} requires source-level review; no ledger line was changed.`)
     }
   }
 
@@ -499,11 +375,11 @@ async function runRemediation(tenantId: string, userId: string, userName: string
 
   return NextResponse.json({
     success: true,
-    message: `Remediation complete. ${fixed} records fixed. ${manualReview.length} journal entries require source-level review and were not auto-adjusted.`,
+    message: `Remediation complete. ${fixed} records fixed. ${manualReview.length} findings require source-level review.`,
     fixed,
-    fixes: fixes.slice(0, 50), // return first 50 fixes
+    fixes: fixes.slice(0, 50),
     manualReviewRequired: manualReview.length,
-    manualReview: manualReview.slice(0, 50)
+    manualReview: manualReview.slice(0, 50),
   })
 }
 
