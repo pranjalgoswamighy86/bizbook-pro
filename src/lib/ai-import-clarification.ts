@@ -262,12 +262,19 @@ export function normalizeFreeTextAnswer(field: ClarificationField, raw: string):
   const label = cleanText(raw, 300)
   if (!label) return null
   const value = label.toLowerCase()
+  const exact = FIELD_CHOICES[field].find(choice =>
+    choice.value.toLowerCase() === value || choice.label.toLowerCase() === value)
+  if (exact) return exact
+  const explicitNegative = field === 'taxTreatment' && /^(?:no tax|without tax|not applicable)$/.test(value)
+    ? 'not_applicable'
+    : field === 'accountingImpact' && /^(?:no ledger|without ledger)$/.test(value)
+      ? 'master_records_only'
+      : null
+  if (explicitNegative) return FIELD_CHOICES[field].find(choice => choice.value === explicitNegative) || null
+  // Preserve ambiguous or negated replies for clarification instead of choosing
+  // a matching keyword that could reverse the user's meaning.
+  if (/\b(?:not|no|never|except|either|or)\b|don['’]t/.test(value)) return { value: 'free_text:' + label, label }
   if (field === 'targetModule') {
-    const exact = FIELD_CHOICES.targetModule.find(choice =>
-      choice.value === value || choice.label.toLowerCase() === value)
-    if (exact) return exact
-    // Do not infer a route from negated or competing choices.
-    if (/\b(?:not|no|except|either|or)\b|don['’]t/.test(value)) return { value: 'free_text:' + label, label }
     const routes: Array<[RegExp, string]> = [
       [/\bsales?\b/, 'sales'],
       [/\bpurchases?\b|\b(?:vendor|supplier)\s+bill\b|\bbuying\b/, 'purchases'],
@@ -293,7 +300,7 @@ export function normalizeFreeTextAnswer(field: ClarificationField, raw: string):
       [/master only|product only|without quantity/, 'product_master_only'],
     ],
     rateMeaning: [
-      [/mrp|maximum retail|tax inclusive/, 'mrp_tax_inclusive'],
+      [/mrp|maximum retail/, 'mrp_tax_inclusive'],
       [/base price|tax exclusive|exclusive/, 'base_price_tax_exclusive'],
       [/selling|sale rate/, 'selling_price'],
       [/purchase|buying|cost price/, 'purchase_price'],
@@ -308,9 +315,10 @@ export function normalizeFreeTextAnswer(field: ClarificationField, raw: string):
       [/register|ledger|accounting|journal/, 'registers_with_ledger'],
     ],
   }
-  const mapped = patterns[field].find(([pattern]) => pattern.test(value))
+  const matches = new Set(patterns[field].filter(([pattern]) => pattern.test(value)).map(([, mapped]) => mapped))
+  const mapped = matches.size === 1 ? Array.from(matches)[0] : null
   return mapped
-    ? FIELD_CHOICES[field].find(choice => choice.value === mapped[1]) || { value: mapped[1], label }
+    ? FIELD_CHOICES[field].find(choice => choice.value === mapped) || { value: mapped, label }
     : { value: 'free_text:' + label, label }
 }
 
