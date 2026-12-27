@@ -19,3 +19,10 @@ test('undeclared conversions and invalid quantities are rejected, never guessed'
   assert.throws(() => convertToBaseUnit(-1, 'BOX', 'PCS', factors), /UOM_INVALID_QUANTITY/)
   assert.throws(() => convertToBaseUnit(1, 'BOX', 'PCS', [{ fromUnit: 'BOX', toUnit: 'PCS', factor: 0 }]), /UOM_CONVERSION_UNDEFINED/)
 })
+
+test('positive quantities cannot silently round to zero or overflow', () => {
+  assert.throws(() => convertToBaseUnit(0.0004, 'PCS', 'PCS', factors), /UOM_QUANTITY_BELOW_PRECISION/)
+  assert.throws(() => convertToBaseUnit(1, 'PCS', 'BOX', [{ fromUnit: 'BOX', toUnit: 'PCS', factor: 1000000 }]), /UOM_QUANTITY_BELOW_PRECISION/)
+  assert.throws(() => convertToBaseUnit(1e308, 'BOX', 'PCS', factors), /UOM_INVALID_QUANTITY/)
+  assert.equal(convertToBaseUnit(0, 'BOX', 'PCS', factors), 0)
+})
