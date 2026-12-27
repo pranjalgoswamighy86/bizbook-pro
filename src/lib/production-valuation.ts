@@ -1,3 +1,5 @@
+import { roundTo2 } from './gst-utils'
+
 export interface ProductionIngredientSnapshot {
   inventoryItemId: string
   quantityPerUnit: number
@@ -20,7 +22,7 @@ export interface ProductionValuation {
   totalProductionCost: number
 }
 
-const roundMoney = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100
+const roundMoney = roundTo2
 const roundQuantity = (value: number): number => Math.round((value + Number.EPSILON) * 1_000_000) / 1_000_000
 const roundUnitCost = (value: number): number => Math.round((value + Number.EPSILON) * 1_000_000) / 1_000_000
 
@@ -73,13 +75,21 @@ export function calculateProductionValuation(
       throw new Error('PRODUCTION_INSUFFICIENT_STOCK')
     }
     const newStock = roundQuantity(item.currentStock - item.required)
-    const lineCost = roundMoney(item.required * item.purchasePrice)
+    const previousRawValue = item.currentStock * item.purchasePrice
+    const remainingRawValue = newStock * item.purchasePrice
+    if (!Number.isFinite(previousRawValue) || !Number.isFinite(remainingRawValue)) {
+      throw new Error('PRODUCTION_VALUATION_INVALID')
+    }
+    // Transfer the change in the rounded stock value. Rounding the consumed
+    // quantity independently can create or lose a paise on fractional stock.
+    const newValue = roundMoney(remainingRawValue)
+    const lineCost = roundMoney(roundMoney(previousRawValue) - newValue)
     totalProductionCost = roundMoney(totalProductionCost + lineCost)
     ingredientChanges.push({
       inventoryItemId,
       requiredQuantity: item.required,
       newStock,
-      newValue: roundMoney(newStock * item.purchasePrice),
+      newValue,
     })
   }
 
