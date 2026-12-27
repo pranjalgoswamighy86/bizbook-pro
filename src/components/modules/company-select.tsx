@@ -3,10 +3,7 @@
 import { useAppStore, type CompanyInfo } from '@/store/app-store'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Building2, Plus, ChevronRight, Loader2, Check, ArrowLeft, FileSpreadsheet, HelpCircle } from 'lucide-react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { Building2, ChevronRight, Check, ArrowLeft, FileSpreadsheet, HelpCircle } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { useToast } from '@/hooks/use-toast'
 import { BackupImportDialog } from '@/components/modules/backup-import-dialog'
@@ -17,12 +14,6 @@ import { authFetch } from '@/lib/auth-fetch'
 export function CompanySelectPage() {
   const { user, companies, tenant, switchCompany, setView } = useAppStore()
   const { toast } = useToast()
-  const [showAddCompany, setShowAddCompany] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [bizName, setBizName] = useState('')
-  const [bizAddress, setBizAddress] = useState('')
-  const [bizPhone, setBizPhone] = useState('')
-  const [bizGst, setBizGst] = useState('')
   const [showBackupImport, setShowBackupImport] = useState(false)
   const [backupCompanyName, setBackupCompanyName] = useState('')
   const [showHelp, setShowHelp] = useState(false) // v4.50: Help modal state
@@ -63,46 +54,6 @@ export function CompanySelectPage() {
     }
   }
 
-  const handleAddCompany = async () => {
-    if (!bizName.trim()) {
-      toast({ title: 'Error', description: 'Business name is required', variant: 'destructive' })
-      return
-    }
-    setLoading(true)
-    try {
-      const res = await authFetch('/api/auth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'add-company',
-          userId: user?.id,
-          businessName: bizName.trim(),
-          businessAddress: bizAddress.trim(),
-          businessPhone: bizPhone.trim(),
-          businessGst: bizGst.trim(),
-        }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        toast({ title: 'Error', description: data.error, variant: 'destructive' })
-        return
-      }
-
-      // Switch to the newly created company
-      switchCompany(data.tenant)
-      // Update the companies list in store
-      useAppStore.getState().setCompanies(data.companies || [])
-
-      setShowAddCompany(false)
-      setBizName(''); setBizAddress(''); setBizPhone(''); setBizGst('')
-      toast({ title: 'Company Added!', description: `${data.tenant.name} has been created and selected.` })
-    } catch {
-      toast({ title: 'Error', description: 'Failed to add company', variant: 'destructive' })
-    } finally {
-      setLoading(false)
-    }
-  }
-
   // Listen for close event from BackupImportDialog
   useEffect(() => {
     const handleClose = () => setShowBackupImport(false)
@@ -131,7 +82,7 @@ export function CompanySelectPage() {
             <img src="/logo.png" alt="BizBook Pro" className="h-16 w-16 rounded-xl shadow-lg object-contain" />
           </div>
           <h1 className="text-2xl font-bold">Your Companies</h1>
-          <p className="text-muted-foreground text-sm mt-1">Welcome back, {user?.name}! Select a company or add a new one.</p>
+          <p className="text-muted-foreground text-sm mt-1">Welcome back, {user?.name}! Select your company.</p>
         </div>
 
         <div className="space-y-3">
@@ -187,14 +138,16 @@ export function CompanySelectPage() {
             </Card>
           ))}
 
-          {/* Add New Company Button */}
-          <Card
-            className="cursor-pointer border-dashed border-2 border-emerald-300 hover:border-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-950 transition-all"
-            onClick={() => setShowAddCompany(true)}
-          >
-            <CardContent className="p-4 flex items-center justify-center gap-2 text-emerald-600">
-              <Plus className="h-5 w-5" />
-              <span className="font-medium text-sm">Add New Company</span>
+          {/* One-identity/one-business rule */}
+          <Card className="border-dashed border-2 border-amber-300 bg-amber-50/40 dark:bg-amber-950/20">
+            <CardContent className="p-4 flex items-start gap-3 text-amber-700 dark:text-amber-300">
+              <Building2 className="h-5 w-5 mt-0.5 flex-shrink-0" />
+              <div className="text-left">
+                <p className="font-medium text-sm">One mobile number or email is linked to one business</p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  To add another business, register it with a different mobile number and email address.
+                </p>
+              </div>
             </CardContent>
           </Card>
         </div>
@@ -219,47 +172,6 @@ export function CompanySelectPage() {
         open={showBackupImport}
         companyName={backupCompanyName}
       />
-
-      {/* Add Company Dialog */}
-      <Dialog open={showAddCompany} onOpenChange={setShowAddCompany}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Plus className="h-5 w-5 text-emerald-600" />
-              Add New Company
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div>
-              <Label>Company Name <span className="text-red-500">*</span></Label>
-              <Input value={bizName} onChange={(e) => setBizName(e.target.value)} placeholder="e.g. My New Business" />
-            </div>
-            <div>
-              <Label>Address</Label>
-              <Input value={bizAddress} onChange={(e) => setBizAddress(e.target.value)} placeholder="Business address" />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label>Phone</Label>
-                <Input value={bizPhone} onChange={(e) => setBizPhone(e.target.value)} placeholder="Phone number" />
-              </div>
-              <div>
-                <Label>GST Number</Label>
-                <Input value={bizGst} onChange={(e) => setBizGst(e.target.value)} placeholder="Optional" />
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              This company will be added to your account. You can switch between companies anytime from the sidebar.
-            </p>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowAddCompany(false)}>Cancel</Button>
-            <Button className="bg-emerald-600 hover:bg-emerald-700" onClick={handleAddCompany} disabled={loading}>
-              {loading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Creating...</> : 'Create Company'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* v4.50: Help modal — accessible from Add Company page */}
       <HelpModal open={showHelp} onClose={() => setShowHelp(false)} initialTab={helpInitialTab} />

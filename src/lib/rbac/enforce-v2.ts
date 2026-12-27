@@ -12,9 +12,11 @@
  *   Tier 5: VIEWER                   — Sub-user (read only)
  *
  * SPECIAL BYPASS (Rule 1.1):
- *   - SUPER_ADMIN bypasses ALL uniqueness checks (mobile can map to infinite tenants)
- *   - SUPER_ADMIN can access ANY tenant's data
- *   - SUPER_ADMIN NEVER needs OTP (per Task 29)
+ *   - SUPER_ADMIN bypasses tenant-data access checks (platform support).
+ *   - SUPER_ADMIN can access ANY tenant's data.
+ *   - SUPER_ADMIN NEVER needs OTP (per Task 29).
+ *   - Identity uniqueness is NOT bypassed: one mobile number or email is
+ *     linked to exactly one business, including for the super administrator.
  *
  * SPECIAL BYPASS (Part 9):
  *   - INFRASTRUCTURE_OWNER_ADMIN accesses deployment logs, GitHub webhooks, backup toggles
