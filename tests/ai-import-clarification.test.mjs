@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   normalizeClarificationQuestions,
+  normalizeFreeTextAnswer,
   requiresImportClarification,
   allowedModulesForAnswers,
   filterImportDataByAnswers,
@@ -124,4 +125,14 @@ test('clarification endpoint only analyzes and cannot post accounting records', 
   assert.doesNotMatch(route, /\$transaction|journalEntry\.(?:create|update|delete)|inventoryItem\.(?:create|update|delete)|sale\.create|purchase\.create/)
   const ui = readFileSync('src/components/modules/ai-import-chat.tsx', 'utf8')
   assert.doesNotMatch(ui, /action['"]?\s*[:,]\s*['"]apply/)
+})
+
+test('free-text invoice routing respects the specified register', () => {
+  assert.equal(normalizeFreeTextAnswer('targetModule', 'purchase invoice').value, 'purchases')
+  assert.equal(normalizeFreeTextAnswer('targetModule', 'sales invoice').value, 'sales')
+  assert.equal(normalizeFreeTextAnswer('targetModule', 'expense invoice').value, 'expenses')
+  assert.equal(normalizeFreeTextAnswer('targetModule', 'supplier bill').value, 'purchases')
+  assert.equal(normalizeFreeTextAnswer('targetModule', 'invoice').value, 'free_text:invoice')
+  assert.equal(normalizeFreeTextAnswer('targetModule', 'sales or purchases').value, 'free_text:sales or purchases')
+  assert.equal(normalizeFreeTextAnswer('targetModule', 'not sales').value, 'free_text:not sales')
 })
