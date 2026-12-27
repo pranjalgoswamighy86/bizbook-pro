@@ -172,7 +172,7 @@ TWOFACTOR_SENDER                = BIZBOK
 
 # Auth
 MASTER_MOBILE_NUMBER            = <SET_IN_RAILWAY_SECRET_MANAGER>
-ADMIN_EMAIL                     = admin@bizbook.pro
+ADMIN_EMAIL                     = pranjalgoswamighy86@gmail.com
 SESSION_SECRET                  = <any random 32+ char string>
 
 # UPI Payments

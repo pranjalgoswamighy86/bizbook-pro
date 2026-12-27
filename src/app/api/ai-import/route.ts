@@ -872,8 +872,14 @@ async function handleSearchQuery(req: NextRequest) {
   try {
     const { provider, result } = await analyzeWithAI(prompt)
     return NextResponse.json({ success: true, provider, summary: result, results: results.slice(0, 10), total: results.length })
-  } catch {
-    return NextResponse.json({ success: true, provider: 'fallback', summary: `Found ${results.length} results for "${query}"`, results: results.slice(0, 10), total: results.length })
+  } catch (error) {
+    console.error('[AI-Import] Local search summarization failed:', error)
+    return NextResponse.json({
+      error: 'Local search summarization is temporarily unavailable. No AI analysis was completed.',
+      code: 'LOCAL_SEARCH_UNAVAILABLE',
+      results: results.slice(0, 10),
+      total: results.length,
+    }, { status: 503 })
   }
 }
 

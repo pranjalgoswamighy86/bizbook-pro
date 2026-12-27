@@ -6,7 +6,7 @@ import { isSystemAdminEmail } from '@/lib/system-admin'
 /**
  * SUPER_ADMIN Account Deletion API
  *
- * Special endpoint for the platform owner (admin@bizbook.pro or
+ * Special endpoint for the platform owner (pranjalgoswamighy86@gmail.com or
  * pranjalgoswamighy86@gmail.com) to permanently delete a user account
  * and all data owned by that user — typically so they can re-register
  * from scratch.

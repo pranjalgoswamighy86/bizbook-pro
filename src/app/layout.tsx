@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
@@ -17,18 +16,6 @@ import { VersionBadge } from "@/components/app/version-badge";
 // v6.28.4: MOBILE PERFORMANCE — `display: "swap"` ensures text is rendered
 // immediately with a fallback font, then swapped to Geist when it loads.
 // This improves LCP (Largest Contentful Paint) by 200-500ms on mobile.
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-  display: "swap",
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-  display: "swap",
-});
-
 export const metadata: Metadata = {
   title: "BizBook Pro — A Product by Tahigo International",
   description: "The simplest billing & inventory software for growing businesses. Clean interface, powerful features, brilliant Accounting.",
@@ -71,7 +58,7 @@ export default function RootLayout({
         <script src="https://checkout.razorpay.com/v1/checkout.js" async />
       </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
+        className="antialiased bg-background text-foreground"
       >
         {/* v6.16: Global Electron menu bridge — mounted before children so
             it's guaranteed to be ready before any menu click can fire. */}

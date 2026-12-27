@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
       // not create separate free wallets.
       if (!subscription) {
         walletSubscriptions = await db.$transaction(async (tx) => {
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
+          await tx.$queryRaw`WITH lock_guard AS MATERIALIZED (SELECT pg_advisory_xact_lock(684219735::bigint)) SELECT 1::int AS locked FROM lock_guard`
           const existing = await tx.subscription.findMany({
             where: walletTenantFilter,
             include: { recharges: { orderBy: { createdAt: 'desc' }, take: 10 } },

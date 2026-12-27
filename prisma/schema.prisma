@@ -16,8 +16,8 @@ model Tenant {
   id          String   @id @default(cuid())
   name        String
   address     String?
-  phone       String?
-  email       String?
+  phone       String?  @unique
+  email       String?  @unique
   gstNumber   String?
   panNumber   String?
   currency    String   @default("INR")
@@ -84,6 +84,7 @@ model Tenant {
 model User {
   id        String   @id @default(cuid())
   email     String   @unique
+  phone     String?  @unique
   name      String
   password  String
   role      String   @default("DATA_ENTRY")
