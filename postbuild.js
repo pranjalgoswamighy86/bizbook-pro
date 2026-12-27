@@ -269,6 +269,20 @@ if (fs.existsSync(prismaClientDir)) {
 // ------------------------------------------------------------
 console.log("[POSTBUILD] Creating @prisma/client-<hash> symlinks...");
 const prismaAtClientDir = path.join(nmDest, "@prisma");
+function createPrismaClientAlias(targetPath, linkPath) {
+  // Windows sandboxes can deny symlink and junction creation. A sibling copy
+  // resolves the same runtime dependencies without requiring elevated rights.
+  if (process.platform === "win32") {
+    fs.cpSync(targetPath, linkPath, { recursive: true });
+    return;
+  }
+  try {
+    fs.symlinkSync("client", linkPath, "dir");
+  } catch (error) {
+    if (!["EPERM", "EACCES", "ENOTSUP"].includes(error.code)) throw error;
+    fs.cpSync(targetPath, linkPath, { recursive: true });
+  }
+}
 if (fs.existsSync(prismaAtClientDir)) {
   const entries = fs.readdirSync(prismaAtClientDir);
   for (const entry of entries) {
@@ -299,8 +313,8 @@ if (fs.existsSync(prismaAtClientDir)) {
       const linkPath = path.join(prismaAtClientDir, linkName);
       const targetPath = path.join(prismaAtClientDir, "client");
       if (!fs.existsSync(linkPath) && fs.existsSync(targetPath)) {
-        fs.symlinkSync("client", linkPath, "dir");
-        console.log(`[POSTBUILD] ✅ Created symlink: @prisma/${linkName} → @prisma/client`);
+        createPrismaClientAlias(targetPath, linkPath);
+        console.log(`[POSTBUILD] ✅ Created client alias: @prisma/${linkName}`);
       }
     }
     if (foundHashes.size === 0) {
@@ -308,8 +322,8 @@ if (fs.existsSync(prismaAtClientDir)) {
       const knownHash = "2c3a283f134fdcb6";
       const linkPath = path.join(prismaAtClientDir, `client-${knownHash}`);
       if (!fs.existsSync(linkPath)) {
-        fs.symlinkSync("client", linkPath, "dir");
-        console.log(`[POSTBUILD] ✅ Created fallback symlink: @prisma/client-${knownHash} → @prisma/client`);
+        createPrismaClientAlias(path.join(prismaAtClientDir, "client"), linkPath);
+        console.log(`[POSTBUILD] ✅ Created fallback client alias: @prisma/client-${knownHash}`);
       }
     }
   }
