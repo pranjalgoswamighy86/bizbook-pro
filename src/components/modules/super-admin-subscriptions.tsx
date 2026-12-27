@@ -3,7 +3,7 @@
 /**
  * SuperAdminSubscriptionPanel — Rule 1.4 UI
  * ------------------------------------------
- * Allows Super Admin (admin@bizbook.pro) and Infrastructure Owner
+ * Allows Super Admin (pranjalgoswamighy86@gmail.com) and Infrastructure Owner
  * (pranjalgoswamighy86@gmail.com) to:
  *
  *   1. View ALL tenants' subscription status in a table

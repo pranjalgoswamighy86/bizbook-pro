@@ -109,7 +109,22 @@ try {
   process.exit(1);
 }
 
-// Step 2: Push Prisma schema to PostgreSQL (creates tables if missing)
+// Step 2: Normalize identities, migrate the super-admin account, and remove the
+// explicitly identified test tenant before unique indexes are created.
+console.log('→ Migrating tenant identities...');
+try {
+  execSync('node scripts/migrate-tenant-identities.js', {
+    stdio: 'inherit',
+    env: process.env,
+    cwd: '/app',
+  });
+  console.log('✓ Tenant identity migration complete');
+} catch (e) {
+  console.error('[FATAL] Tenant identity migration failed; refusing startup:', e.message);
+  process.exit(1);
+}
+
+// Step 3: Push Prisma schema to PostgreSQL (creates tables if missing)
 // Never auto-accept destructive schema changes during an application restart.
 // If Prisma detects a destructive diff, it must be reviewed and migrated separately.
 console.log('→ Syncing database schema to PostgreSQL (safe mode)...');
@@ -124,7 +139,7 @@ try {
   process.exit(1);
 }
 
-// Step 3: Seed admin user (idempotent — only creates if empty)
+// Step 4: Seed admin user (idempotent — only creates if empty)
 console.log('→ Checking for admin user...');
 try {
   const { PrismaClient } = require('@prisma/client');

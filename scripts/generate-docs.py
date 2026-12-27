@@ -217,7 +217,7 @@ def generate_blueprint():
         ("Manager (Junior Admin)", "Day-to-day operations, can edit/correct entries, cannot manage subscriptions"),
         ("Data Entry Operator", "Creates sales/purchases/expenses, cannot edit or delete records"),
         ("View Only User", "Read-only access for auditors or partners"),
-        ("Super Admin", "Platform owner (admin@bizbook.pro) — manages all tenants, payment proofs, support tickets"),
+        ("Super Admin", "Platform owner (pranjalgoswamighy86@gmail.com) — manages all tenants, payment proofs, support tickets"),
     ]
     for role, desc in personas:
         p = doc.add_paragraph()
@@ -871,7 +871,7 @@ def generate_chat_log():
         
         ("Role-Based Access Control (5-tier)",
          "User requested 5-level RBAC with Super Admin. Implemented: SUPER_ADMIN "
-         "(admin@bizbook.pro / pranjalgoswamighy86@gmail.com), MAIN_ADMIN, JUNIOR_ADMIN, "
+         "(pranjalgoswamighy86@gmail.com), MAIN_ADMIN, JUNIOR_ADMIN, "
          "DATA_ENTRY, VIEW_ONLY. Created src/lib/rbac/enforce-v2.ts with email-based "
          "Super Admin detection. Super Admin bypasses ALL tenant checks."),
         

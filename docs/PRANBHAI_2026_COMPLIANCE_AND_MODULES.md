@@ -38,6 +38,7 @@ This guide describes verified implementation boundaries, not a promise that ever
 ## Notifications, help and user feedback
 
 - A tenant-scoped, membership-checked, idempotent notification service exists. It is not yet connected to all verified product-improvement events; do not claim affected users were notified unless delivery records confirm it.
+- A business identity uses one canonical lowercase email and one 10-digit Indian mobile number. A contact change in Business Details updates the tenant and its owner login together; duplicate identities must be rejected rather than silently shared by separate businesses.
 - Help-chat routes exist, but no actual stored user chat logs were available in the audit. Never fabricate user complaints, friction patterns or resolutions.
 - If PranBhai cannot answer from the local knowledge base, it must state the limitation and route the user to human support rather than inventing product behavior.
 

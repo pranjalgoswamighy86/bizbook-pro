@@ -3,6 +3,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db-soft-delete'
 // ---- SECURITY PATCH v2 imports ----
 import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
+import {
+  DUPLICATE_EMAIL_ERROR,
+  DUPLICATE_MOBILE_ERROR,
+  normalizeEmail,
+  normalizeIndianPhone,
+  SUPER_ADMIN_EMAIL,
+} from '@/lib/tenant-identity'
 // -----------------------------------
 // NOTE: `fs` and `path` imports REMOVED — we no longer leak filesystem paths.
 
@@ -45,6 +52,9 @@ export async function POST(req: NextRequest) {
       // ------------------------------------------------
 
       const { id, data } = body
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return NextResponse.json({ error: 'Business details are required.' }, { status: 400 })
+      }
       // Ensure the ID being updated matches the authenticated tenant
       if (id !== access.tenantId) {
         return NextResponse.json({ error: 'Cannot update another business' }, { status: 403 })
@@ -57,6 +67,25 @@ export async function POST(req: NextRequest) {
       const cleanData: Record<string, unknown> = {}
       for (const field of allowedFields) {
         if (field in data) cleanData[field] = data[field]
+      }
+      if ('email' in cleanData && typeof cleanData.email !== 'string') {
+        return NextResponse.json({ error: 'A business email address is required.' }, { status: 422 })
+      }
+      if ('phone' in cleanData && typeof cleanData.phone !== 'string') {
+        return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 422 })
+      }
+      if (typeof cleanData.email === 'string') {
+        cleanData.email = normalizeEmail(cleanData.email)
+        if (!cleanData.email) {
+          return NextResponse.json({ error: 'A business email address is required.' }, { status: 422 })
+        }
+      }
+      if (typeof cleanData.phone === 'string') {
+        const normalizedPhone = normalizeIndianPhone(cleanData.phone)
+        if (normalizedPhone.length !== 10) {
+          return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 422 })
+        }
+        cleanData.phone = normalizedPhone
       }
 
       if ('aatoAmount' in data) {
@@ -77,7 +106,71 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Tenant not found or has been deleted' }, { status: 404 })
       }
 
-      const updated = await db.tenant.update({ where: { id }, data: cleanData as any })
+      const ownerLink = await db.userTenant.findFirst({
+        where: { tenantId: id, isOwner: true },
+        include: { user: true },
+        orderBy: { createdAt: 'asc' },
+      })
+      const owner = ownerLink?.user ?? await db.user.findUnique({ where: { id: access.userId } })
+      if (owner?.role === 'SUPER_ADMIN' && cleanData.email !== undefined && cleanData.email !== SUPER_ADMIN_EMAIL) {
+        return NextResponse.json({ error: 'The primary administrator email cannot be changed here.' }, { status: 422 })
+      }
+
+      if (typeof cleanData.email === 'string') {
+        const [duplicateTenant, duplicateUser] = await Promise.all([
+          db.tenant.findFirst({ where: { id: { not: id }, email: cleanData.email } }),
+          db.user.findFirst({
+            where: { email: cleanData.email, ...(owner ? { id: { not: owner.id } } : {}) },
+          }),
+        ])
+        if (duplicateTenant || duplicateUser) {
+          return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 409 })
+        }
+      }
+      if (typeof cleanData.phone === 'string') {
+        const [duplicateTenant, duplicateUser] = await Promise.all([
+          db.tenant.findFirst({ where: { id: { not: id }, phone: cleanData.phone } }),
+          db.user.findFirst({
+            where: { phone: cleanData.phone, ...(owner ? { id: { not: owner.id } } : {}) },
+          }),
+        ])
+        if (duplicateTenant || duplicateUser) {
+          return NextResponse.json({ error: DUPLICATE_MOBILE_ERROR }, { status: 409 })
+        }
+      }
+
+      const updated = await db.$transaction(async (tx) => {
+        await tx.$queryRaw`WITH lock_guard AS MATERIALIZED (SELECT pg_advisory_xact_lock(684219735::bigint)) SELECT 1::int AS locked FROM lock_guard`
+        if (typeof cleanData.email === 'string') {
+          const emailCollision = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT "id" FROM "Tenant" WHERE LOWER("email") = LOWER(${cleanData.email}) AND "id" <> ${id}
+            UNION ALL
+            SELECT "id" FROM "User" WHERE LOWER("email") = LOWER(${cleanData.email}) AND "id" <> ${owner?.id ?? ''}
+            LIMIT 1
+          `
+          if (emailCollision.length) throw new Error('TENANT_IDENTITY_DUPLICATE_EMAIL')
+        }
+        if (typeof cleanData.phone === 'string') {
+          const phoneCollision = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT "id" FROM "Tenant" WHERE "phone" = ${cleanData.phone} AND "id" <> ${id}
+            UNION ALL
+            SELECT "id" FROM "User" WHERE "phone" = ${cleanData.phone} AND "id" <> ${owner?.id ?? ''}
+            LIMIT 1
+          `
+          if (phoneCollision.length) throw new Error('TENANT_IDENTITY_DUPLICATE_PHONE')
+        }
+        const result = await tx.tenant.update({ where: { id }, data: cleanData as any })
+        if (owner && (typeof cleanData.email === 'string' || typeof cleanData.phone === 'string')) {
+          await tx.user.update({
+            where: { id: owner.id },
+            data: {
+              ...(typeof cleanData.email === 'string' ? { email: cleanData.email } : {}),
+              ...(typeof cleanData.phone === 'string' ? { phone: cleanData.phone } : {}),
+            },
+          })
+        }
+        return result
+      })
 
       await writeAuditLog({
         tenantId: access.tenantId,
@@ -197,6 +290,20 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error) {
+    if (error instanceof Error && error.message === 'TENANT_IDENTITY_DUPLICATE_EMAIL') {
+      return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 409 })
+    }
+    if (error instanceof Error && error.message === 'TENANT_IDENTITY_DUPLICATE_PHONE') {
+      return NextResponse.json({ error: DUPLICATE_MOBILE_ERROR }, { status: 409 })
+    }
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+      const target = 'meta' in error && error.meta && typeof error.meta === 'object' && 'target' in error.meta
+        ? String(error.meta.target)
+        : ''
+      return NextResponse.json({
+        error: target.includes('phone') ? DUPLICATE_MOBILE_ERROR : DUPLICATE_EMAIL_ERROR,
+      }, { status: 409 })
+    }
     console.error('Tenants error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }

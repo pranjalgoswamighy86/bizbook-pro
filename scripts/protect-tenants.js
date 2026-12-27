@@ -85,6 +85,7 @@ async function main() {
     const allTenants = await prisma.$queryRaw`
       SELECT id, name, email, plan, "isDeleted", "createdAt"
       FROM "Tenant"
+      WHERE id <> 'cmqo65a7w0008pl01awxi050c'
       ORDER BY "createdAt" ASC
     `;
 

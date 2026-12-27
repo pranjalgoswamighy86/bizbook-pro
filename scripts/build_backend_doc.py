@@ -220,7 +220,7 @@ add_heading("2.3 Multi-Tenancy Model", level=2)
 add_para("Every database table carries a tenantId column. All API routes enforce tenant isolation via requireAuthAndTenant() or requireAuthAndRole() middleware — the access.tenantId is sourced from the authenticated JWT, never from the request body. A tenant protection safeguard runs on every startup, querying all registered tenants and asserting they are all marked ACTIVE (none soft-deleted).")
 add_para("As of 2026-07-08, 11 active tenants are registered:")
 add_code_block(
-    "admin@bizbook.pro (BizBook Pro, free)\n"
+    "pranjalgoswamighy86@gmail.com (BizBook Pro, free)\n"
     "GOSWAMIPRANJALGHY86@GMAIL.COM (TEST, free)\n"
     "bakersmartghy@gmail.com (BAKERS MART, free)\n"
     "kdhomesghy@gmail.com (Test, free)\n"
@@ -351,7 +351,7 @@ add_table(
     [
         ["DATABASE_URL", "PostgreSQL connection string", "postgresql://postgres:***@postgres.railway.internal:5432/railway"],
         ["SESSION_SECRET", "JWT session signing secret", "Generate with: openssl rand -hex 32"],
-        ["ADMIN_EMAIL", "Initial super-admin email", "admin@bizbook.pro"],
+        ["ADMIN_EMAIL", "Initial super-admin email", "pranjalgoswamighy86@gmail.com"],
         ["RAZORPAY_KEY_ID", "Razorpay payment gateway key ID", "rzp_live_*** or rzp_test_***"],
         ["RAZORPAY_KEY_SECRET", "Razorpay payment gateway secret", "(rotate — was in old git history)"],
         ["BREVO_API_KEY", "Brevo (Sendinblue) email API key", "xkeysib-*** (rotate — was in old git history)"],
@@ -954,7 +954,7 @@ add_table(
         ["RAZORPAY_KEY_SECRET", "Possibly exposed in early commits", "Verify with git log -p | grep razorpay; rotate regardless", "HIGH"],
         ["SESSION_SECRET", "Unknown exposure", "Rotate: generate new with openssl rand -hex 32; update Railway; redeploy (logs out all users)", "MEDIUM"],
         ["SMTP_PASS (Gmail App Password)", "Not exposed", "Rotate if Gmail account compromised", "LOW"],
-        ["ADMIN_EMAIL password", "Test password '789456' was mentioned in chat (v1.x)", "CHANGE IMMEDIATELY — login to admin@bizbook.pro with old password, change in Settings", "CRITICAL"],
+        ["ADMIN_EMAIL password", "Test password '789456' was mentioned in chat (v1.x)", "CHANGE IMMEDIATELY — login to pranjalgoswamighy86@gmail.com with old password, change in Settings", "CRITICAL"],
     ],
     col_widths=[4, 4, 6, 2]
 )

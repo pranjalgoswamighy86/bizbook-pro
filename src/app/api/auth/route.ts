@@ -4,7 +4,6 @@ import { db } from '@/lib/db-soft-delete'
 import { sendOtpEmail, isEmailConfigured } from '@/lib/email'
 // v4.43: SMS/2Factor imports removed — email-only OTP per user requirement
 import { dispatchOtp } from '@/lib/otp/dispatcher'
-import { isMasterMobile } from '@/lib/master-mobile' // v4.124: Master mobile bypass
 import { checkRateLimit, RATE_LIMITS, otpRateLimitKey, loginRateLimitKey, passwordResetRateLimitKey } from '@/lib/rate-limit'
 // v6.22.0: PostgreSQL-backed rate limiter for login (re-enabled with Prisma client fix)
 // v6.21.2 EMERGENCY ROLLBACK is now reverted — the root cause was fixed by adding
@@ -24,6 +23,13 @@ import {
 import { requireAuth, requireAuthAndRole, writeAuditLog } from '@/lib/api-helpers'
 import { createFreeTierGrant } from '@/lib/free-tier-policy'
 import { normalizeRegistrationEmail } from '@/lib/registration-policy'
+import {
+  DUPLICATE_EMAIL_ERROR,
+  DUPLICATE_MOBILE_ERROR,
+  normalizeEmail,
+  normalizeIndianPhone,
+  resolvePasswordResetEmail,
+} from '@/lib/tenant-identity'
 // -----------------------------------
 
 // =====================================================================
@@ -69,34 +75,15 @@ function serializeTenant(t: any) {
  * Normalize phone number for consistent comparison.
  * Strips all non-digit characters and tries to produce a canonical form.
  */
-function normalizePhone(phone: string): string {
-  return phone.replace(/[^0-9]/g, '')
-}
-
 /**
  * Check if a phone number is already registered under any tenant.
  * Returns the tenant if found, null otherwise.
  * Handles format variations: 9876543210, 09876543210, 919876543210, etc.
  */
 async function findTenantByPhone(phone: string) {
-  const clean = normalizePhone(phone)
-  if (!clean || clean.length < 10) return null
-
-  const phoneVariants = [
-    clean,
-    `0${clean}`,
-    clean.replace(/^0/, ''),
-    `91${clean.replace(/^0/, '')}`,
-    clean.replace(/^91/, ''),
-    `0${clean.replace(/^91/, '')}`,
-  ]
-  const uniqueVariants = [...new Set(phoneVariants.filter(v => v.length >= 10))]
-
-  for (const variant of uniqueVariants) {
-    const tenant = await db.tenant.findFirst({ where: { phone: variant, isDeleted: false } })
-    if (tenant) return tenant
-  }
-  return null
+  const canonical = normalizeIndianPhone(phone)
+  if (canonical.length !== 10) return null
+  return db.tenant.findFirst({ where: { phone: canonical } })
 }
 
 /** Helper: build the standard login response and set session cookie.
@@ -121,7 +108,8 @@ export async function POST(req: NextRequest) {
 
     // Canonicalize registration identities before rate limits, OTP storage, and account lookup.
     if ((action === 'register-send-otp' || action === 'register-verify') && typeof body.email === 'string') {
-      body.email = normalizeRegistrationEmail(body.email)
+      body.email = normalizeEmail(normalizeRegistrationEmail(body.email))
+      body.businessPhone = normalizeIndianPhone(body.businessPhone)
     }
 
     // ============================================================
@@ -143,32 +131,33 @@ export async function POST(req: NextRequest) {
           error: 'All fields are required: Name, Email, Password, Business Name, and Phone Number.',
         }, { status: 400 })
       }
+      if (businessPhone.length !== 10) {
+        return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 400 })
+      }
 
       if (password.length < 6) {
         return NextResponse.json({ error: 'Password must be at least 6 characters.' }, { status: 400 })
       }
 
-      const existingUser = await db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, isDeleted: false } })
-      if (existingUser) {
+      const existingUser = await db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } })
+      const existingTenantEmail = await db.tenant.findFirst({ where: { email } })
+      if (existingUser || existingTenantEmail) {
         // v4.10: Spec Section 10 Rule 2.1 — must return 409 Conflict
         return NextResponse.json({
-          error: 'This account credentials already exist. Registration blocked.',
+          error: DUPLICATE_EMAIL_ERROR,
           field: 'email',
           code: 'DUPLICATE_REGISTRATION',
         }, { status: 409 })
       }
 
-      // Only the explicitly configured shared business phone may be reused
-      // across tenants; all other business phone numbers remain unique.
-      if (!isMasterMobile(businessPhone)) {
-        const existingPhoneTenant = await findTenantByPhone(businessPhone)
-        if (existingPhoneTenant) {
-          return NextResponse.json({
-            error: 'This account credentials already exist. Registration blocked.',
-            field: 'phone',
-            code: 'DUPLICATE_REGISTRATION',
-          }, { status: 409 })
-        }
+      const existingPhoneTenant = await findTenantByPhone(businessPhone)
+      const existingPhoneUser = await db.user.findFirst({ where: { phone: businessPhone } })
+      if (existingPhoneTenant || existingPhoneUser) {
+        return NextResponse.json({
+          error: DUPLICATE_MOBILE_ERROR,
+          field: 'phone',
+          code: 'DUPLICATE_REGISTRATION',
+        }, { status: 409 })
       }
 
       const otp = String(crypto.randomInt(100000, 1000000)) // v6.30.3: CSPRNG (was Math.random — not cryptographically secure)
@@ -274,25 +263,28 @@ export async function POST(req: NextRequest) {
       if (!otp) {
         return NextResponse.json({ error: 'OTP is required to complete registration.' }, { status: 400 })
       }
+      if (!name || !email || !password || !businessName || !businessPhone || businessPhone.length !== 10) {
+        return NextResponse.json({ error: 'Provide valid account details and a 10-digit mobile number.' }, { status: 400 })
+      }
 
-      const existingUser = await db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, isDeleted: false } })
-      if (existingUser) {
+      const existingUser = await db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } })
+      const existingTenantEmail = await db.tenant.findFirst({ where: { email } })
+      if (existingUser || existingTenantEmail) {
         // v4.10: Spec Section 10 Rule 2.1 — 409 Conflict
         return NextResponse.json({
-          error: 'This account credentials already exist. Registration blocked.',
+          error: DUPLICATE_EMAIL_ERROR,
           code: 'DUPLICATE_REGISTRATION',
         }, { status: 409 })
       }
 
-      // Apply the same explicitly configured shared-phone uniqueness exception.
-      if (!isMasterMobile(businessPhone)) {
-        const existingPhoneTenant = await findTenantByPhone(businessPhone)
-        if (existingPhoneTenant) {
-          return NextResponse.json({
-            error: 'This account credentials already exist. Registration blocked.',
-            code: 'DUPLICATE_REGISTRATION',
-          }, { status: 409 })
-        }
+      const existingPhoneTenant = await findTenantByPhone(businessPhone)
+      const existingPhoneUser = await db.user.findFirst({ where: { phone: businessPhone } })
+      if (existingPhoneTenant || existingPhoneUser) {
+        return NextResponse.json({
+          error: DUPLICATE_MOBILE_ERROR,
+          field: 'phone',
+          code: 'DUPLICATE_REGISTRATION',
+        }, { status: 409 })
       }
 
       const otpRecord = await db.passwordReset.findFirst({
@@ -310,11 +302,17 @@ export async function POST(req: NextRequest) {
       // Every registration uses the same transaction-scoped advisory lock, so
       // simultaneous signups receive distinct, deterministic registration numbers.
       const { tenant, user } = await db.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(684219735::bigint)`
+        await tx.$queryRaw`WITH lock_guard AS MATERIALIZED (SELECT pg_advisory_xact_lock(684219735::bigint)) SELECT 1::int AS locked FROM lock_guard`
 
         // Recheck under the registration lock to prevent concurrent case-variant duplicates.
-        const existingEmail = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE LOWER("email") = LOWER(${email}) AND "isDeleted" = false LIMIT 1`
+        const existingEmail = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE LOWER("email") = LOWER(${email}) LIMIT 1`
         if (existingEmail.length > 0) throw new Error('REGISTRATION_DUPLICATE_EMAIL')
+        const existingTenantEmail = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Tenant" WHERE LOWER("email") = LOWER(${email}) LIMIT 1`
+        if (existingTenantEmail.length > 0) throw new Error('REGISTRATION_DUPLICATE_EMAIL')
+        const existingPhone = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "Tenant" WHERE "phone" = ${businessPhone} LIMIT 1`
+        if (existingPhone.length > 0) throw new Error('REGISTRATION_DUPLICATE_PHONE')
+        const existingUserPhone = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "User" WHERE "phone" = ${businessPhone} LIMIT 1`
+        if (existingUserPhone.length > 0) throw new Error('REGISTRATION_DUPLICATE_PHONE')
 
         // Consume OTP in the same transaction as account creation; failures roll it back.
         const consumedOtp = await tx.passwordReset.updateMany({
@@ -341,6 +339,7 @@ export async function POST(req: NextRequest) {
           data: {
             name,
             email,
+            phone: businessPhone,
             password: passwordHash,        // ← hashed
             role: 'MAIN_ADMIN',
             tenantId: tenant.id,
@@ -845,62 +844,21 @@ export async function POST(req: NextRequest) {
       // ------------------------------------------
 
       const { businessName, businessAddress, businessPhone, businessGst } = body
+      const canonicalPhone = normalizeIndianPhone(businessPhone)
 
       if (!businessName) {
         return NextResponse.json({ error: 'Business Name is required.' }, { status: 400 })
       }
-
-      const tenant = await db.tenant.create({
-        data: {
-          name: businessName,
-          address: businessAddress || '',
-          phone: businessPhone || '',
-          gstNumber: businessGst || '',
-          email: auth.email,
-          plan: 'free',
-        },
-      })
-
-      await db.userTenant.create({
-        data: {
-          userId: auth.userId,
-          tenantId: tenant.id,
-          role: 'MAIN_ADMIN',
-          isOwner: true,
-        },
-      })
-
-      await db.user.update({
-        where: { id: auth.userId },
-        data: { tenantId: tenant.id },
-      })
-
-      await writeAuditLog({
-        tenantId: tenant.id,
-        userId: auth.userId,
-        userName: auth.user.name,
-        action: 'CREATE',
-        entityType: 'Tenant',
-        entityId: tenant.id,
-        entityName: tenant.name,
-        changes: { name: tenant.name, phone: tenant.phone, gstNumber: tenant.gstNumber },
-      })
-
-      console.log(`[ADD-COMPANY] New company "${tenant.name}" added for user ${auth.email}`)
-
-      const companies = await db.userTenant.findMany({
-        where: { userId: auth.userId },
-        include: { tenant: { select: { id: true, name: true, address: true, phone: true, email: true, gstNumber: true, panNumber: true, upiId: true, plan: true, currency: true, logoUrl: true, invoiceTemplate: true, invoiceColor: true, showLogoInInvoice: true, showSignatureInInvoice: true, showQrCode: true, invoiceFooterText: true } } },
-        orderBy: { createdAt: 'asc' },
-      })
-
-      return NextResponse.json({
-        success: true,
-        // v6.27.2: include invoice customization fields so the frontend
-        // store does not lose them when the user adds a new company.
-        tenant: serializeTenant(tenant),
-        companies: companies.map(c => ({ tenantId: c.tenantId, name: c.tenant.name, role: c.role, isOwner: c.isOwner, tenant: c.tenant })),
-      })
+      if (canonicalPhone.length !== 10) {
+        return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 400 })
+      }
+      const existingTenant = await findTenantByPhone(canonicalPhone)
+      if (existingTenant) {
+        return NextResponse.json({ error: DUPLICATE_MOBILE_ERROR }, { status: 409 })
+      }
+      // A user email is already linked to its existing tenant; additional
+      // tenants for that identity violate the one-email/one-tenant invariant.
+      return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 409 })
     }
 
     // ============================================================
@@ -1322,7 +1280,8 @@ export async function POST(req: NextRequest) {
     // Send OTP for password reset
     // ============================================================
     if (action === 'send-otp') {
-      const { identifier } = body
+      const rawIdentifier = typeof body.identifier === 'string' ? body.identifier.trim() : ''
+      const identifier = resolvePasswordResetEmail(rawIdentifier) || rawIdentifier
 
       const rlKey = passwordResetRateLimitKey(identifier || '')
       const rl = checkRateLimit(rlKey, RATE_LIMITS.PASSWORD_RESET)
@@ -1452,7 +1411,8 @@ export async function POST(req: NextRequest) {
     // Reset password — verify OTP, hash new password, invalidate all sessions
     // ============================================================
     if (action === 'reset-password') {
-      const { email, otp, newPassword } = body
+      const email = resolvePasswordResetEmail(body.email)
+      const { otp, newPassword } = body
 
       const rlKey = passwordResetRateLimitKey(`reset:${email || ''}`)
       const rl = checkRateLimit(rlKey, RATE_LIMITS.OTP)
@@ -1550,10 +1510,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })
   } catch (error) {
     if (error instanceof Error && error.message === 'REGISTRATION_DUPLICATE_EMAIL') {
-      return NextResponse.json({ error: 'This account credentials already exist. Registration blocked.', field: 'email', code: 'DUPLICATE_REGISTRATION' }, { status: 409 })
+      return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR, field: 'email', code: 'DUPLICATE_REGISTRATION' }, { status: 409 })
+    }
+    if (error instanceof Error && error.message === 'REGISTRATION_DUPLICATE_PHONE') {
+      return NextResponse.json({ error: DUPLICATE_MOBILE_ERROR, field: 'phone', code: 'DUPLICATE_REGISTRATION' }, { status: 409 })
     }
     if (error instanceof Error && error.message === 'REGISTRATION_OTP_INVALID') {
       return NextResponse.json({ error: 'Invalid or expired OTP. Please request a new one.' }, { status: 400 })
+    }
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+      const target = 'meta' in error && error.meta && typeof error.meta === 'object' && 'target' in error.meta
+        ? String(error.meta.target)
+        : ''
+      return NextResponse.json({
+        error: target.includes('phone') ? DUPLICATE_MOBILE_ERROR : DUPLICATE_EMAIL_ERROR,
+        code: 'DUPLICATE_REGISTRATION',
+      }, { status: 409 })
     }
     console.error('Auth error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

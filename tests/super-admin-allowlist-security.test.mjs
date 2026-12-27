@@ -9,7 +9,7 @@ const subscriptionRoute = readFileSync('src/app/api/subscription/route.ts', 'utf
 test('shared system-admin allowlist parses ADMIN_BYPASS_EMAILS lists', () => {
   assert.ok(helper.includes('process.env.ADMIN_BYPASS_EMAILS'))
   assert.ok(helper.includes('.split(/[ ,;\\s]+/)') || helper.includes('.split(/[,;\\s]+/)'))
-  assert.ok(helper.includes('.toLowerCase().trim()'))
+  assert.ok(helper.includes('.map(normalizeEmail)'))
 })
 
 test('legacy individual admin variables remain supported', () => {

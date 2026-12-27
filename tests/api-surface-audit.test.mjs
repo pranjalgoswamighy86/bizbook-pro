@@ -57,7 +57,7 @@ test('every state-changing or data-returning route has an auth gate or a documen
 test('raw SQL is only tagged-template (parameterised); no *Unsafe raw API is used anywhere', () => {
   assert.equal(audit.routes.reduce((n, r) => n + r.unsafeRaw, 0), 0)
   const rawFiles = audit.routes.filter((r) => r.rawSql.length).map((r) => r.file).sort()
-  assert.deepEqual(rawFiles, ['src/app/api/auth/route.ts', 'src/app/api/subscription/route.ts'])
+  assert.deepEqual(rawFiles, ['src/app/api/auth/route.ts', 'src/app/api/subscription/route.ts', 'src/app/api/tenants/route.ts'])
   for (const f of rawFiles) {
     const src = readFileSync(f, 'utf8')
     for (const m of src.matchAll(/\$queryRaw[^`\n]*\(/g)) assert.fail(`${f}: $queryRaw must be a tagged template, found call syntax`)
