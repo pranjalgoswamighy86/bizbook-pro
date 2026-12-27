@@ -300,7 +300,15 @@ export function BackupPage() {
         a.download = `${tenant.name.replace(/[^a-zA-Z0-9]/g, '_')}_backup_${new Date().toISOString().slice(0, 10)}.json`
         a.click()
         URL.revokeObjectURL(url)
-        toast({ title: 'Downloaded', description: 'Backup file saved' })
+        if (Array.isArray(data.tableErrors) && data.tableErrors.length > 0) {
+          toast({
+            title: 'Incomplete backup',
+            description: `Exported with issues in ${data.tableErrors.length} table(s). Check tableErrors in the file before restoring.`,
+            variant: 'destructive',
+          })
+        } else {
+          toast({ title: 'Downloaded', description: 'Backup file saved' })
+        }
       }
     } catch {
       toast({ title: 'Error', description: 'Download failed', variant: 'destructive' })

@@ -1,4 +1,5 @@
 import { rawDb } from '@/lib/db-soft-delete'
+import { splitBackupRows } from './backup-row-limit'
 
 type BackupTable = {
   model: string
@@ -103,11 +104,16 @@ export async function buildBackupRecords(tenantId: string | null, take = 100000)
       const where = tenantId
         ? table.tenantWhere?.(tenantId, userIds) ?? {}
         : undefined
-      const rows = await (rawDb as any)[table.model].findMany({
+      const fetchedRows = await (rawDb as any)[table.model].findMany({
         ...(where ? { where } : {}),
-        take,
+        take: take + 1,
       })
+      const result = splitBackupRows(fetchedRows, take)
+      const rows = result.rows
       data[table.label] = sanitizeBackupRows(table.model, rows)
+      if (result.truncated) {
+        tableErrors.push({ table: table.label, error: 'Export exceeded the row limit and is incomplete.' })
+      }
     } catch {
       data[table.label] = []
       tableErrors.push({
