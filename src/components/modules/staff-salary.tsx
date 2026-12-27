@@ -96,6 +96,30 @@ export function StaffSalary() {
     toast({ title: 'Archived' }); fetchStaff()
   }
 
+  const selectedStaff = staffList.find(staff => staff.id === selectedStaffId)
+  const dueSalaries = (selectedStaff?.salaryPayments || []).filter(payment => payment.status === 'DUE')
+
+  const selectDueSalary = (id: string) => {
+    const payment = dueSalaries.find(item => item.id === id)
+    setSelectedSalaryPaymentId(payment?.id ?? null)
+    if (payment) setSalaryForm(form => ({ ...form, month: payment.month, amount: payment.amount }))
+  }
+
+  const changeSalaryMode = (mode: 'pay' | 'accrue' | 'disburse') => {
+    setSalaryMode(mode)
+    if (mode === 'disburse') {
+      selectDueSalary(dueSalaries.find(payment => payment.id === selectedSalaryPaymentId)?.id ?? dueSalaries[0]?.id ?? '')
+    } else {
+      setSelectedSalaryPaymentId(null)
+    }
+  }
+
+  const lastPaidDate = (staff: StaffMember) => {
+    const paid = (staff.salaryPayments || []).filter(payment => !payment.status || payment.status === 'PAID')
+    const dates = paid.map(payment => payment.paidDate).filter(date => Number.isFinite(Date.parse(date)))
+    return dates.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null
+  }
+
   const handlePaySalary = async () => {
     if (!selectedStaffId || !tenant) return
     // v6.28.0: Branch on salaryMode to call the right API action.
@@ -189,7 +213,7 @@ export function StaffSalary() {
                     <TableCell>{s.role || '-'}</TableCell>
                     {canViewPayroll && <TableCell className="text-right">{formatCurrency(s.salary || 0, tenant?.currency)}</TableCell>}
                     <TableCell><Badge variant={s.isActive ? 'default' : 'secondary'} className={s.isActive ? 'bg-emerald-600' : ''}>{s.isActive ? 'Active' : 'Inactive'}</Badge></TableCell>
-                    {canViewPayroll && <TableCell>{(s.salaryPayments || []).length > 0 ? formatDate(s.salaryPayments![0].paidDate) : 'Never'}</TableCell>}
+                    {canViewPayroll && <TableCell>{lastPaidDate(s) ? formatDate(lastPaidDate(s)!) : 'Never'}</TableCell>}
                     <TableCell className="text-right"><div className="flex justify-end gap-1">
                       {canViewPayroll && <Button variant="ghost" size="icon" className="h-8 w-8" title="Accrue Salary (Step 1 — record as Payable)" onClick={() => { setSelectedStaffId(s.id); setSelectedSalaryPaymentId(null); setSalaryMode('accrue'); setSalaryForm({ month: new Date().toISOString().slice(0, 7), amount: s.salary || 0, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><CalendarDays className="h-4 w-4 text-amber-600" /></Button>}
                       {canViewPayroll && (s.salaryPayments || []).some(p => (p as any).status === 'DUE') && <Button variant="ghost" size="icon" className="h-8 w-8" title="Mark Paid (Step 2 — disburse a DUE salary)" onClick={() => { setSelectedStaffId(s.id); const duePayment = (s.salaryPayments || []).find(p => (p as any).status === 'DUE')!; setSelectedSalaryPaymentId(duePayment.id); setSalaryMode('disburse'); setSalaryForm({ month: duePayment.month, amount: duePayment.amount, paidDate: new Date().toISOString().split('T')[0], paymentMode: 'BANK', notes: '' }); setShowSalary(true) }}><DollarSign className="h-4 w-4 text-emerald-600" /></Button>}
@@ -294,9 +318,9 @@ export function StaffSalary() {
             <div className="space-y-3">
               {/* v6.28.0: Mode selector so the user can switch between the three flows */}
               <div className="flex gap-2 p-1 bg-muted rounded-lg">
-                <button type="button" onClick={() => setSalaryMode('accrue')} className={`flex-1 px-3 py-1.5 rounded text-xs font-medium transition ${salaryMode === 'accrue' ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'text-muted-foreground'}`}>1. Accrue</button>
-                <button type="button" onClick={() => setSalaryMode('disburse')} className={`flex-1 px-3 py-1.5 rounded text-xs font-medium transition ${salaryMode === 'disburse' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'text-muted-foreground'}`}>2. Disburse</button>
-                <button type="button" onClick={() => setSalaryMode('pay')} className={`flex-1 px-3 py-1.5 rounded text-xs font-medium transition ${salaryMode === 'pay' ? 'bg-blue-100 text-blue-800 border border-blue-300' : 'text-muted-foreground'}`}>Direct Pay</button>
+                <button type="button" onClick={() => changeSalaryMode('accrue')} className={`flex-1 px-3 py-1.5 rounded text-xs font-medium transition ${salaryMode === 'accrue' ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'text-muted-foreground'}`}>1. Accrue</button>
+                <button type="button" onClick={() => changeSalaryMode('disburse')} className={`flex-1 px-3 py-1.5 rounded text-xs font-medium transition ${salaryMode === 'disburse' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' : 'text-muted-foreground'}`}>2. Disburse</button>
+                <button type="button" onClick={() => changeSalaryMode('pay')} className={`flex-1 px-3 py-1.5 rounded text-xs font-medium transition ${salaryMode === 'pay' ? 'bg-blue-100 text-blue-800 border border-blue-300' : 'text-muted-foreground'}`}>Direct Pay</button>
               </div>
               {salaryMode === 'accrue' && (
                 <p className="text-xs text-amber-700 bg-amber-50 dark:bg-amber-950/30 p-2 rounded border border-amber-200">
@@ -313,6 +337,23 @@ export function StaffSalary() {
                   Direct single-entry payment. Posts <strong>Dr Salary Expense / Cr Cash|Bank</strong>. Use for immediate cash payments; use Accrue+Disburse for proper accrual accounting.
                 </p>
               )}
+              {salaryMode === 'disburse' && (
+                <div className="space-y-1">
+                  <Label>Salary to disburse</Label>
+                  {dueSalaries.length ? (
+                    <Select value={selectedSalaryPaymentId ?? ''} onValueChange={selectDueSalary}>
+                      <SelectTrigger><SelectValue placeholder="Select a due salary" /></SelectTrigger>
+                      <SelectContent>
+                        {dueSalaries.map(payment => (
+                          <SelectItem key={payment.id} value={payment.id}>
+                            {payment.month} · {formatCurrency(payment.amount, tenant?.currency)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : <p className="text-sm text-muted-foreground">No accrued salary is due for this staff member.</p>}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div><Label>Month</Label><Input type="month" value={salaryForm.month} onChange={(e) => setSalaryForm({ ...salaryForm, month: e.target.value })} disabled={salaryMode === 'disburse'} /></div>
                 <div><Label>Amount</Label><Input type="number" value={salaryForm.amount || ''} onChange={(e) => setSalaryForm({ ...salaryForm, amount: Number(e.target.value) })} disabled={salaryMode === 'disburse'} /></div>
@@ -325,7 +366,7 @@ export function StaffSalary() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setShowSalary(false)}>Cancel</Button>
-              <Button className={salaryMode === 'accrue' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'} onClick={handlePaySalary}>
+              <Button className={salaryMode === 'accrue' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'} onClick={handlePaySalary} disabled={salaryMode === 'disburse' ? !selectedSalaryPaymentId : !salaryForm.month || !salaryForm.paidDate || salaryForm.amount <= 0}>
                 {salaryMode === 'accrue' ? 'Accrue Salary' : salaryMode === 'disburse' ? 'Mark as Paid' : 'Pay Salary'}
               </Button>
             </DialogFooter>
