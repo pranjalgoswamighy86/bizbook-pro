@@ -19,3 +19,5 @@ export function resolvePasswordResetEmail(value: string | null | undefined): str
 
 export const DUPLICATE_MOBILE_ERROR = 'This mobile number is already linked to another business'
 export const DUPLICATE_EMAIL_ERROR = 'This email is already linked to another business'
+export const ONE_BUSINESS_PER_IDENTITY_ERROR =
+  'One mobile number or email address can be linked to only one business. To add another business, register it with a different mobile number and email address.'
