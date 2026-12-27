@@ -136,3 +136,20 @@ test('free-text invoice routing respects the specified register', () => {
   assert.equal(normalizeFreeTextAnswer('targetModule', 'sales or purchases').value, 'free_text:sales or purchases')
   assert.equal(normalizeFreeTextAnswer('targetModule', 'not sales').value, 'free_text:not sales')
 })
+
+test('ambiguous and negated replies do not silently select a mapping', () => {
+  for (const [field, reply] of [
+    ['taxTreatment', 'not inclusive'],
+    ['taxTreatment', 'inclusive or exclusive'],
+    ['rateMeaning', 'selling or purchase price'],
+    ['rateMeaning', 'selling and purchase price'],
+    ['rateMeaning', 'tax inclusive'],
+    ['accountingImpact', 'not ledger'],
+    ['stockTreatment', 'not opening stock'],
+  ]) {
+    assert.equal(normalizeFreeTextAnswer(field, reply).value, 'free_text:' + reply)
+  }
+  assert.equal(normalizeFreeTextAnswer('taxTreatment', 'no tax').value, 'not_applicable')
+  assert.equal(normalizeFreeTextAnswer('accountingImpact', 'without ledger').value, 'master_records_only')
+  assert.equal(normalizeFreeTextAnswer('targetModule', 'bankTransactions').value, 'bankTransactions')
+})
