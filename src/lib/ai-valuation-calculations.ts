@@ -47,7 +47,7 @@ const safe = (value: number) => Number.isFinite(value) ? value : 0
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
 export function aggregateFinancialYears(input: FinancialYearInput[]): ValuationFinancialYear[] {
-  const years = input.map((row) => ({
+  const years = [...input].sort((a, b) => a.year.localeCompare(b.year)).map((row) => ({
     year: row.year,
     revenue: Math.max(0, safe(row.revenue)),
     purchases: Math.max(0, safe(row.purchases)),
