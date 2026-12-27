@@ -26,6 +26,9 @@ import { normalizeRegistrationEmail } from '@/lib/registration-policy'
 import {
   DUPLICATE_EMAIL_ERROR,
   DUPLICATE_MOBILE_ERROR,
+  LEGACY_SUPER_ADMIN_EMAIL,
+  ONE_BUSINESS_PER_IDENTITY_ERROR,
+  SUPER_ADMIN_EMAIL,
   normalizeEmail,
   normalizeIndianPhone,
   resolvePasswordResetEmail,
@@ -843,22 +846,12 @@ export async function POST(req: NextRequest) {
       if (auth instanceof NextResponse) return auth
       // ------------------------------------------
 
-      const { businessName, businessAddress, businessPhone, businessGst } = body
-      const canonicalPhone = normalizeIndianPhone(businessPhone)
-
-      if (!businessName) {
-        return NextResponse.json({ error: 'Business Name is required.' }, { status: 400 })
-      }
-      if (canonicalPhone.length !== 10) {
-        return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 400 })
-      }
-      const existingTenant = await findTenantByPhone(canonicalPhone)
-      if (existingTenant) {
-        return NextResponse.json({ error: DUPLICATE_MOBILE_ERROR }, { status: 409 })
-      }
-      // A user email is already linked to its existing tenant; additional
-      // tenants for that identity violate the one-email/one-tenant invariant.
-      return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 409 })
+      // Every signed-in user already has an email linked to a business, so a
+      // second business for the same identity is never allowed.
+      return NextResponse.json(
+        { error: ONE_BUSINESS_PER_IDENTITY_ERROR, code: 'ONE_BUSINESS_PER_IDENTITY' },
+        { status: 409 },
+      )
     }
 
     // ============================================================
@@ -924,7 +917,8 @@ export async function POST(req: NextRequest) {
     // ============================================================
     if (action === 'add-user') {
       // ---- SECURITY PATCH v1: require auth + MAIN_ADMIN in target tenant ----
-      const { tenantId, name, email, password, role } = body
+      const { tenantId, name, password, role } = body
+      const email = normalizeEmail(body.email)
       const access = await requireAuthAndRole(req, tenantId, ['MAIN_ADMIN'])
       if (access instanceof NextResponse) return access
       // -----------------------------------------------------------------------
@@ -936,9 +930,15 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Password must be at least 6 characters' }, { status: 400 })
       }
 
-      const existing = await db.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, isDeleted: false } })
+      // Soft-deleted logins still hold their address under the unique index.
+      const { rawDb: identityDb } = await import('@/lib/db-soft-delete')
+      const existing = await identityDb.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } })
       if (existing) {
         return NextResponse.json({ error: 'Email already exists' }, { status: 400 })
+      }
+      const otherBusiness = await identityDb.tenant.findFirst({ where: { id: { not: tenantId }, email } })
+      if (otherBusiness) {
+        return NextResponse.json({ error: DUPLICATE_EMAIL_ERROR }, { status: 409 })
       }
 
       // v6.8: SECURITY — MAIN_ADMIN is unique per tenant account (per owner)
@@ -1295,6 +1295,11 @@ export async function POST(req: NextRequest) {
       const { rawDb } = await import('@/lib/db-soft-delete')
       const resetUserRows = await rawDb.$queryRaw`SELECT * FROM "User" WHERE LOWER(email) = LOWER(${identifier}) AND "isDeleted" = false LIMIT 1` as any[]
       let userByEmail = resetUserRows[0] || null
+      // Until the startup migration has renamed it, the administrator account
+      // may still be stored under the placeholder address.
+      if (!userByEmail && identifier === SUPER_ADMIN_EMAIL) {
+        userByEmail = await db.user.findFirst({ where: { email: LEGACY_SUPER_ADMIN_EMAIL, isDeleted: false } })
+      }
 
       let userByPhone: typeof userByEmail = null
       if (!userByEmail) {
@@ -1331,12 +1336,15 @@ export async function POST(req: NextRequest) {
       const otp = String(crypto.randomInt(100000, 1000000)) // v6.30.3: CSPRNG (was Math.random — not cryptographically secure)
       const expiresAt = new Date(Date.now() + 5 * 60 * 1000)
 
+      // The placeholder address has no inbox; codes go to the real one.
+      const resetEmail = resolvePasswordResetEmail(targetUser.email)
+
       await db.passwordReset.updateMany({
-        where: { email: targetUser.email, used: false },
+        where: { email: resetEmail, used: false },
         data: { used: true },
       })
       await db.passwordReset.create({
-        data: { email: targetUser.email, otp, expiresAt },
+        data: { email: resetEmail, otp, expiresAt },
       })
 
       // === v4 Multi-Channel OTP Dispatcher (Spec Part 3) ===
@@ -1348,9 +1356,9 @@ export async function POST(req: NextRequest) {
       })
       const userMobile = targetTenant?.phone || undefined // user's own phone, never master
 
-      console.log(`[OTP] Dispatching via multi-channel pipeline to ${targetUser.email} / ${userMobile || 'no-phone'}`)
+      console.log(`[OTP] Dispatching via multi-channel pipeline to ${resetEmail} / ${userMobile || 'no-phone'}`)
       const otpResult = await dispatchOtp(otp, {
-        email: targetUser.email,
+        email: resetEmail,
         mobile: userMobile,
         userId: targetUser.id,
         tenantId: targetUser.tenantId,
@@ -1378,7 +1386,7 @@ export async function POST(req: NextRequest) {
         if (reason.includes('NOT_CONFIGURED') || reason.includes('not configured')) {
           // v4.155: OTP bypass gated behind non-production environments (same as registration)
           if (process.env.NODE_ENV === 'production') {
-            console.error(`[RESET-OTP] 🔒 Production mode + no OTP provider — refusing reset for ${targetUser.email}`)
+            console.error(`[RESET-OTP] 🔒 Production mode + no OTP provider — refusing reset for ${resetEmail}`)
             return NextResponse.json({
               sent: false,
               error: 'OTP delivery service is not configured. The admin must set BREVO_API_KEY or RESEND_API_KEY on Railway before users can reset passwords.',
@@ -1387,7 +1395,7 @@ export async function POST(req: NextRequest) {
           }
           // Non-production only: emergency fallback for local development and staging
           console.warn(`[RESET-OTP] ⚠️ OTP delivery not configured (NODE_ENV=${process.env.NODE_ENV}) — returning OTP directly for emergency reset`)
-          console.warn(`[RESET-OTP] ⚠️ OTP for ${targetUser.email}: ${otp}`)
+          console.warn(`[RESET-OTP] ⚠️ OTP for ${resetEmail}: ${otp}`)
           message = 'OTP delivery service is not configured. Your verification code is shown below.'
           devOtp = otp
           otpBypass = true
@@ -1401,7 +1409,7 @@ export async function POST(req: NextRequest) {
         message,
         emailSent,
         smsSent,
-        email: targetUser.email,
+        email: resetEmail,
         devOtp,
         otpBypass,
       })
@@ -1437,6 +1445,14 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Invalid or expired OTP. Please request a new one.' }, { status: 400 })
       }
 
+      let account = await db.user.findFirst({ where: { email } })
+      if (!account && email === SUPER_ADMIN_EMAIL) {
+        account = await db.user.findFirst({ where: { email: { in: [email, LEGACY_SUPER_ADMIN_EMAIL] } } })
+      }
+      if (!account) {
+        return NextResponse.json({ error: 'Invalid or expired OTP. Please request a new one.' }, { status: 400 })
+      }
+
       await db.passwordReset.update({
         where: { id: resetRecord.id },
         data: { used: true },
@@ -1447,7 +1463,7 @@ export async function POST(req: NextRequest) {
       // ---------------------------------------------------
 
       const updatedUser = await db.user.update({
-        where: { email },
+        where: { id: account.id },
         data: { password: passwordHash, sessionVersion: { increment: 1 } },
       })
 

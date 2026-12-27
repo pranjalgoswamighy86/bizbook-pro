@@ -22,7 +22,12 @@ const { PrismaClient } = require('@prisma/client')
 
 const PRIMARY_EMAIL = 'pranjalgoswamighy86@gmail.com'
 const LEGACY_EMAIL = 'admin@bizbook.pro'
+// 9101555075 is the owner's mobile number; the Tahigo International row has a
+// generated id in production, so it is resolved by known id, mobile and name.
 const PRIMARY_TENANT_ID = '9101555075'
+const PRIMARY_MOBILE = '9101555075'
+const KNOWN_PRIMARY_TENANT_ID = 'cmqo61ixf0000pl01qjwq7tz8'
+const TRANSACTION_OPTIONS = { maxWait: 15000, timeout: 120000 }
 const INVALID_TEST_TENANT_ID = 'cmqo65a7w0008pl01awxi050c'
 const NOTIFICATION_DEDUPE_KEY = 'business-identity-uniqueness-2026-12'
 
@@ -53,42 +58,102 @@ async function ensureUserPhoneColumn(prisma) {
  * mobile numbers are reduced to the canonical 10-digit Indian form.
  */
 async function normalizeStoredIdentities(tx) {
+  // Values that are not a single Indian mobile (landlines, two numbers in one
+  // field) are left as entered rather than mangled.
   await tx.$executeRaw`
     UPDATE "Tenant"
     SET "email" = NULLIF(LOWER(BTRIM("email")), ''),
         "phone" = CASE
+          WHEN LENGTH(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g')) = 10
+            THEN regexp_replace("phone", '[^0-9]', '', 'g')
           WHEN LENGTH(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g')) IN (12, 13)
             AND LEFT(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g'), 2) = '91'
             THEN RIGHT(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g'), 10)
           WHEN LENGTH(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g')) = 11
             AND LEFT(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g'), 1) = '0'
             THEN RIGHT(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g'), 10)
-          ELSE NULLIF(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g'), '')
+          ELSE NULLIF(BTRIM("phone"), '')
         END
   `
   await tx.$executeRaw`
     UPDATE "User"
-    SET "email" = LOWER(BTRIM("email")),
-        "phone" = CASE
+    SET "phone" = CASE
+          WHEN LENGTH(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g')) = 10
+            THEN regexp_replace("phone", '[^0-9]', '', 'g')
           WHEN LENGTH(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g')) IN (12, 13)
             AND LEFT(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g'), 2) = '91'
             THEN RIGHT(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g'), 10)
           WHEN LENGTH(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g')) = 11
             AND LEFT(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g'), 1) = '0'
             THEN RIGHT(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g'), 10)
-          ELSE NULLIF(regexp_replace(COALESCE("phone", ''), '[^0-9]', '', 'g'), '')
+          ELSE NULLIF(BTRIM("phone"), '')
         END
+  `
+  // Two logins differing only by letter case keep their stored form; lowering
+  // one would violate the existing unique login index.
+  await tx.$executeRaw`
+    UPDATE "User" u
+    SET "email" = LOWER(BTRIM(u."email"))
+    WHERE u."email" <> LOWER(BTRIM(u."email"))
+      AND NOT EXISTS (
+        SELECT 1 FROM "User" o
+        WHERE o."id" <> u."id" AND LOWER(BTRIM(o."email")) = LOWER(BTRIM(u."email"))
+      )
   `
 }
 
+/**
+ * Production holds more than one "Tahigo International" row, so the choice
+ * must be deterministic: the known ids first, then the row with the most
+ * business records among those matching the owner's mobile or name and email.
+ */
 async function findPrimaryTenant(tx) {
-  const byId = await tx.tenant.findUnique({ where: { id: PRIMARY_TENANT_ID } })
-  if (byId) return byId
-  return tx.tenant.findFirst({
-    where: {
-      name: { equals: 'Tahigo International', mode: 'insensitive' },
-      email: { in: [PRIMARY_EMAIL, LEGACY_EMAIL] },
-    },
+  for (const id of [PRIMARY_TENANT_ID, KNOWN_PRIMARY_TENANT_ID]) {
+    const byId = await tx.tenant.findUnique({ where: { id } })
+    if (byId) return byId
+  }
+  const rows = await tx.$queryRaw`
+    SELECT t."id",
+      (SELECT COUNT(*) FROM "Sale" s WHERE s."tenantId" = t."id")
+      + (SELECT COUNT(*) FROM "Purchase" p WHERE p."tenantId" = t."id")
+      + (SELECT COUNT(*) FROM "JournalEntry" j WHERE j."tenantId" = t."id")
+      + (SELECT COUNT(*) FROM "InventoryItem" i WHERE i."tenantId" = t."id") AS records
+    FROM "Tenant" t
+    WHERE t."id" <> ${INVALID_TEST_TENANT_ID}
+      AND t."isDeleted" = false
+      AND LOWER(BTRIM(t."name")) = 'tahigo international'
+      AND (t."phone" = ${PRIMARY_MOBILE} OR LOWER(t."email") IN (${PRIMARY_EMAIL}, ${LEGACY_EMAIL}))
+    ORDER BY records DESC, (t."phone" = ${PRIMARY_MOBILE}) DESC NULLS LAST, t."createdAt" ASC
+    LIMIT 1
+  `
+  return rows.length ? tx.tenant.findUnique({ where: { id: rows[0].id } }) : null
+}
+
+/**
+ * The owner's mobile and email belong to the primary business only, and the
+ * placeholder address may not remain on any business.
+ */
+async function claimPrimaryContacts(tx, primaryTenant, affected, log) {
+  const others = await tx.$queryRaw`
+    SELECT "id", "name", "phone", "email" FROM "Tenant"
+    WHERE "id" <> ${primaryTenant.id}
+      AND "id" <> ${INVALID_TEST_TENANT_ID}
+      AND ("phone" = ${PRIMARY_MOBILE} OR LOWER("email") IN (${PRIMARY_EMAIL}, ${LEGACY_EMAIL}))
+  `
+  for (const row of others) {
+    await tx.tenant.update({
+      where: { id: row.id },
+      data: {
+        ...(row.phone === PRIMARY_MOBILE ? { phone: null } : {}),
+        ...([PRIMARY_EMAIL, LEGACY_EMAIL].includes((row.email || '').toLowerCase()) ? { email: null } : {}),
+      },
+    })
+    affected.set(row.id, row.name)
+    log(`Cleared the primary business contact from tenant ${row.name} (${row.id})`)
+  }
+  return tx.tenant.update({
+    where: { id: primaryTenant.id },
+    data: { email: PRIMARY_EMAIL, phone: PRIMARY_MOBILE },
   })
 }
 
@@ -98,8 +163,8 @@ async function findPrimaryTenant(tx) {
  * account before the legacy row is removed. Other SUPER_ADMIN rows are demoted
  * so the real inbox is the sole super-admin login.
  */
-async function migrateSuperAdmin(tx, log) {
-  const primaryTenant = await findPrimaryTenant(tx)
+async function migrateSuperAdmin(tx, affected, log) {
+  let primaryTenant = await findPrimaryTenant(tx)
   const legacyUser = await tx.user.findFirst({ where: { email: { equals: LEGACY_EMAIL, mode: 'insensitive' } } })
   const primaryUser = await tx.user.findFirst({ where: { email: { equals: PRIMARY_EMAIL, mode: 'insensitive' } } })
 
@@ -143,25 +208,31 @@ async function migrateSuperAdmin(tx, log) {
     log(`Merged duplicate super-admin account ${LEGACY_EMAIL} into ${PRIMARY_EMAIL}`)
   }
 
+  primaryTenant = await claimPrimaryContacts(tx, primaryTenant, affected, log)
+
   if (owner) {
     // Detach the primary mobile from any other user before claiming it, so the
     // unique mobile index can never block the super-admin repair.
-    if (primaryTenant.phone) {
-      await tx.$executeRaw`
-        UPDATE "User" SET "phone" = NULL
-        WHERE "phone" = ${primaryTenant.phone} AND "id" <> ${owner.id}
-      `
-    }
+    await tx.$executeRaw`
+      UPDATE "User" SET "phone" = NULL
+      WHERE "phone" = ${PRIMARY_MOBILE} AND "id" <> ${owner.id}
+    `
+    // Sessions are revoked only when the account actually changes; a routine
+    // restart must not sign the administrator out or undo a company switch.
+    const needsRepair = Boolean(legacyUser) || owner.role !== 'SUPER_ADMIN' || owner.isDeleted ||
+      owner.tenantId === INVALID_TEST_TENANT_ID || owner.email !== PRIMARY_EMAIL
     owner = await tx.user.update({
       where: { id: owner.id },
       data: {
-        email: PRIMARY_EMAIL,
-        role: 'SUPER_ADMIN',
-        tenantId: primaryTenant.id,
-        phone: primaryTenant.phone,
-        isDeleted: false,
-        deletedAt: null,
-        sessionVersion: { increment: 1 },
+        phone: PRIMARY_MOBILE,
+        ...(needsRepair ? {
+          email: PRIMARY_EMAIL,
+          role: 'SUPER_ADMIN',
+          tenantId: primaryTenant.id,
+          isDeleted: false,
+          deletedAt: null,
+          sessionVersion: { increment: 1 },
+        } : {}),
       },
     })
     await tx.userTenant.upsert({
@@ -170,16 +241,6 @@ async function migrateSuperAdmin(tx, log) {
       update: { role: 'MAIN_ADMIN', isOwner: true },
     })
   }
-
-  // The primary business email must belong to the primary tenant only.
-  await tx.$executeRaw`
-    UPDATE "Tenant" SET "email" = NULL
-    WHERE LOWER("email") = LOWER(${PRIMARY_EMAIL}) AND "id" <> ${primaryTenant.id}
-  `
-  await tx.tenant.update({
-    where: { id: primaryTenant.id },
-    data: { email: PRIMARY_EMAIL },
-  })
 
   await tx.user.updateMany({
     where: { role: 'SUPER_ADMIN', email: { not: PRIMARY_EMAIL } },
@@ -246,14 +307,27 @@ async function deleteInvalidTestTenant(prisma, log) {
   }
 
   await prisma.$transaction(async (tx) => {
+    // A login that also belongs to a real business moves there instead of
+    // being cascade-deleted with the test tenant.
+    await tx.$executeRaw`
+      UPDATE "User" u SET "tenantId" = (
+        SELECT ut."tenantId" FROM "UserTenant" ut
+        WHERE ut."userId" = u."id" AND ut."tenantId" <> ${INVALID_TEST_TENANT_ID}
+        ORDER BY ut."createdAt" ASC LIMIT 1
+      )
+      WHERE u."tenantId" = ${INVALID_TEST_TENANT_ID}
+        AND EXISTS (
+          SELECT 1 FROM "UserTenant" ut
+          WHERE ut."userId" = u."id" AND ut."tenantId" <> ${INVALID_TEST_TENANT_ID}
+        )
+    `
     await deleteTenantGraph(tx, INVALID_TEST_TENANT_ID)
-  })
+  }, TRANSACTION_OPTIONS)
   log(`Removed invalid test tenant ${INVALID_TEST_TENANT_ID} and its dependent records`)
   return { removed: true }
 }
 
-async function detachTenantContactDuplicates(tx, log) {
-  const affected = new Map()
+async function detachTenantContactDuplicates(tx, affected, primaryId, log) {
 
   async function resolveTenantColumn(column) {
     const groups = await tx.$queryRawUnsafe(`
@@ -271,7 +345,7 @@ async function detachTenantContactDuplicates(tx, log) {
         FROM "Tenant" t
         WHERE t."${column}" = $1
         ORDER BY (t."id" = $2) DESC, t."isDeleted" ASC, t."createdAt" ASC, owners DESC
-      `, group.identity, PRIMARY_TENANT_ID)
+      `, group.identity, primaryId)
       const keeper = rows[0]
       for (const row of rows.slice(1)) {
         await tx.$executeRawUnsafe(`UPDATE "Tenant" SET "${column}" = NULL WHERE "id" = $1`, row.id)
@@ -292,7 +366,7 @@ async function detachTenantContactDuplicates(tx, log) {
     JOIN "User" u ON LOWER(u."email") = LOWER(t."email")
     WHERE t."email" IS NOT NULL
       AND u."tenantId" <> t."id"
-      AND t."id" <> ${PRIMARY_TENANT_ID}
+      AND t."id" <> ${primaryId}
       AND NOT EXISTS (
         SELECT 1 FROM "UserTenant" ut WHERE ut."userId" = u."id" AND ut."tenantId" = t."id"
       )
@@ -309,7 +383,7 @@ async function detachTenantContactDuplicates(tx, log) {
     JOIN "User" u ON u."phone" = t."phone"
     WHERE t."phone" IS NOT NULL
       AND u."tenantId" <> t."id"
-      AND t."id" <> ${PRIMARY_TENANT_ID}
+      AND t."id" <> ${primaryId}
       AND NOT EXISTS (
         SELECT 1 FROM "UserTenant" ut WHERE ut."userId" = u."id" AND ut."tenantId" = t."id"
       )
@@ -338,11 +412,11 @@ async function detachTenantContactDuplicates(tx, log) {
         ) AS "ownsTenantPhone"
       FROM "User" u
       WHERE u."phone" = ${group.identity}
-      ORDER BY (u."tenantId" = ${PRIMARY_TENANT_ID}) DESC, u."isDeleted" ASC, "ownsTenantPhone" DESC, u."createdAt" ASC
+      ORDER BY (u."tenantId" = ${primaryId}) DESC, u."isDeleted" ASC, "ownsTenantPhone" DESC, u."createdAt" ASC
     `
     for (const row of rows.slice(1)) {
       await tx.$executeRawUnsafe('UPDATE "User" SET "phone" = NULL WHERE "id" = $1', row.id)
-      log(`Detached duplicate mobile ${group.identity} from user ${maskEmail(row.email)} (${row.id})`)
+      log(`Detached duplicate mobile from user ${maskEmail(row.email)} (${row.id})`)
     }
   }
 
@@ -432,19 +506,20 @@ async function runTenantIdentityMigration(prisma, options = {}) {
   // Each phase commits independently so one unresolved data conflict cannot
   // undo the super-admin repair or the test-tenant removal. Every phase is
   // idempotent, so the next boot retries only what is still outstanding.
+  const affected = new Map()
   try {
     // 1. Super-admin migration runs first so the invalid test tenant can never
     //    cascade-delete the identity it may still own.
     await prisma.$transaction(async (tx) => {
       await normalizeStoredIdentities(tx)
-      summary.superAdmin = await migrateSuperAdmin(tx, log)
-    })
+      summary.superAdmin = await migrateSuperAdmin(tx, affected, log)
+    }, TRANSACTION_OPTIONS)
   } catch (error) {
+    affected.clear() // the phase rolled back, so nothing was cleared
     summary.errors.push(`super-admin: ${error.message}`)
     log(`Super-admin phase did not complete: ${error.message}`)
   }
 
-  let affected = new Map()
   try {
     // 2. Remove the explicitly identified test tenant.
     summary.testTenant = await deleteInvalidTestTenant(prisma, log)
@@ -455,11 +530,13 @@ async function runTenantIdentityMigration(prisma, options = {}) {
 
   try {
     // 3. Detach duplicate identities, then enforce the unique indexes.
-    affected = await prisma.$transaction(async (tx) => {
-      const detached = await detachTenantContactDuplicates(tx, log)
+    const detached = new Map()
+    await prisma.$transaction(async (tx) => {
+      const primary = await findPrimaryTenant(tx)
+      await detachTenantContactDuplicates(tx, detached, primary?.id ?? PRIMARY_TENANT_ID, log)
       await createIdentityIndexes(tx)
-      return detached
-    })
+    }, TRANSACTION_OPTIONS)
+    for (const [id, name] of detached) affected.set(id, name)
     summary.detachedTenants = affected.size
   } catch (error) {
     summary.errors.push(`uniqueness: ${error.message}`)
@@ -487,6 +564,8 @@ module.exports = {
   LEGACY_EMAIL,
   PRIMARY_TENANT_ID,
   INVALID_TEST_TENANT_ID,
+  KNOWN_PRIMARY_TENANT_ID,
+  PRIMARY_MOBILE,
   runTenantIdentityMigration,
   deleteTenantGraph,
   normalizeStoredIdentities,

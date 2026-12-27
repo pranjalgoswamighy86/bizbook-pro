@@ -10,6 +10,7 @@ const {
   PRIMARY_EMAIL,
   LEGACY_EMAIL,
   PRIMARY_TENANT_ID,
+  PRIMARY_MOBILE,
   INVALID_TEST_TENANT_ID,
 } = require('../scripts/migrate-tenant-identities.js')
 
@@ -23,6 +24,8 @@ const safe = (() => {
   }
 })()
 
+const PROD_PRIMARY = 'identity-test-primary'
+const PROD_TWIN = 'identity-test-twin'
 const SHARED_EMAIL = 'shared-identity@example.com'
 const SHARED_PHONE = '9111111111'
 
@@ -43,7 +46,7 @@ async function resetDatabase(prisma) {
   await dropUniqueIndex(prisma, 'Tenant', 'Tenant_email_key')
   await dropUniqueIndex(prisma, 'User', 'User_phone_key')
 
-  for (const tenantId of [INVALID_TEST_TENANT_ID, PRIMARY_TENANT_ID]) {
+  for (const tenantId of [INVALID_TEST_TENANT_ID, PRIMARY_TENANT_ID, PROD_PRIMARY, PROD_TWIN]) {
     const existing = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true } })
     if (existing) {
       await prisma.$transaction((tx) => deleteTenantGraph(tx, tenantId))
@@ -68,24 +71,30 @@ test('tenant identity migration converges super-admin, test tenant and contact u
     // Primary tenant still carries the legacy placeholder address and phone.
     await prisma.tenant.create({
       data: {
-        id: PRIMARY_TENANT_ID,
+        id: PROD_PRIMARY,
         name: 'Tahigo International',
         email: LEGACY_EMAIL,
-        phone: '9876543210',
+        phone: '+91 ' + PRIMARY_MOBILE,
         plan: 'free',
       },
     })
+    // An older, empty namesake holding the same mobile must not win.
+    await prisma.tenant.create({
+      data: { id: PROD_TWIN, name: 'Tahigo International', email: PRIMARY_EMAIL, phone: PRIMARY_MOBILE, createdAt: new Date('2020-01-01') },
+    })
+    await prisma.account.create({ data: { accountCode: '1000', name: 'Cash', type: 'Asset', tenantId: PROD_PRIMARY } })
+    await prisma.journalEntry.create({ data: { entryDate: new Date(), description: 'real entry', tenantId: PROD_PRIMARY } })
     const legacyUser = await prisma.user.create({
       data: {
         email: LEGACY_EMAIL,
         name: 'Legacy Super Admin',
         password: 'not-a-real-hash',
         role: 'SUPER_ADMIN',
-        tenantId: PRIMARY_TENANT_ID,
+        tenantId: PROD_PRIMARY,
       },
     })
     await prisma.userTenant.create({
-      data: { userId: legacyUser.id, tenantId: PRIMARY_TENANT_ID, role: 'MAIN_ADMIN', isOwner: true },
+      data: { userId: legacyUser.id, tenantId: PROD_PRIMARY, role: 'MAIN_ADMIN', isOwner: true },
     })
 
     // Invalid test tenant duplicates both contact identities and owns ledger rows
@@ -95,7 +104,7 @@ test('tenant identity migration converges super-admin, test tenant and contact u
         id: INVALID_TEST_TENANT_ID,
         name: 'Invalid Test Tenant',
         email: LEGACY_EMAIL,
-        phone: '9876543210',
+        phone: PRIMARY_MOBILE,
       },
     })
     await prisma.user.create({
@@ -152,11 +161,11 @@ test('tenant identity migration converges super-admin, test tenant and contact u
     const superAdmin = await prisma.user.findUnique({ where: { email: PRIMARY_EMAIL } })
     assert.ok(superAdmin, 'super-admin account must exist on the real inbox')
     assert.equal(superAdmin.role, 'SUPER_ADMIN')
-    assert.equal(superAdmin.tenantId, PRIMARY_TENANT_ID)
-    assert.equal(superAdmin.phone, '9876543210')
+    assert.equal(superAdmin.tenantId, PROD_PRIMARY)
+    assert.equal(superAdmin.phone, PRIMARY_MOBILE)
     assert.equal(
       await prisma.userTenant.count({
-        where: { userId: superAdmin.id, tenantId: PRIMARY_TENANT_ID, isOwner: true, role: 'MAIN_ADMIN' },
+        where: { userId: superAdmin.id, tenantId: PROD_PRIMARY, isOwner: true, role: 'MAIN_ADMIN' },
       }),
       1,
     )
@@ -169,10 +178,14 @@ test('tenant identity migration converges super-admin, test tenant and contact u
     assert.equal(await prisma.journalEntryLine.count({ where: { entryId: entry.id } }), 0)
     assert.equal(await prisma.account.count({ where: { tenantId: INVALID_TEST_TENANT_ID } }), 0)
     assert.equal(await prisma.user.count({ where: { tenantId: INVALID_TEST_TENANT_ID } }), 0)
-    const primaryTenant = await prisma.tenant.findUnique({ where: { id: PRIMARY_TENANT_ID } })
+    const primaryTenant = await prisma.tenant.findUnique({ where: { id: PROD_PRIMARY } })
     assert.ok(primaryTenant, 'primary tenant must be preserved')
     assert.equal(primaryTenant.email, PRIMARY_EMAIL)
     assert.equal(primaryTenant.name, 'Tahigo International')
+    assert.equal(primaryTenant.phone, PRIMARY_MOBILE)
+    assert.equal(await prisma.journalEntry.count({ where: { tenantId: PROD_PRIMARY } }), 1)
+    const twin = await prisma.tenant.findUnique({ where: { id: PROD_TWIN } })
+    assert.deepEqual([twin.email, twin.phone], [null, null])
 
     // c) Duplicate contacts are detached deterministically and the unique
     //    indexes are created at the database level.
@@ -191,7 +204,7 @@ test('tenant identity migration converges super-admin, test tenant and contact u
     // Attempting to create a second tenant (or login) with an existing mobile or
     // email is rejected by the database itself.
     await assert.rejects(
-      prisma.tenant.create({ data: { name: 'Second Tenant', phone: '9876543210' } }),
+      prisma.tenant.create({ data: { name: 'Second Tenant', phone: PRIMARY_MOBILE } }),
       /Unique constraint failed/,
     )
     await assert.rejects(
@@ -204,22 +217,24 @@ test('tenant identity migration converges super-admin, test tenant and contact u
           email: 'another-login@example.com',
           name: 'Another Login',
           password: 'not-a-real-hash',
-          phone: '9876543210',
-          tenantId: PRIMARY_TENANT_ID,
+          phone: PRIMARY_MOBILE,
+          tenantId: PROD_PRIMARY,
         },
       }),
       /Unique constraint failed/,
     )
 
     // Re-running the migration is a no-op and stays green.
+    const version = (await prisma.user.findUnique({ where: { email: PRIMARY_EMAIL } })).sessionVersion
     const secondRun = await runTenantIdentityMigration(prisma, { log: () => {} })
+    assert.equal((await prisma.user.findUnique({ where: { email: PRIMARY_EMAIL } })).sessionVersion, version)
     assert.equal(secondRun.applied, true)
     assert.equal(await prisma.tenant.findUnique({ where: { id: INVALID_TEST_TENANT_ID } }), null)
     assert.equal((await indexNames(prisma)).length, 4)
     assert.equal(result.applied, true)
   } finally {
     await prisma.$executeRawUnsafe('DELETE FROM "Tenant" WHERE "name" IN (\'Identity Duplicate A\', \'Identity Duplicate B\')')
-    for (const tenantId of [INVALID_TEST_TENANT_ID, PRIMARY_TENANT_ID]) {
+    for (const tenantId of [INVALID_TEST_TENANT_ID, PRIMARY_TENANT_ID, PROD_PRIMARY, PROD_TWIN]) {
       const existing = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true } })
       if (existing) {
         await prisma.$transaction((tx) => deleteTenantGraph(tx, tenantId))

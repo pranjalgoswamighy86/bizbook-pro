@@ -21,7 +21,6 @@ import {
   ChevronRight,
   ArrowLeftRight,
   Download,
-  Plus,
   Menu,
   X,
   FileText,
@@ -241,7 +240,7 @@ export function AppSidebar() {
         </div>
       </div>
 
-      {/* Switch Company / Add Company / Import Backup buttons */}
+      {/* Switch Company / Import Backup buttons */}
       <div className="p-3 shrink-0">
         <div className="space-y-1">
           {/* v4.65: Switch Company only for MAIN_ADMIN (staff should only see their assigned company) */}
@@ -252,16 +251,6 @@ export function AppSidebar() {
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
               {companies.length > 1 ? 'Switch Company' : 'My Companies'}
-            </button>
-          )}
-          {/* v4.65: Add New Company ONLY for MAIN_ADMIN (staff can't open new companies) */}
-          {canManage(user?.role || 'VIEW_ONLY') && (
-            <button
-              onClick={() => { setView('company-select'); closeMobileDrawer() }}
-              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-primary hover:bg-sidebar-accent transition-colors"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add New Company
             </button>
           )}
           {/* v4.65: Import Backup only for MAIN_ADMIN */}
@@ -467,11 +456,11 @@ export function AppSidebar() {
         </div>
       </div>
 
-      {/* Switch Company / Add Company / Import Backup buttons */}
+      {/* Switch Company / Import Backup buttons */}
       <div className="p-3 shrink-0">
         {sidebarOpen && (
           <div className="space-y-1">
-            {/* v4.65: Switch/Add Company only for MAIN_ADMIN */}
+            {/* v4.65: Switch Company only for MAIN_ADMIN */}
             {canManage(user?.role || 'VIEW_ONLY') && (
               <button
                 onClick={handleSwitchCompany}
@@ -479,15 +468,6 @@ export function AppSidebar() {
               >
                 <ArrowLeftRight className="h-3.5 w-3.5" />
                 {companies.length > 1 ? 'Switch Company' : 'My Companies'}
-              </button>
-            )}
-            {canManage(user?.role || 'VIEW_ONLY') && (
-              <button
-                onClick={() => setView('company-select')}
-                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-sidebar-primary hover:bg-sidebar-accent transition-colors"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add New Company
               </button>
             )}
             {tenantId && canManage(user?.role || 'VIEW_ONLY') && (
