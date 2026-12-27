@@ -107,7 +107,6 @@ export async function buildBackupRecords(tenantId: string | null, take = 100000)
       const rows = await (rawDb as any)[table.model].findMany({
         ...(where ? { where } : {}),
         take: take + 1,
-        orderBy: { id: 'asc' },
       })
       const result = splitBackupRows(rows, take)
       data[table.label] = sanitizeBackupRows(table.model, result.rows)
