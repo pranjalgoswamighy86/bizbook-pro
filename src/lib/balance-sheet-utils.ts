@@ -1,3 +1,5 @@
+import { roundTo2 } from './gst-utils'
+
 /**
  * Calculate the unclassified remainder of a Balance Sheet section.
  * The total comes from all posted ledger balances of the account type;
@@ -9,5 +11,10 @@ export function calculateResidualBalance(totalBalance: number, displayedBalances
   }
 
   const displayedTotal = displayedBalances.reduce((sum, value) => sum + value, 0)
-  return Math.round((totalBalance - displayedTotal) * 100) / 100
+  const residual = totalBalance - displayedTotal
+  if (!Number.isFinite(displayedTotal) || !Number.isFinite(residual)) {
+    throw new RangeError('Balance Sheet totals exceed finite numeric precision')
+  }
+  const rounded = roundTo2(residual)
+  return rounded === 0 ? 0 : rounded
 }
