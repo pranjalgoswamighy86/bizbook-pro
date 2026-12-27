@@ -59,3 +59,16 @@ test('invalid inputs are rejected', () => {
   assert.throws(() => computePayroll({ ...base, attendance: { ...base.attendance, present: 1.5 } }), /INVALID_ATTENDANCE_PRESENT/)
   assert.throws(() => computePayroll({ ...base, attendance: undefined }), /PAYROLL_INVALID_ATTENDANCE/)
 })
+
+test('payroll uses consistent decimal rounding for half-paise amounts', () => {
+  const result = computePayroll({ ...base, monthlySalary: 10.075 })
+  assert.equal(result.basicEarned, 10.08)
+  assert.equal(result.netPay, 10.08)
+})
+
+test('invalid deduction policies cannot produce negative net pay', () => {
+  assert.throws(() => computePayroll({
+    ...base, monthlySalary: 1000, pfApplicable: true, esiApplicable: true,
+    policy: { pfEmployeeRate: 1, esiEmployeeRate: 1 },
+  }), /PAYROLL_DEDUCTIONS_EXCEED_GROSS/)
+})
