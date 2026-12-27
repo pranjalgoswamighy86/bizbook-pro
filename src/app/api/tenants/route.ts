@@ -215,7 +215,7 @@ export async function POST(req: NextRequest) {
     // ============================================================
     // UPDATE-SUBSCRIPTION — SUPER ADMIN ONLY (not just tenant admin)
     // For now, restrict to MAIN_ADMIN of the tenant. In a SaaS deployment,
-    // you'd want a platform-level admin role for this route.
+    // you'd want a platform-level admin role for this.
     // ============================================================
     if (action === 'update-subscription') {
       // Subscription entitlements are platform-controlled. A tenant owner
@@ -278,7 +278,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { tenantId } = body
-      const tenant = await db.tenant.findFirst({ where: { tenantId, isDeleted: false } })
+      const tenant = await db.tenant.findFirst({ where: { id: tenantId, isDeleted: false } })
       if (!tenant) {
         return NextResponse.json({ error: 'Tenant not found' }, { status: 404 })
       }
