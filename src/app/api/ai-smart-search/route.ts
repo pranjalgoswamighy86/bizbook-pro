@@ -125,12 +125,11 @@ Results: ${JSON.stringify(results.slice(0, 10))}`;
     } catch (aiError: any) {
       console.error('[AI-Smart-Search] AI failed:', aiError);
       return NextResponse.json({
-        success: true,
-        provider: 'fallback',
-        summary: `Found ${results.length} results for "${query}"`,
+        error: 'Local search summarization is temporarily unavailable. Search results are included without an AI summary.',
+        code: 'LOCAL_SEARCH_UNAVAILABLE',
         results: results.slice(0, 10),
         total: results.length,
-      });
+      }, { status: 503 });
     }
   } catch (error: any) {
     console.error('[AI-Smart-Search] Error:', error);

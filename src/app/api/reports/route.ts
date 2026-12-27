@@ -347,9 +347,19 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { startDate, endDate } = body
-      const dateFilter: Record<string, unknown> = { tenantId, isDeleted: false }
-      if (startDate && endDate) {
-        dateFilter.date = { gte: new Date(startDate), lt: new Date(endDate) }
+      const parsedStart = startDate ? new Date(startDate) : null
+      const parsedEnd = endDate ? new Date(endDate) : null
+      if ((startDate && (!parsedStart || Number.isNaN(parsedStart.getTime()))) ||
+          (endDate && (!parsedEnd || Number.isNaN(parsedEnd.getTime()))) ||
+          (parsedStart && parsedEnd && parsedStart >= parsedEnd)) {
+        return NextResponse.json({ error: 'A valid reporting date range is required.' }, { status: 400 })
+      }
+      const dateFilter: Record<string, unknown> = { tenantId: access.tenantId, isDeleted: false }
+      if (parsedStart || parsedEnd) {
+        dateFilter.date = {
+          ...(parsedStart ? { gte: parsedStart } : {}),
+          ...(parsedEnd ? { lt: parsedEnd } : {}),
+        }
       }
 
       // v4.59: Use aggregate for dashboard totals (DB-side computation)
@@ -369,37 +379,58 @@ export async function POST(req: NextRequest) {
       // guarantees the Dashboard, AR tab, and Sale/Purchase Register all show
       // identical receivable/payable figures.
       const outstandingSaleFilter = {
-        tenantId, isDeleted: false,
+        tenantId: access.tenantId, isDeleted: false,
         paymentStatus: { not: 'RECEIVED' },
       }
       const outstandingPurchaseFilter = {
-        tenantId, isDeleted: false,
+        tenantId: access.tenantId, isDeleted: false,
         paymentStatus: { not: 'PAID' },
       }
 
-      const [salesAgg, purchaseAgg, expenseAgg, invAgg, outstandingSales, outstandingPurchases, salesForPnL, bankTxns, receiptsAgg, paymentsAgg, lowStockCount, salaryAgg] = await Promise.all([
+      const glEntryFilter: Record<string, unknown> = { tenantId: access.tenantId, isPosted: true }
+      if (parsedStart || parsedEnd) {
+        glEntryFilter.entryDate = {
+          ...(parsedStart ? { gte: parsedStart } : {}),
+          ...(parsedEnd ? { lt: parsedEnd } : {}),
+        }
+      }
+
+      const [salesAgg, purchaseAgg, expenseAgg, invAgg, outstandingSales, outstandingPurchases, bankTxns, receiptsAgg, paymentsAgg, lowStockCount, salaryAgg, incomeStatementAccounts, incomeStatementLines] = await Promise.all([
         db.sale.aggregate({ where: dateFilter, _sum: { totalAmount: true, amountPaid: true, subtotal: true, gstAmount: true }, _count: true }),
         db.purchase.aggregate({ where: dateFilter, _sum: { totalAmount: true, amountPaid: true, subtotal: true }, _count: true }),
         db.expense.aggregate({ where: dateFilter, _sum: { amount: true }, _count: true }),
-        db.inventoryItem.aggregate({ where: { tenantId, isDeleted: false }, _sum: { value: true }, _count: true }),
+        db.inventoryItem.aggregate({ where: { tenantId: access.tenantId, isDeleted: false }, _sum: { value: true }, _count: true }),
         // v6.28.1: fetch outstanding sales to compute receivable from the source of truth
         db.sale.findMany({ where: outstandingSaleFilter, select: { totalAmount: true, amountReceived: true, amountPaid: true } }),
         // v6.28.1: fetch outstanding purchases to compute payable from the source of truth
         db.purchase.findMany({ where: outstandingPurchaseFilter, select: { totalAmount: true, amountPaid: true } }),
-        // v6.28.2: fetch sales with discountPercent for post-discount revenue calculation
-        db.sale.findMany({ where: dateFilter, select: { subtotal: true, discountPercent: true } }),
         // v4.59.1: Fix — BankTransaction has deposit/withdrawal/balance, NOT amount/type
-        db.bankTransaction.findMany({ where: { tenantId, isDeleted: false }, orderBy: { date: 'desc' }, take: 5, select: { id: true, date: true, description: true, deposit: true, withdrawal: true, balance: true, category: true, bankName: true } }),
+        db.bankTransaction.findMany({ where: { tenantId: access.tenantId, isDeleted: false }, orderBy: { date: 'desc' }, take: 5, select: { id: true, date: true, description: true, deposit: true, withdrawal: true, balance: true, category: true, bankName: true } }),
         db.receipt.aggregate({ where: dateFilter, _sum: { amount: true }, _count: true }),
         db.payment.aggregate({ where: dateFilter, _sum: { amount: true }, _count: true }),
-        db.inventoryItem.count({ where: { tenantId, isDeleted: false, currentStock: { lte: 0 } } }),
+        db.inventoryItem.count({ where: { tenantId: access.tenantId, isDeleted: false, currentStock: { lte: 0 } } }),
         // v6.27.5: Include salary payments in the dashboard net-profit calculation.
         // Use the dashboard's date filter on paidDate so salaries respect the
         // selected date range (was missing — caused dashboard net profit to
         // differ from P&L by the entire salary expense).
         db.salaryPayment.aggregate({
-          where: { tenantId, isDeleted: false, paidDate: startDate && endDate ? { gte: new Date(startDate), lt: new Date(endDate) } : undefined },
+          where: {
+            tenantId: access.tenantId,
+            isDeleted: false,
+            paidDate: parsedStart || parsedEnd
+              ? {
+                  ...(parsedStart ? { gte: parsedStart } : {}),
+                  ...(parsedEnd ? { lt: parsedEnd } : {}),
+                }
+              : undefined,
+          },
           _sum: { amount: true },
+        }),
+        db.account.findMany({ where: { tenantId: access.tenantId }, select: { id: true, type: true } }),
+        db.journalEntryLine.groupBy({
+          by: ['accountId'],
+          where: { entry: glEntryFilter },
+          _sum: { debit: true, credit: true },
         }),
       ])
 
@@ -409,6 +440,17 @@ export async function POST(req: NextRequest) {
       // v6.27.5: guard against _sum being null when there are no salary payments
       const totalSalaries = (salaryAgg._sum && 'amount' in salaryAgg._sum ? (salaryAgg._sum as any).amount : 0) || 0
       const totalInventoryValue = invAgg._sum.value || 0
+      const accountById = new Map(incomeStatementAccounts.map(account => [account.id, account] as const))
+      let incomeStatementRevenue = 0
+      let incomeStatementExpenses = 0
+      for (const row of incomeStatementLines) {
+        const account = accountById.get(row.accountId)
+        if (!account) continue
+        const balance = roundTo2(Number(row._sum.debit || 0) - Number(row._sum.credit || 0))
+        if (account.type === 'Revenue') incomeStatementRevenue -= balance
+        if (account.type === 'Expense') incomeStatementExpenses += balance
+      }
+      const netProfit = roundTo2(incomeStatementRevenue - incomeStatementExpenses)
 
       // v6.28.1: CRITICAL FIX — derive receivable/payable from Sale/Purchase tables.
       // This is the SAME formula the Sale Register uses (line 801):
@@ -463,16 +505,7 @@ export async function POST(req: NextRequest) {
         totalPayable,
         totalReceipts,
         totalPayments,
-        // v6.28.2: CRITICAL FIX — align dashboard net profit with P&L, AND account
-        // for sale-level discounts. Previously used `salesAgg._sum.subtotal` which
-        // is the PRE-discount subtotal — overstating revenue by the discount amount.
-        // Now computes post-discount revenue from salesForPnL (same formula as P&L).
-        // Formula: postDiscountRevenue - purchaseSubtotal - expenses - salaries
-        // This EXACTLY matches the P&L netProfit (reports/route.ts:68).
-        netProfit: Math.round(salesForPnL.reduce((sum, s) => {
-          const discount = (s.subtotal || 0) * ((s as any).discountPercent || 0) / 100
-          return sum + (s.subtotal || 0) - discount
-        }, 0) * 100) / 100 - (purchaseAgg._sum.subtotal || 0) - totalExpenses - totalSalaries,
+        netProfit,
         lowStockCount,
         inventoryCount: invAgg._count || 0,
         recentBankTxns: bankTxns,
