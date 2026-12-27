@@ -1,3 +1,5 @@
+import { roundTo2 as r2 } from './gst-utils'
+
 // Pure monthly payroll calculation. Amounts are rounded to paise at each
 // component. Statutory ceilings and rates are configuration, passed in or
 // defaulted below; confirm against current EPFO/ESIC notifications before
@@ -54,7 +56,6 @@ export type PayrollResult = {
   netPay: number
 }
 
-const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100
 const nonNeg = (v: unknown, field: string): number => {
   const n = Number(v ?? 0)
   if (!Number.isFinite(n) || n < 0) throw new Error(`PAYROLL_INVALID_${field.toUpperCase()}`)
@@ -116,6 +117,7 @@ export function computePayroll(input: PayrollInput): PayrollResult {
   const outstanding = nonNeg(input.advanceOutstanding, 'advance')
   const instalment = nonNeg(input.advanceInstalment, 'instalment')
   const afterStatutory = r2(gross - pfEmployee - esiEmployee)
+  if (afterStatutory < 0) throw new Error('PAYROLL_DEDUCTIONS_EXCEED_GROSS')
   // Recovery never exceeds the balance owed or the pay available: net pay cannot go negative.
   const advanceRecovered = r2(Math.min(instalment, outstanding, Math.max(afterStatutory, 0)))
   return {
