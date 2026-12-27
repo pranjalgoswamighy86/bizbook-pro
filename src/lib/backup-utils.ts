@@ -104,12 +104,13 @@ export async function buildBackupRecords(tenantId: string | null, take = 100000)
       const where = tenantId
         ? table.tenantWhere?.(tenantId, userIds) ?? {}
         : undefined
-      const rows = await (rawDb as any)[table.model].findMany({
+      const fetchedRows = await (rawDb as any)[table.model].findMany({
         ...(where ? { where } : {}),
         take: take + 1,
       })
-      const result = splitBackupRows(rows, take)
-      data[table.label] = sanitizeBackupRows(table.model, result.rows)
+      const result = splitBackupRows(fetchedRows, take)
+      const rows = result.rows
+      data[table.label] = sanitizeBackupRows(table.model, rows)
       if (result.truncated) {
         tableErrors.push({ table: table.label, error: 'Export exceeded the row limit and is incomplete.' })
       }
