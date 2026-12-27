@@ -291,6 +291,24 @@ export function validateHSN(hsn: string, isB2B: boolean = true): { valid: boolea
   return { valid: true }
 }
 
+// Allocate rounded amounts using cumulative proportions so rounding cannot
+// make the final line negative when many small amounts round upward.
+function allocateRoundedAmount(total: number, weights: number[]): number[] {
+  const weightTotal = weights.reduce((sum, weight) => sum + Math.max(0, weight), 0)
+  if (!(weightTotal > 0) || !Number.isFinite(weightTotal) || !(total > 0)) return weights.map(() => 0)
+  const last = weights.reduce((index, weight, i) => weight > 0 ? i : index, -1)
+  let cumulative = 0
+  let allocated = 0
+  return weights.map((weight, index) => {
+    if (!(weight > 0)) return 0
+    cumulative += weight
+    const next = index === last ? total : Math.min(total, Math.max(allocated, roundTo2(total * (cumulative / weightTotal))))
+    const amount = roundTo2(next - allocated)
+    allocated = next
+    return amount
+  })
+}
+
 /**
  * Allocate an invoice-level percentage discount proportionally across item
  * assessable bases, preserving item-level discounts and rounding to paise.
@@ -321,17 +339,9 @@ export function allocateInvoiceDiscountToItems(
   const invoiceDiscount = roundTo2(subtotal * discountPercent / 100)
   if (invoiceDiscount > subtotal + 0.01) throw new Error('Invoice discount exceeds the taxable subtotal.')
   const lineDiscounts = items.map(item => roundTo2(Number(item.discount || 0)))
-  const lastPositiveBase = bases.reduce((last, base, index) => base > 0 ? index : last, -1)
-  let remaining = invoiceDiscount
-  if (subtotal > 0 && lastPositiveBase >= 0) {
-    for (let i = 0; i < bases.length; i++) {
-      if (bases[i] <= 0) continue
-      const allocation = i === lastPositiveBase
-        ? remaining
-        : roundTo2(invoiceDiscount * bases[i] / subtotal)
-      lineDiscounts[i] = roundTo2(lineDiscounts[i] + allocation)
-      remaining = roundTo2(remaining - allocation)
-    }
+  const allocations = allocateRoundedAmount(invoiceDiscount, bases)
+  for (let i = 0; i < lineDiscounts.length; i++) {
+    lineDiscounts[i] = roundTo2(lineDiscounts[i] + allocations[i])
   }
   return { lineDiscounts, subtotal, invoiceDiscount }
 }
@@ -500,18 +510,9 @@ export function reconcileInvoiceLineTaxes<T extends {
     }
   }
 
-  let allocated = 0
-  let lastEligibleIndex = weights.length - 1
-  while (lastEligibleIndex >= 0 && weights[lastEligibleIndex] <= 0) lastEligibleIndex--
-
-  const reconciledItems = items.map((item, index) => {
-    if (weights[index] <= 0) return { ...item, taxAmount: 0 }
-    const lineTax = index === lastEligibleIndex
-      ? roundTo2(totalTax - allocated)
-      : roundTo2(totalTax * weights[index] / weightTotal)
-    allocated = roundTo2(allocated + lineTax)
-    return { ...item, taxAmount: lineTax }
-  })
+  const allocations = allocateRoundedAmount(totalTax, weights)
+  const reconciledItems = items.map((item, index) => ({ ...item, taxAmount: allocations[index] }))
+  const allocated = roundTo2(allocations.reduce((sum, amount) => sum + amount, 0))
 
   return {
     items: reconciledItems,

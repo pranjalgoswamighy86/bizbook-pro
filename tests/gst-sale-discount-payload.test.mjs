@@ -2,17 +2,20 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-const gstUtils = readFileSync('src/lib/gst-utils.ts', 'utf8')
+import gstUtils from '../.test-build/gst-utils.js'
 const einvoice = readFileSync('src/app/api/einvoice/route.ts', 'utf8')
 const ewayBill = readFileSync('src/app/api/eway-bill/route.ts', 'utf8')
 
-test('shared GST discount allocator validates percent and saved subtotal, and allocates paise to the last positive line', () => {
-  assert.match(gstUtils, /export function allocateInvoiceDiscountToItems/)
-  assert.match(gstUtils, /discountPercent < 0 \|\| discountPercent > 100/)
-  assert.match(gstUtils, /expectedSubtotal !== undefined && Math\.abs\(subtotal - roundTo2\(expectedSubtotal\)\) > 0\.02/)
-  assert.match(gstUtils, /const lastPositiveBase/)
-  assert.match(gstUtils, /i === lastPositiveBase/)
-  assert.match(gstUtils, /lineDiscounts\[i\] = roundTo2\(lineDiscounts\[i\] \+ allocation\)/)
+test('shared GST discount allocator validates inputs and reconciles rounded lines', () => {
+  const { allocateInvoiceDiscountToItems, roundTo2 } = gstUtils
+  const items = Array.from({ length: 4 }, () => ({ qty: 1, rate: 0.01 }))
+  assert.throws(() => allocateInvoiceDiscountToItems(items, -1), /percent/)
+  assert.throws(() => allocateInvoiceDiscountToItems(items, 101), /percent/)
+  assert.throws(() => allocateInvoiceDiscountToItems(items, 50, 10), /does not reconcile/)
+  const result = allocateInvoiceDiscountToItems(items, 50, 0.04)
+  assert.equal(result.invoiceDiscount, 0.02)
+  assert.ok(result.lineDiscounts.every(amount => amount >= 0 && amount <= 0.01))
+  assert.equal(roundTo2(result.lineDiscounts.reduce((sum, amount) => sum + amount, 0)), 0.02)
 })
 
 test('e-invoice payload uses combined item and prorated invoice discounts before tax', () => {

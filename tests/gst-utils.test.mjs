@@ -128,3 +128,21 @@ test('AI invoice GST reconciliation requires review when no line tax evidence ex
   assert.deepEqual(result.items.map(item => item.taxAmount), [0, 0])
   assert.equal(result.allocatedTax, 0)
 })
+
+test('small invoice discounts never create negative residuals', () => {
+  const result = gstUtils.allocateInvoiceDiscountToItems(
+    Array.from({ length: 4 }, () => ({ qty: 1, rate: 0.01 })), 50,
+  )
+  assert.equal(result.invoiceDiscount, 0.02)
+  assert.ok(result.lineDiscounts.every(amount => amount >= 0 && amount <= 0.01))
+  assert.equal(roundTo2(result.lineDiscounts.reduce((sum, amount) => sum + amount, 0)), 0.02)
+})
+
+test('small printed taxes never produce negative line taxes', () => {
+  const result = reconcileInvoiceLineTaxes(
+    Array.from({ length: 4 }, () => ({ qty: 1, rate: 1, taxAmount: 0.01 })), 0.02,
+  )
+  assert.ok(result.items.every(item => item.taxAmount >= 0))
+  assert.equal(result.allocatedTax, 0.02)
+  assert.equal(roundTo2(result.items.reduce((sum, item) => sum + item.taxAmount, 0)), 0.02)
+})
