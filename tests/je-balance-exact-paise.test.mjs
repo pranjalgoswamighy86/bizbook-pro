@@ -38,3 +38,14 @@ test('journal entries reject missing accounts and unsafe totals', () => {
     { accountId: 'sales', debit: 0, credit: Number.MAX_VALUE },
   ]), /safe paise precision/)
 })
+
+test('journal entries reject sub-paise values that would hide an imbalance', () => {
+  assert.throws(() => assertJEBalance([
+    { accountId: 'cash', debit: 1.004, credit: 0 },
+    { accountId: 'sales', debit: 0, credit: 1.001 },
+  ]), /whole paise/)
+  assert.doesNotThrow(() => assertJEBalance([
+    { accountId: 'cash', debit: 0.1 + 0.2, credit: 0 },
+    { accountId: 'sales', debit: 0, credit: 0.3 },
+  ]))
+})
