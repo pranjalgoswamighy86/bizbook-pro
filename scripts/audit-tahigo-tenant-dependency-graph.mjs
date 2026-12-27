@@ -63,7 +63,7 @@ async function main() {
     const users = await tx.$queryRaw`
       SELECT id, email, "tenantId", role, "isActive", "isDeleted", "sessionVersion"
       FROM "User"
-      WHERE lower(email) IN ('admin@bizbook.pro', 'pranjalgoswamighy86@gmail.com')
+      WHERE lower(email) IN ('pranjalgoswamighy86@gmail.com')
       ORDER BY lower(email)
     `
     const memberships = await tx.$queryRaw`
@@ -72,7 +72,7 @@ async function main() {
       FROM "UserTenant" ut
       LEFT JOIN "User" u ON u.id = ut."userId"
       WHERE ut."tenantId" IN (${CANONICAL_ID}, ${DUPLICATE_ID})
-         OR lower(u.email) IN ('admin@bizbook.pro', 'pranjalgoswamighy86@gmail.com')
+         OR lower(u.email) IN ('pranjalgoswamighy86@gmail.com')
       ORDER BY lower(u.email), ut."tenantId"
     `
 
@@ -181,7 +181,7 @@ async function main() {
       JOIN "User" u ON u.id = ut."userId"
       LEFT JOIN "Tenant" t ON t.id = ut."tenantId"
       LEFT JOIN "Subscription" s ON s."tenantId" = ut."tenantId"
-      WHERE lower(u.email) IN ('admin@bizbook.pro', 'pranjalgoswamighy86@gmail.com')
+      WHERE lower(u.email) IN ('pranjalgoswamighy86@gmail.com')
         AND ut.role = 'MAIN_ADMIN' AND ut."isOwner" = true
       ORDER BY lower(u.email), ut."tenantId"
     `
@@ -213,7 +213,7 @@ async function main() {
     const identityChecks = {
       canonicalTenantFound: foundTenantIds.has(CANONICAL_ID),
       duplicateTenantFound: foundTenantIds.has(DUPLICATE_ID),
-      originalLoginFound: foundEmails.has('admin@bizbook.pro'),
+      originalLoginFound: foundEmails.has('pranjalgoswamighy86@gmail.com'),
       secondLoginFound: foundEmails.has('pranjalgoswamighy86@gmail.com'),
     }
     return {
