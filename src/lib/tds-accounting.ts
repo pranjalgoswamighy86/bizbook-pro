@@ -22,7 +22,10 @@ export function validateTdsInput(input: TdsInput) {
   if (!Number.isFinite(input.amount) || input.amount <= 0) throw new Error('TDS_INVALID_AMOUNT')
   if (!Number.isFinite(input.tdsRate) || input.tdsRate < 0 || input.tdsRate > 100) throw new Error('TDS_INVALID_RATE')
   if (!Number.isFinite(input.tdsAmount) || input.tdsAmount < 0 || input.tdsAmount > input.amount) throw new Error('TDS_INVALID_DEDUCTION')
-  if (roundTo2(input.amount * input.tdsRate / 100) !== roundTo2(input.tdsAmount)) throw new Error('TDS_RATE_AMOUNT_MISMATCH')
+  const amount = roundTo2(input.amount)
+  const tdsAmount = roundTo2(input.tdsAmount)
+  if (amount <= 0 || tdsAmount > amount) throw new Error('TDS_INVALID_AMOUNT')
+  if (roundTo2(amount * input.tdsRate / 100) !== tdsAmount) throw new Error('TDS_RATE_AMOUNT_MISMATCH')
   const pan = String(input.partyPan || '').trim().toUpperCase()
   if (pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) throw new Error('TDS_INVALID_PAN')
   return {
@@ -31,9 +34,9 @@ export function validateTdsInput(input: TdsInput) {
     section: String(input.section).trim().toUpperCase(),
     partyPan: pan || null,
     natureOfPayment: String(input.natureOfPayment || '').trim(),
-    amount: roundTo2(input.amount),
-    tdsRate: roundTo2(input.tdsRate),
-    tdsAmount: roundTo2(input.tdsAmount),
+    amount,
+    tdsRate: input.tdsRate,
+    tdsAmount,
     paymentMode: String(input.paymentMode || 'BANK').toUpperCase(),
     challanNumber: String(input.challanNumber || '').trim() || null,
     notes: String(input.notes || '').trim() || null,
