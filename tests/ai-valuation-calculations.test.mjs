@@ -57,3 +57,15 @@ test('AI qualitative response is safely parsed and bounded; invalid JSON degrade
   assert.deepEqual(normalizeAiValuationSummary('not json').keyRisks, [])
   assert.ok(normalizeAiValuationSummary(null).summary.length > 0)
 })
+
+test('growth uses chronological financial years even when input is reversed', () => {
+  const input = [
+    { year: 'FY 2025-26', revenue: 120, purchases: 50, expenses: 20 },
+    { year: 'FY 2024-25', revenue: 100, purchases: 40, expenses: 20 },
+  ]
+  const rows = aggregateFinancialYears(input)
+  assert.equal(rows[0].year, 'FY 2024-25')
+  assert.equal(rows[0].revenueGrowthPct, null)
+  assert.equal(rows[1].revenueGrowthPct, 0.2)
+  assert.equal(input[0].year, 'FY 2025-26')
+})
