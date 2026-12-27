@@ -99,7 +99,7 @@ test('dashboard profit uses posted tenant ledger entries and validates date rang
   assert.match(dashboard, /incomeStatementRevenue - incomeStatementExpenses/)
   assert.match(dashboard, /tenantId: access\.tenantId, isPosted: true/)
   assert.match(dashboard, /A valid reporting date range is required\./)
-  assert.match(dashboard, /if \(parsedStart \|\|parsedEnd\)/)
+  assert.match(dashboard, /if \(parsedStart \|\| parsedEnd\)/)
   assert.match(dashboard, /paidDate: parsedStart \|\| parsedEnd/)
   assert.doesNotMatch(dashboard, /salesForPnL\.reduce/)
   assert.doesNotMatch(dashboard, /purchaseAgg\._sum\.subtotal/)
