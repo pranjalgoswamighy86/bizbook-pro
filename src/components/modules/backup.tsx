@@ -97,6 +97,8 @@ export function BackupPage() {
 
   const loadBackups = async () => {
     if (!tenant) return
+    // Server-side database backups are a platform-administrator tool.
+    if (user?.role !== 'SUPER_ADMIN') return
     setLoading(true)
     try {
       const res = await authFetch('/api/db-admin', {

@@ -554,7 +554,7 @@ export function CoverPage() {
     { icon: <BarChart3 className="h-5 w-5" />, title: 'Auto Reports', desc: 'P&L, Balance Sheet, Day Report - all auto-calculated from your entries.' },
     { icon: <Package className="h-5 w-5" />, title: 'Inventory + Value', desc: 'Track stock with real-time valuation. Low stock alerts included.' },
     { icon: <Users className="h-5 w-5" />, title: 'Multi-User Access', desc: 'View Only, Data Entry, Junior Admin & Main Admin - full control.' },
-    { icon: <Shield className="h-5 w-5" />, title: 'Multi-Business', desc: 'Manage unlimited businesses. Each with isolated data & users.' },
+    { icon: <Shield className="h-5 w-5" />, title: 'Secure Business Data', desc: 'Each business has isolated data, with its own unique mobile number and email.' },
     { icon: <Building2 className="h-5 w-5" />, title: 'Complete Billing', desc: 'Sales, Purchases, Expenses, Debtors, Creditors, Salary - all in one place.' },
   ]
 

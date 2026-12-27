@@ -6,6 +6,7 @@ import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } 
 import {
   DUPLICATE_EMAIL_ERROR,
   DUPLICATE_MOBILE_ERROR,
+  LEGACY_SUPER_ADMIN_EMAIL,
   normalizeEmail,
   normalizeIndianPhone,
   SUPER_ADMIN_EMAIL,
@@ -74,20 +75,6 @@ export async function POST(req: NextRequest) {
       if ('phone' in cleanData && typeof cleanData.phone !== 'string') {
         return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 422 })
       }
-      if (typeof cleanData.email === 'string') {
-        cleanData.email = normalizeEmail(cleanData.email)
-        if (!cleanData.email) {
-          return NextResponse.json({ error: 'A business email address is required.' }, { status: 422 })
-        }
-      }
-      if (typeof cleanData.phone === 'string') {
-        const normalizedPhone = normalizeIndianPhone(cleanData.phone)
-        if (normalizedPhone.length !== 10) {
-          return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 422 })
-        }
-        cleanData.phone = normalizedPhone
-      }
-
       if ('aatoAmount' in data) {
         const aato = data.aatoAmount === null || data.aatoAmount === '' ? null : Number(data.aatoAmount)
         if (aato !== null && (!Number.isFinite(aato) || aato < 0)) {
@@ -106,14 +93,51 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Tenant not found or has been deleted' }, { status: 404 })
       }
 
+      // The settings form resubmits every field. A contact that has not changed
+      // is left alone, so saving invoice settings never rewrites the owner's
+      // login and businesses with no contact on file can still save.
+      if (typeof cleanData.email === 'string') {
+        cleanData.email = normalizeEmail(cleanData.email)
+        if (cleanData.email === normalizeEmail(tenant.email)) delete cleanData.email
+        else if (!cleanData.email) {
+          return NextResponse.json({ error: 'A business email address is required.' }, { status: 422 })
+        }
+      }
+      if (typeof cleanData.phone === 'string') {
+        const submitted = cleanData.phone.trim()
+        const normalizedPhone = normalizeIndianPhone(submitted)
+        if (submitted === (tenant.phone || '') || (normalizedPhone && normalizedPhone === tenant.phone)) {
+          delete cleanData.phone
+        } else if (normalizedPhone.length !== 10) {
+          return NextResponse.json({ error: 'Enter a valid 10-digit mobile number.' }, { status: 422 })
+        } else {
+          cleanData.phone = normalizedPhone
+        }
+      }
+
       const ownerLink = await db.userTenant.findFirst({
         where: { tenantId: id, isOwner: true },
         include: { user: true },
         orderBy: { createdAt: 'asc' },
       })
-      const owner = ownerLink?.user ?? await db.user.findUnique({ where: { id: access.userId } })
+      // Only the tenant owner's login may be kept in sync with the business
+      // contact fields. Falling back to the calling staff account would silently
+      // rewrite that staff member's login identity.
+      const owner = ownerLink?.user ?? null
+      // An owner of several legacy businesses keeps one login; it follows only
+      // the business whose contact it currently matches.
+      const ownedCount = owner ? await db.userTenant.count({ where: { userId: owner.id, isOwner: true } }) : 0
+      const syncEmail = typeof cleanData.email === 'string' &&
+        (ownedCount === 1 || normalizeEmail(owner?.email) === normalizeEmail(tenant.email))
+      const syncPhone = typeof cleanData.phone === 'string' &&
+        (ownedCount === 1 || owner?.phone === tenant.phone)
       if (owner?.role === 'SUPER_ADMIN' && cleanData.email !== undefined && cleanData.email !== SUPER_ADMIN_EMAIL) {
         return NextResponse.json({ error: 'The primary administrator email cannot be changed here.' }, { status: 422 })
+      }
+      if (cleanData.email === LEGACY_SUPER_ADMIN_EMAIL) {
+        return NextResponse.json({
+          error: 'The placeholder administrator address is no longer available. Use the real administrator email address.',
+        }, { status: 422 })
       }
 
       if (typeof cleanData.email === 'string') {
@@ -160,12 +184,12 @@ export async function POST(req: NextRequest) {
           if (phoneCollision.length) throw new Error('TENANT_IDENTITY_DUPLICATE_PHONE')
         }
         const result = await tx.tenant.update({ where: { id }, data: cleanData as any })
-        if (owner && (typeof cleanData.email === 'string' || typeof cleanData.phone === 'string')) {
+        if (owner && (syncEmail || syncPhone)) {
           await tx.user.update({
             where: { id: owner.id },
             data: {
-              ...(typeof cleanData.email === 'string' ? { email: cleanData.email } : {}),
-              ...(typeof cleanData.phone === 'string' ? { phone: cleanData.phone } : {}),
+              ...(syncEmail ? { email: cleanData.email as string } : {}),
+              ...(syncPhone ? { phone: cleanData.phone as string } : {}),
             },
           })
         }

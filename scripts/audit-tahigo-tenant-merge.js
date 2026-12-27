@@ -14,10 +14,7 @@ const prisma = new PrismaClient();
 const ORIGINAL_TENANT_ID = 'cmqo61ixf0000pl01qjwq7tz8';
 const DUPLICATE_TENANT_ID = 'cmqo65a7w0008pl01awxi050c';
 const TARGET_TENANT_IDS = [ORIGINAL_TENANT_ID, DUPLICATE_TENANT_ID];
-const TARGET_EMAILS = [
-  'admin@bizbook.pro',
-  'pranjalgoswamighy86@gmail.com',
-];
+const TARGET_EMAILS = ['pranjalgoswamighy86@gmail.com'];
 
 async function main() {
   const tenants = await prisma.tenant.findMany({

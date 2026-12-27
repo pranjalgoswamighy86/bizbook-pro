@@ -398,17 +398,20 @@ export function SettingsPage() {
   // --- Load About tab data ---
   const loadAboutData = useCallback(async () => {
     if (!tenant) return
-    try {
-      const res = await authFetch('/api/db-admin', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'stats' }),
-      })
-      if (res.ok) {
-        const data = await res.json()
-        setDbStats(data.stats || {})
+    // Database-wide stats are only available to the platform administrator.
+    if (user?.role === 'SUPER_ADMIN') {
+      try {
+        const res = await authFetch('/api/db-admin', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'stats' }),
+        })
+        if (res.ok) {
+          const data = await res.json()
+          setDbStats(data.stats || {})
+        }
+      } catch {
+        console.error('Failed to load DB stats')
       }
-    } catch {
-      console.error('Failed to load DB stats')
     }
     // Fetch tenant creation date and db path from a dedicated endpoint
     try {
@@ -427,7 +430,7 @@ export function SettingsPage() {
         setDbPath('/home/z/my-project/db/custom.db')
       }
     }
-  }, [tenant])
+  }, [tenant, user?.role])
 
   // v6.28.3: Database Reconciliation — run audit to find calculation discrepancies
   const handleRunReconcile = async () => {
@@ -1520,6 +1523,7 @@ export function SettingsPage() {
                     <Download className="h-3.5 w-3.5 mr-1" /> Download Backup
                   </Button>
                 </div>
+                {user?.role === 'SUPER_ADMIN' && (
                 <div className="bg-muted/50 p-4 rounded-lg">
                   <h4 className="font-medium text-sm mb-1 flex items-center gap-2"><Database className="h-4 w-4 text-blue-600" /> Database Stats</h4>
                   <p className="text-xs text-muted-foreground mb-3">View current database statistics and record counts.</p>
@@ -1541,6 +1545,7 @@ export function SettingsPage() {
                     <RefreshCw className="h-3.5 w-3.5 mr-1" /> Load Stats
                   </Button>
                 </div>
+                )}
               </div>
 
               {Object.keys(dbStats).length > 0 && (
@@ -1748,7 +1753,7 @@ export function SettingsPage() {
                     <span>✓ Batch & Expiry Tracking</span>
                     <span>✓ Price Lists</span>
                     <span>✓ Audit Log</span>
-                    <span>✓ Multi-Company Support</span>
+                    <span>✓ Multi-User Access</span>
                     <span>✓ Data Backup & Restore</span>
                   </div>
                 </div>

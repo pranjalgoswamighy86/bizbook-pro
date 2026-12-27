@@ -81,6 +81,9 @@ async function main() {
   try {
     // v4.114: Query ALL tenants (including soft-deleted ones) using raw query
     // to bypass the soft-delete filter. Every tenant is protected.
+    // The invalid test tenant cmqo65a7w0008pl01awxi050c is permanently removed
+    // by scripts/migrate-tenant-identities.js at startup; this filter is
+    // defence-in-depth so it can never reappear in the startup directory.
     log('INFO', 'Querying all registered tenants...');
     const allTenants = await prisma.$queryRaw`
       SELECT id, name, email, plan, "isDeleted", "createdAt"

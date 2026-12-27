@@ -12,7 +12,7 @@ import { PrismaClient } from '@prisma/client'
 const prisma = new PrismaClient()
 const CANONICAL = {
   tenantId: 'cmqo61ixf0000pl01qjwq7tz8',
-  email: 'admin@bizbook.pro',
+  email: 'pranjalgoswamighy86@gmail.com',
 }
 const DUPLICATE = {
   tenantId: 'cmqo65a7w0008pl01awxi050c',
