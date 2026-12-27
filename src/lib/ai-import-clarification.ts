@@ -262,16 +262,31 @@ export function normalizeFreeTextAnswer(field: ClarificationField, raw: string):
   const label = cleanText(raw, 300)
   if (!label) return null
   const value = label.toLowerCase()
+  if (field === 'targetModule') {
+    const exact = FIELD_CHOICES.targetModule.find(choice =>
+      choice.value === value || choice.label.toLowerCase() === value)
+    if (exact) return exact
+    // Do not infer a route from negated or competing choices.
+    if (/\b(?:not|no|except|either|or)\b|don['’]t/.test(value)) return { value: 'free_text:' + label, label }
+    const routes: Array<[RegExp, string]> = [
+      [/\bsales?\b/, 'sales'],
+      [/\bpurchases?\b|\b(?:vendor|supplier)\s+bill\b|\bbuying\b/, 'purchases'],
+      [/\bexpenses?\b|\bexpenditure\b/, 'expenses'],
+      [/\bbank\b|\bstatement\b/, 'bankTransactions'],
+      [/\bstaff\b|\bemployees?\b|\bpayroll\b|\bsalary\b/, 'staff'],
+      [/\b(?:party|customer|supplier)\s+list\b|\bdebtors?\b|\bcreditors?\b|^(?:party|customer|supplier)$/, 'parties'],
+    ]
+    const opening = /\bopening\s+stock\b|\binventory\b/.test(value)
+    const product = /\bproduct\s+master\b|\bprice\s+list\b/.test(value)
+    const matches = routes.filter(([pattern]) => pattern.test(value)).map(([, route]) => route)
+    if (product) matches.push('product_master')
+    else if (opening) matches.push('opening_stock')
+    else if (/\bproducts?\b/.test(value)) matches.push('product_master')
+    const choice = matches.length === 1 ? FIELD_CHOICES.targetModule.find(item => item.value === matches[0]) : null
+    return choice || { value: 'free_text:' + label, label }
+  }
   const patterns: Record<ClarificationField, Array<[RegExp, string]>> = {
-    targetModule: [
-      [/product|price list|inventory|opening stock/, value.includes('price') || value.includes('master') ? 'product_master' : 'opening_stock'],
-      [/sales?|invoice/, 'sales'],
-      [/purchase|vendor|supplier bill/, 'purchases'],
-      [/expense/, 'expenses'],
-      [/party|customer|supplier|debtor|creditor/, 'parties'],
-      [/bank|statement/, 'bankTransactions'],
-      [/staff|employee|salary/, 'staff'],
-    ],
+    targetModule: [],
     stockTreatment: [
       [/closing|opening stock|balance as stock/, 'closing_as_opening_stock'],
       [/stock[- ]?in|stock[- ]?out|movement|purchase.*sale|sales.*purchase/, 'stock_in_out_movements'],
