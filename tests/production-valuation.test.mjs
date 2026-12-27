@@ -61,3 +61,21 @@ test('preserves fractional stock quantities beyond two decimal places', () => {
   assert.equal(result.ingredientChanges[0].newValue, 385)
   assert.equal(result.finishedValue, 15)
 })
+
+test('transfers the change in rounded stock value for fractional production', () => {
+  const first = calculateProductionValuation([
+    { inventoryItemId: 'raw', quantityPerUnit: 0.5, purchasePrice: 0.01, currentStock: 1 },
+  ], 1, { currentStock: 0, purchasePrice: 0 })
+
+  assert.equal(first.ingredientChanges[0].newValue, 0.01)
+  assert.equal(first.totalProductionCost, 0)
+  assert.equal(first.finishedValue, 0)
+
+  const second = calculateProductionValuation([
+    { inventoryItemId: 'raw', quantityPerUnit: 0.5, purchasePrice: 0.01, currentStock: 0.5 },
+  ], 1, { currentStock: first.finishedStock, purchasePrice: first.finishedPurchasePrice })
+
+  assert.equal(second.ingredientChanges[0].newValue, 0)
+  assert.equal(second.totalProductionCost, 0.01)
+  assert.equal(second.finishedValue, 0.01)
+})
