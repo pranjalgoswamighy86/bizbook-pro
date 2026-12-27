@@ -2,7 +2,7 @@
 /**
  * Read-only tenant consolidation inventory.
  * Run ONLY against a separately restored database copy:
- * TENANT_AUDIT_ISOLATED_DB=YES TENANT_AUDIT_EMAILS="admin@bizbook.pro,PranjalGoswami86@gmail.com" node scripts/audit-tenant-consolidation.js
+ * TENANT_AUDIT_ISOLATED_DB=YES TENANT_AUDIT_EMAILS="pranjalgoswamighy86@gmail.com" node scripts/audit-tenant-consolidation.js
  * This tool performs SELECTs only and starts a PostgreSQL READ ONLY transaction.
  */
 'use strict'

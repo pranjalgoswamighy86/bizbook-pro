@@ -137,7 +137,7 @@ Only the private local inference service is used. Hosted AI credentials are neit
 
 ```
 MASTER_MOBILE_NUMBER=<SET_IN_RAILWAY_SECRET_MANAGER>
-ADMIN_EMAIL=admin@bizbook.pro
+ADMIN_EMAIL=pranjalgoswamighy86@gmail.com
 INFRASTRUCTURE_OWNER_EMAIL=your-email@example.com
 ```
 
