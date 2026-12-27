@@ -111,7 +111,14 @@ try {
 
 // Step 2: Normalize identities, migrate the super-admin account, and remove the
 // explicitly identified test tenant before unique indexes are created.
+// Hotfix 2026-12-27: a data review requirement (duplicate identities, an
+// FK-locked test tenant, etc.) must not block an unattended deploy — wiring
+// this gate as fatal left the HTTP server unbound and Railway served edge
+// 502s on every route after PR #379. Run it as an advisory step: on failure,
+// log the records needing review and continue; the unique contact indexes are
+// then deferred (see step 3) and the migration retries on every restart.
 console.log('→ Migrating tenant identities...');
+let identityMigrationOk = true;
 try {
   execSync('node scripts/migrate-tenant-identities.js', {
     stdio: 'inherit',
@@ -120,13 +127,22 @@ try {
   });
   console.log('✓ Tenant identity migration complete');
 } catch (e) {
-  console.error('[FATAL] Tenant identity migration failed; refusing startup:', e.message);
-  process.exit(1);
+  identityMigrationOk = false;
+  console.error('[WARN] Tenant identity migration did not complete; startup continues:', e.message);
+  console.error('[WARN] Unique contact indexes (Tenant.phone/email, User.phone) are deferred until the records above are reviewed and this migration succeeds on a later restart.');
 }
 
 // Step 3: Push Prisma schema to PostgreSQL (creates tables if missing)
 // Never auto-accept destructive schema changes during an application restart.
 // If Prisma detects a destructive diff, it must be reviewed and migrated separately.
+// Hotfix 2026-12-27: when the identity migration above did not complete, unique
+// index creation can legitimately fail (rows still awaiting review). In that
+// case retry once with a runtime-relaxed schema that defers ONLY the optional
+// contact uniques added by the identity work (Tenant.phone/email, User.phone)
+// — never the pre-existing required User.email unique, and never any column,
+// table or row. The on-disk schema file is always restored afterwards, so the
+// full path (migration + unique indexes) converges on a later boot once the
+// identity review completes.
 console.log('→ Syncing database schema to PostgreSQL (safe mode)...');
 try {
   execSync('npx prisma db push --skip-generate', {
@@ -135,8 +151,31 @@ try {
   });
   console.log('✓ Database schema synced');
 } catch (e) {
-  console.error('[FATAL] Safe Prisma schema sync failed; refusing to start against a potentially incompatible database:', e.message);
-  process.exit(1);
+  if (!identityMigrationOk) {
+    console.error('[WARN] Safe schema sync failed while identity migration is pending (unique index creation blocked by rows under review). Retrying with unique contact indexes deferred:', e.message);
+    const schemaPath = path.join(process.cwd(), 'prisma', 'schema.prisma');
+    const originalSchema = fs.readFileSync(schemaPath, 'utf8');
+    const relaxedSchema = originalSchema
+      .split('\n')
+      .map((line) => (/@unique/.test(line) && /phone|email/i.test(line) && /String\?/.test(line) ? line.replace('@unique', '').trimEnd() : line))
+      .join('\n');
+    try {
+      fs.writeFileSync(schemaPath, relaxedSchema);
+      execSync('npx prisma db push --skip-generate', {
+        stdio: 'inherit',
+        env: { ...process.env, DATABASE_URL: process.env.DATABASE_URL }
+      });
+      console.log('✓ Database schema synced (unique contact indexes deferred until identity review completes)');
+    } catch (retryError) {
+      console.error('[FATAL] Safe Prisma schema sync failed even with unique contact indexes deferred; refusing to start against a potentially incompatible database:', retryError.message);
+      process.exit(1);
+    } finally {
+      fs.writeFileSync(schemaPath, originalSchema);
+    }
+  } else {
+    console.error('[FATAL] Safe Prisma schema sync failed; refusing to start against a potentially incompatible database:', e.message);
+    process.exit(1);
+  }
 }
 
 // Step 4: Seed admin user (idempotent — only creates if empty)
