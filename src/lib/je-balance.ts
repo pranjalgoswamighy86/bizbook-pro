@@ -13,13 +13,19 @@ function toPaise(value: number, field: string, lineIndex: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     throw new Error(`[JE BALANCE ERROR] Invalid ${field} on journal line ${lineIndex + 1}: expected a finite non-negative amount.`)
   }
-  // roundTo2's decimal-shift policy is applied before conversion to integer paise.
+  // Reject sub-paise amounts because journal lines are stored as supplied.
+  // Allow only the small representation error from ordinary floating-point sums.
   const [coefficient, exponent = '0'] = Math.abs(value).toString().split('e')
   const shifted = Number(`${coefficient}e${Number(exponent) + 2}`)
   if (!Number.isFinite(shifted) || shifted > Number.MAX_SAFE_INTEGER) {
     throw new Error(`[JE BALANCE ERROR] ${field} on journal line ${lineIndex + 1} exceeds safe paise precision.`)
   }
-  return Math.floor(shifted + 0.5)
+  const paise = Math.round(shifted)
+  const tolerance = Math.min(1e-7, 8 * Number.EPSILON * Math.max(1, shifted))
+  if (!Number.isSafeInteger(paise) || Math.abs(shifted - paise) > tolerance) {
+    throw new Error(`[JE BALANCE ERROR] ${field} on journal line ${lineIndex + 1} must be expressed in whole paise.`)
+  }
+  return paise
 }
 
 export function assertJEBalance(lines: JELineInput[], context?: string): void {
