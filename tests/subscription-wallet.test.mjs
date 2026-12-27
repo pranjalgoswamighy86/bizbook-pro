@@ -21,3 +21,15 @@ test('rejects invalid usage amounts', () => {
   assert.throws(() => allocateWalletUsage([], 0), RangeError)
   assert.throws(() => allocateWalletUsage([], 1.5), RangeError)
 })
+
+test('allocation and totals consistently ignore non-finite legacy balances', () => {
+  const wallets = [{ id: 'invalid', remainingSeconds: Infinity }, { id: 'valid', remainingSeconds: 90 }]
+  assert.equal(sumWalletRemainingSeconds(wallets), 90)
+  assert.deepEqual(allocateWalletUsage(wallets, 30), [{ id: 'valid', secondsToDeduct: 30, remainingAfter: 60 }])
+})
+
+test('rejects duplicate wallet rows and unsafe integer totals', () => {
+  assert.throws(() => allocateWalletUsage([{ id: 'a', remainingSeconds: 10 }, { id: 'a', remainingSeconds: 10 }], 15), RangeError)
+  assert.throws(() => allocateWalletUsage([], Number.MAX_SAFE_INTEGER + 1), RangeError)
+  assert.throws(() => sumWalletRemainingSeconds([{ remainingSeconds: Number.MAX_SAFE_INTEGER }, { remainingSeconds: 1 }]), RangeError)
+})
