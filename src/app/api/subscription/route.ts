@@ -6,17 +6,6 @@ import { isSystemAdminEmail } from '@/lib/system-admin'
 import { createFreeTierGrant, isSubscriptionUsable } from '@/lib/free-tier-policy'
 import { SUBSCRIPTION_PLANS as PLANS } from '@/lib/subscription-plans'
 
-export { PLANS }
-
-// v4.130: Pricing model constants
-// - Default: 3 non-view-only users included with every plan
-// - Extra non-view-only user: ₹149 one-time fee
-// - Recharge surcharge: 15% added to plan price if tenant has extra non-view-only users
-// - View-only users: UNLIMITED (free, not counted toward any limit)
-export const DEFAULT_NON_VIEW_ONLY_USERS = 3
-export const EXTRA_USER_ONE_TIME_FEE = 149
-export const EXTRA_USER_RECHARGE_SURCHARGE_PERCENT = 15
-
 /**
  * Resolve the shared subscription wallet from the owner of the selected business.
  * A member's own companies may be unrelated to the company they are currently using.
