@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { calculateResidualBalance } from '../.test-build/balance-sheet-utils.js'
+
+test('residual balances round signed half-paise consistently and reject overflow', () => {
+  assert.equal(calculateResidualBalance(-1.005, []), -1.01)
+  assert.equal(calculateResidualBalance(1.005, []), 1.01)
+  assert.equal(calculateResidualBalance(0.3, [0.1, 0.2]), 0)
+  assert.throws(() => calculateResidualBalance(0, [Number.MAX_VALUE, Number.MAX_VALUE]), RangeError)
+  assert.throws(() => calculateResidualBalance(Number.NaN, []), TypeError)
+})
 
 test('Balance Sheet preserves signed balances and includes inactive historical accounts', () => {
   const source = readFileSync('src/app/api/reports/route.ts', 'utf8')
