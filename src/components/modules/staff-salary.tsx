@@ -176,6 +176,10 @@ export function StaffSalary() {
         body: JSON.stringify({ action: 'pay-salary', staffId: selectedStaffId, tenantId: tenant.id, ...salaryForm, paidDate: new Date(salaryForm.paidDate).toISOString() }),
       })
       if (res.ok) { toast({ title: 'Salary paid' }); setShowSalary(false); fetchStaff() }
+      else {
+        const data = await res.json().catch(() => ({}))
+        toast({ title: 'Payment failed', description: data.error || 'Unknown error', variant: 'destructive' })
+      }
     }
   }
 
@@ -366,7 +370,7 @@ export function StaffSalary() {
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setShowSalary(false)}>Cancel</Button>
-              <Button className={salaryMode === 'accrue' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'} onClick={handlePaySalary} disabled={salaryMode === 'disburse' ? !selectedSalaryPaymentId : !salaryForm.month || !salaryForm.paidDate || salaryForm.amount <= 0}>
+              <Button className={salaryMode === 'accrue' ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'} onClick={handlePaySalary} disabled={!salaryForm.paidDate || (salaryMode === 'disburse' ? !selectedSalaryPaymentId : !salaryForm.month || !Number.isFinite(salaryForm.amount) || salaryForm.amount <= 0)}>
                 {salaryMode === 'accrue' ? 'Accrue Salary' : salaryMode === 'disburse' ? 'Mark as Paid' : 'Pay Salary'}
               </Button>
             </DialogFooter>
