@@ -6,6 +6,7 @@ import { requireAuth, requireAuthAndTenant, requireAuthAndRole, writeAuditLog } 
 import {
   DUPLICATE_EMAIL_ERROR,
   DUPLICATE_MOBILE_ERROR,
+  LEGACY_SUPER_ADMIN_EMAIL,
   normalizeEmail,
   normalizeIndianPhone,
   SUPER_ADMIN_EMAIL,
@@ -111,9 +112,17 @@ export async function POST(req: NextRequest) {
         include: { user: true },
         orderBy: { createdAt: 'asc' },
       })
-      const owner = ownerLink?.user ?? await db.user.findUnique({ where: { id: access.userId } })
+      // Only the tenant owner's login may be kept in sync with the business
+      // contact fields. Falling back to the calling staff account would silently
+      // rewrite that staff member's login identity.
+      const owner = ownerLink?.user ?? null
       if (owner?.role === 'SUPER_ADMIN' && cleanData.email !== undefined && cleanData.email !== SUPER_ADMIN_EMAIL) {
         return NextResponse.json({ error: 'The primary administrator email cannot be changed here.' }, { status: 422 })
+      }
+      if (cleanData.email === LEGACY_SUPER_ADMIN_EMAIL) {
+        return NextResponse.json({
+          error: 'The placeholder administrator address is no longer available. Use the real administrator email address.',
+        }, { status: 422 })
       }
 
       if (typeof cleanData.email === 'string') {
@@ -206,7 +215,7 @@ export async function POST(req: NextRequest) {
     // ============================================================
     // UPDATE-SUBSCRIPTION — SUPER ADMIN ONLY (not just tenant admin)
     // For now, restrict to MAIN_ADMIN of the tenant. In a SaaS deployment,
-    // you'd want a platform-level admin role for this.
+    // you'd want a platform-level admin role for this route.
     // ============================================================
     if (action === 'update-subscription') {
       // Subscription entitlements are platform-controlled. A tenant owner
@@ -269,7 +278,7 @@ export async function POST(req: NextRequest) {
       // --------------------------------------------------
 
       const { tenantId } = body
-      const tenant = await db.tenant.findFirst({ where: { id: tenantId, isDeleted: false } })
+      const tenant = await db.tenant.findFirst({ where: { tenantId, isDeleted: false } })
       if (!tenant) {
         return NextResponse.json({ error: 'Tenant not found' }, { status: 404 })
       }
